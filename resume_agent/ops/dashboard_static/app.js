@@ -36,14 +36,102 @@
     return null;
   }
 
+  const THEME_STORAGE_KEY = "resume_agent_theme";
+
+  function getSystemTheme() {
+    if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      return "dark";
+    }
+    return "light";
+  }
+
+  function applyTheme(theme, persist = false) {
+    const clean = theme === "dark" ? "dark" : "light";
+    if (persist) {
+      document.documentElement.dataset.theme = clean;
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, clean);
+      } catch (_) {}
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+    const btn = el("theme-toggle-btn");
+    if (btn) {
+      const effective = document.documentElement.dataset.theme || getSystemTheme();
+      btn.textContent = effective === "dark" ? "Light Mode" : "Dark Mode";
+      btn.setAttribute("aria-pressed", effective === "dark" ? "true" : "false");
+    }
+  }
+
+  function initTheme() {
+    let saved = null;
+    try {
+      saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    } catch (_) {
+      saved = null;
+    }
+    if (saved === "dark" || saved === "light") {
+      applyTheme(saved, true);
+    } else {
+      applyTheme(getSystemTheme(), false);
+    }
+    if (window.matchMedia) {
+      const mq = window.matchMedia("(prefers-color-scheme: dark)");
+      if (typeof mq.addEventListener === "function") {
+        mq.addEventListener("change", () => {
+          if (!document.documentElement.dataset.theme) {
+            applyTheme(getSystemTheme(), false);
+          }
+        });
+      }
+    }
+  }
+
+  function toggleTheme() {
+    const current = document.documentElement.dataset.theme || getSystemTheme();
+    const next = current === "dark" ? "light" : "dark";
+    applyTheme(next, true);
+    showToast(`Switched to ${next} mode.`, "info");
+  }
+
+  function formatApiDetail(detail) {
+    if (Array.isArray(detail)) {
+      return detail
+        .map((item) => {
+          if (item && typeof item === "object") {
+            const loc = Array.isArray(item.loc) ? item.loc.slice(1).join(".") : "";
+            return loc ? `${loc}: ${item.msg || JSON.stringify(item)}` : (item.msg || JSON.stringify(item));
+          }
+          return String(item);
+        })
+        .join("; ");
+    }
+    if (detail && typeof detail === "object") {
+      return detail.message || JSON.stringify(detail);
+    }
+    return detail ? String(detail) : "";
+  }
+
+  function dismissToast() {
+    const toast = el("toast");
+    if (!toast) return;
+    window.clearTimeout(showToast._timer);
+    toast.classList.add("hidden");
+  }
+
   function showToast(message, kind = "info") {
     const toast = el("toast");
-    toast.textContent = message;
+    const msgEl = el("toast-message");
+    if (msgEl) {
+      msgEl.textContent = message;
+    } else {
+      toast.textContent = message;
+    }
     toast.className = `toast ${kind === "error" ? "error" : kind === "success" ? "success" : ""}`;
     window.clearTimeout(showToast._timer);
     showToast._timer = window.setTimeout(() => {
       toast.classList.add("hidden");
-    }, 4500);
+    }, 5500);
   }
 
   async function apiFetch(url, options = {}) {
@@ -63,7 +151,7 @@
       payload = { detail: text };
     }
     if (!resp.ok) {
-      const msg = (payload && payload.detail) || `HTTP ${resp.status}`;
+      const msg = formatApiDetail(payload && payload.detail) || `HTTP ${resp.status}`;
       throw new Error(msg);
     }
     return payload;
@@ -663,7 +751,7 @@
       label.setAttribute("y", String(y + 21));
       label.setAttribute("font-size", "12");
       label.setAttribute("font-weight", "600");
-      label.setAttribute("fill", "#1f2328");
+      label.setAttribute("fill", "var(--text)");
       label.textContent = st.stage;
       svg.appendChild(label);
 
@@ -673,7 +761,7 @@
       track.setAttribute("width", String(maxBarWidth));
       track.setAttribute("height", "22");
       track.setAttribute("rx", "4");
-      track.setAttribute("fill", "#eef1f5");
+      track.setAttribute("fill", "var(--badge-neutral-bg)");
       svg.appendChild(track);
 
       if (barWidth > 0) {
@@ -691,7 +779,7 @@
       metrics.setAttribute("x", String(barX + maxBarWidth + 14));
       metrics.setAttribute("y", String(y + 21));
       metrics.setAttribute("font-size", "12");
-      metrics.setAttribute("fill", "#1f2328");
+      metrics.setAttribute("fill", "var(--text)");
       const convText =
         idx === 0
           ? `${count} (100% of funnel)`
@@ -1369,9 +1457,38 @@
     const preservedCount = Number(data?.preserved_count ?? 0);
     const msg = `${actionLabel} Reset ${resetCount} unsubmitted job(s) to DISCOVERED (${preservedCount} protected job(s) preserved).`;
     const banner = el("rb-status-banner");
-    banner.textContent = msg;
+    const bannerText = el("rb-status-banner-text");
+    if (bannerText) {
+      bannerText.textContent = msg;
+    } else {
+      banner.textContent = msg;
+    }
     banner.classList.remove("hidden");
     showToast(msg, "success");
+  }
+
+  function syncRbHeaderFromDom() {
+    if (!state.resumeBank) return null;
+    const bank = state.resumeBank.bank;
+    bank.header.full_name = el("rb-full-name").value;
+    bank.selection_limits = {
+      max_experience_entries: Number(el("rb-limit-exp").value),
+      max_bullets_per_experience: Number(el("rb-limit-exp-bullets").value),
+      max_projects: Number(el("rb-limit-proj").value),
+      max_bullets_per_project: Number(el("rb-limit-proj-bullets").value),
+      max_skills_per_category: Number(el("rb-limit-skills").value),
+      min_page_fill_ratio: Number(el("rb-limit-fill").value),
+    };
+    return bank;
+  }
+
+  function syncRbSkillsRulesFromDom() {
+    if (!state.resumeBank) return null;
+    state.resumeBank.skills.rules = {
+      max_tier3_total: Number(el("rb-skills-max-tier3").value),
+      prefer_substantiated: el("rb-skills-prefer-substantiated").checked,
+    };
+    return state.resumeBank.skills;
   }
 
   function renderRbBulletCards(container, bullets, onMutate) {
@@ -1990,12 +2107,31 @@
 
     const skillsWrap = el("rb-skills-list");
     skillsWrap.innerHTML = "";
+    const catIndexMap = new Map();
+    (skData.categories || []).forEach((cat, idx) => {
+      catIndexMap.set(cat.id, idx % 6);
+    });
+    const catLabelMap = new Map();
+    (skData.categories || []).forEach((cat) => {
+      catLabelMap.set(cat.id, cat.label || cat.id);
+    });
+
     (skData.skills || []).forEach((sk, idx) => {
       const row = document.createElement("div");
-      row.className = "rb-bullet-card";
+      const tierVal = Number(sk.tier ?? 2);
+      const catIdx = catIndexMap.get(sk.category) ?? 0;
+      row.className = "rb-bullet-card rb-skill-card";
+      row.dataset.tier = String(tierVal);
+      row.dataset.catIdx = String(catIdx);
 
       const r1 = document.createElement("div");
       r1.className = "rb-row";
+
+      const catPill = document.createElement("span");
+      catPill.className = "rb-cat-pill";
+      catPill.dataset.catIdx = String(catIdx);
+      catPill.textContent = catLabelMap.get(sk.category) || sk.category || "Category";
+      r1.appendChild(catPill);
 
       const idIn = document.createElement("input");
       idIn.type = "text";
@@ -2027,6 +2163,10 @@
       catSel.value = sk.category || (skData.categories?.[0]?.id ?? "");
       catSel.addEventListener("change", () => {
         sk.category = catSel.value;
+        const nextCatIdx = catIndexMap.get(sk.category) ?? 0;
+        row.dataset.catIdx = String(nextCatIdx);
+        catPill.dataset.catIdx = String(nextCatIdx);
+        catPill.textContent = catLabelMap.get(sk.category) || sk.category;
       });
       r1.appendChild(catSel);
 
@@ -2037,9 +2177,10 @@
         opt.textContent = `Tier ${t}`;
         tierSel.appendChild(opt);
       }
-      tierSel.value = String(sk.tier ?? 2);
+      tierSel.value = String(tierVal);
       tierSel.addEventListener("change", () => {
         sk.tier = Number(tierSel.value);
+        row.dataset.tier = String(sk.tier);
       });
       r1.appendChild(tierSel);
 
@@ -2127,14 +2268,14 @@
       btn.className = `rb-project-tab${idx === state.rbSelectedProjectIdx ? " active" : ""}`;
 
       const nameEl = document.createElement("strong");
+      nameEl.className = "rb-project-tab-title";
       nameEl.textContent = proj.name || proj.id || "Untitled";
       btn.appendChild(nameEl);
 
-      const metaEl = document.createElement("span");
-      metaEl.className = "muted mono";
-      metaEl.style.fontSize = "11px";
-      metaEl.textContent = `${proj.filename || "(unsaved)"} | ${proj.pinned ? "pinned" : "pool"}`;
-      btn.appendChild(metaEl);
+      const statusBadge = document.createElement("span");
+      statusBadge.className = proj.pinned ? "badge badge-accent" : "badge badge-neutral";
+      statusBadge.textContent = proj.pinned ? "Pinned" : "Pool";
+      btn.appendChild(statusBadge);
 
       btn.addEventListener("click", () => {
         state.rbSelectedProjectIdx = idx;
@@ -2145,6 +2286,118 @@
 
     const proj = projects[state.rbSelectedProjectIdx];
     const isNew = Boolean(proj._isNew);
+
+    const actions = document.createElement("div");
+    actions.className = "rb-project-top-actions";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.id = "rb-save-project-btn";
+    saveBtn.className = "btn btn-primary btn-sm";
+    saveBtn.textContent = isNew ? "Create Project File" : "Save Project";
+    saveBtn.addEventListener("click", async () => {
+      saveBtn.disabled = true;
+      try {
+        const bodyPayload = {
+          id: proj.id,
+          name: proj.name,
+          url: proj.url || null,
+          dates: proj.dates || null,
+          pinned: Boolean(proj.pinned),
+          tags: proj.tags || [],
+          skills: proj.skills || [],
+          bullets: proj.bullets || [],
+        };
+        let res;
+        if (isNew) {
+          res = await apiFetch("/api/resume-bank/projects", {
+            method: "POST",
+            body: JSON.stringify(bodyPayload),
+          });
+        } else {
+          const targetId = encodeURIComponent(proj._savedId || proj.id);
+          res = await apiFetch(`/api/resume-bank/projects/${targetId}`, {
+            method: "PUT",
+            body: JSON.stringify(bodyPayload),
+          });
+        }
+        applyLoadedResumeBank(res);
+        const newIdx = (state.resumeBank.projects || []).findIndex((p) => p.id === proj.id);
+        if (newIdx >= 0) state.rbSelectedProjectIdx = newIdx;
+        renderRbProjectsSection();
+        showRbResetFeedback(`Saved project '${proj.name}'.`, res);
+        await afterResumeBankMutation();
+      } catch (err) {
+        showToast(`Save project failed: ${err.message}`, "error");
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+    actions.appendChild(saveBtn);
+
+    const previewProjBtn = document.createElement("button");
+    previewProjBtn.type = "button";
+    previewProjBtn.id = "rb-preview-unsaved-project-btn";
+    previewProjBtn.className = "btn btn-secondary btn-sm";
+    previewProjBtn.textContent = "Preview Unsaved";
+    previewProjBtn.addEventListener("click", async () => {
+      previewProjBtn.disabled = true;
+      try {
+        await fetchResumeBankPreview({
+          project: {
+            id: proj.id,
+            name: proj.name,
+            url: proj.url || null,
+            dates: proj.dates || null,
+            pinned: Boolean(proj.pinned),
+            tags: proj.tags || [],
+            skills: proj.skills || [],
+            bullets: proj.bullets || [],
+          },
+          project_target_id: isNew ? null : (proj._savedId || proj.id),
+        });
+        showToast("Compiled unsaved project preview.", "success");
+      } catch (err) {
+        showToast(`Project preview failed: ${err.message}`, "error");
+      } finally {
+        previewProjBtn.disabled = false;
+      }
+    });
+    actions.appendChild(previewProjBtn);
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.id = "rb-delete-project-btn";
+    delBtn.className = "btn btn-danger btn-sm";
+    delBtn.textContent = isNew ? "Discard Draft" : "Delete Project";
+    delBtn.addEventListener("click", async () => {
+      if (isNew) {
+        projects.splice(state.rbSelectedProjectIdx, 1);
+        state.rbSelectedProjectIdx = Math.max(0, state.rbSelectedProjectIdx - 1);
+        renderRbProjectsSection();
+        showToast("Discarded unsaved project draft.", "info");
+        return;
+      }
+      delBtn.disabled = true;
+      try {
+        const targetId = encodeURIComponent(proj._savedId || proj.id);
+        const res = await apiFetch(`/api/resume-bank/projects/${targetId}`, {
+          method: "DELETE",
+        });
+        applyLoadedResumeBank(res);
+        state.rbSelectedProjectIdx = Math.max(0, state.rbSelectedProjectIdx - 1);
+        renderRbProjectsSection();
+        showRbResetFeedback(`Deleted project '${proj.id}'.`, res);
+        await afterResumeBankMutation();
+      } catch (err) {
+        showToast(`Delete project failed: ${err.message}`, "error");
+      } finally {
+        delBtn.disabled = false;
+      }
+    });
+    actions.appendChild(delBtn);
+
+    editor.appendChild(actions);
 
     const headRow = document.createElement("div");
     headRow.className = "rb-row";
@@ -2259,87 +2512,6 @@
     proj.bullets = proj.bullets || [];
     renderRbBulletCards(bulletsWrap, proj.bullets, renderRbProjectsSection);
     editor.appendChild(bulletsWrap);
-
-    const actions = document.createElement("div");
-    actions.className = "action-buttons";
-
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.id = "rb-save-project-btn";
-    saveBtn.className = "btn btn-primary btn-sm";
-    saveBtn.textContent = isNew ? "Create Project File" : "Save Project";
-    saveBtn.addEventListener("click", async () => {
-      saveBtn.disabled = true;
-      try {
-        const bodyPayload = {
-          id: proj.id,
-          name: proj.name,
-          url: proj.url || null,
-          dates: proj.dates || null,
-          pinned: Boolean(proj.pinned),
-          tags: proj.tags || [],
-          skills: proj.skills || [],
-          bullets: proj.bullets || [],
-        };
-        let res;
-        if (isNew) {
-          res = await apiFetch("/api/resume-bank/projects", {
-            method: "POST",
-            body: JSON.stringify(bodyPayload),
-          });
-        } else {
-          const targetId = encodeURIComponent(proj._savedId || proj.id);
-          res = await apiFetch(`/api/resume-bank/projects/${targetId}`, {
-            method: "PUT",
-            body: JSON.stringify(bodyPayload),
-          });
-        }
-        applyLoadedResumeBank(res);
-        const newIdx = (state.resumeBank.projects || []).findIndex((p) => p.id === proj.id);
-        if (newIdx >= 0) state.rbSelectedProjectIdx = newIdx;
-        renderRbProjectsSection();
-        showRbResetFeedback(`Saved project '${proj.name}'.`, res);
-        await afterResumeBankMutation();
-      } catch (err) {
-        showToast(`Save project failed: ${err.message}`, "error");
-      } finally {
-        saveBtn.disabled = false;
-      }
-    });
-    actions.appendChild(saveBtn);
-
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.id = "rb-delete-project-btn";
-    delBtn.className = "btn btn-danger btn-sm";
-    delBtn.textContent = isNew ? "Discard Draft" : "Delete Project";
-    delBtn.addEventListener("click", async () => {
-      if (isNew) {
-        projects.splice(state.rbSelectedProjectIdx, 1);
-        state.rbSelectedProjectIdx = Math.max(0, state.rbSelectedProjectIdx - 1);
-        renderRbProjectsSection();
-        return;
-      }
-      delBtn.disabled = true;
-      try {
-        const targetId = encodeURIComponent(proj._savedId || proj.id);
-        const res = await apiFetch(`/api/resume-bank/projects/${targetId}`, {
-          method: "DELETE",
-        });
-        applyLoadedResumeBank(res);
-        state.rbSelectedProjectIdx = Math.max(0, state.rbSelectedProjectIdx - 1);
-        renderRbProjectsSection();
-        showRbResetFeedback(`Deleted project '${proj.id}'.`, res);
-        await afterResumeBankMutation();
-      } catch (err) {
-        showToast(`Delete project failed: ${err.message}`, "error");
-      } finally {
-        delBtn.disabled = false;
-      }
-    });
-    actions.appendChild(delBtn);
-
-    editor.appendChild(actions);
   }
 
   function renderRbTemplateSection() {
@@ -2360,11 +2532,21 @@
     }
     const warnings = data.latex_warnings || [];
     const warnBox = el("rb-latex-warnings");
+    const warnText = el("rb-latex-warnings-text");
     if (warnings.length) {
-      warnBox.textContent = `LaTeX validation notice: ${warnings.join(" | ")}`;
+      const msg = `LaTeX validation notice: ${warnings.join(" | ")}`;
+      if (warnText) {
+        warnText.textContent = msg;
+      } else {
+        warnBox.textContent = msg;
+      }
       warnBox.classList.remove("hidden");
     } else {
-      warnBox.textContent = "";
+      if (warnText) {
+        warnText.textContent = "";
+      } else {
+        warnBox.textContent = "";
+      }
       warnBox.classList.add("hidden");
     }
     renderRbHeaderSection();
@@ -2387,17 +2569,27 @@
     }
   }
 
-  async function fetchResumeBankPreview(templateTexOverride) {
+  async function fetchResumeBankPreview(overrides) {
     const mode = el("rb-preview-all-toggle").checked ? "all" : "default";
     const errBox = el("rb-preview-error");
+    const errText = el("rb-preview-error-text");
     const wrap = el("rb-preview-wrap");
     const iframe = el("rb-preview-iframe");
     const emptyMsg = el("rb-preview-empty");
     const meta = el("rb-preview-meta");
 
     errBox.classList.add("hidden");
-    errBox.textContent = "";
+    if (errText) {
+      errText.textContent = "";
+    } else {
+      errBox.textContent = "";
+    }
     meta.textContent = `Compiling (${mode})...`;
+
+    const payload =
+      typeof overrides === "string"
+        ? { mode, template_tex: overrides }
+        : { mode, ...(overrides || {}) };
 
     const resp = await fetch("/api/resume-bank/preview", {
       method: "POST",
@@ -2405,22 +2597,23 @@
         "Content-Type": "application/json",
         "X-Resume-Agent-CSRF": "1",
       },
-      body: JSON.stringify({
-        mode,
-        template_tex: templateTexOverride ?? null,
-      }),
+      body: JSON.stringify(payload),
     });
 
     if (!resp.ok) {
       let detail = `HTTP ${resp.status}`;
       try {
-        const payload = await resp.json();
-        detail = payload.detail || detail;
+        const errPayload = await resp.json();
+        detail = formatApiDetail(errPayload && errPayload.detail) || detail;
       } catch (_) {
         detail = (await resp.text()) || detail;
       }
       meta.textContent = "Preview failed";
-      errBox.textContent = detail;
+      if (errText) {
+        errText.textContent = detail;
+      } else {
+        errBox.textContent = detail;
+      }
       errBox.classList.remove("hidden");
       throw new Error(detail);
     }
@@ -2663,14 +2856,20 @@
       el("vault-new-answer").value = "";
     });
     el("vault-save-new-btn").addEventListener("click", async () => {
+      const qVal = el("vault-new-question").value;
+      const aVal = el("vault-new-answer").value;
+      if (!qVal.trim() || !aVal.trim()) {
+        showToast("Please enter both a question and a reusable answer before saving.", "error");
+        return;
+      }
       const btn = el("vault-save-new-btn");
       btn.disabled = true;
       try {
         await apiFetch("/api/answer-vault", {
           method: "POST",
           body: JSON.stringify({
-            question_text: el("vault-new-question").value,
-            answer_text: el("vault-new-answer").value,
+            question_text: qVal,
+            answer_text: aVal,
             source: "human",
           }),
         });
@@ -2698,13 +2897,18 @@
     });
 
     el("jobs-intake-submit-btn").addEventListener("click", async () => {
+      const rawInput = el("jobs-intake-input").value;
+      if (!rawInput.trim()) {
+        showToast("Please paste at least one job URL or job description.", "error");
+        return;
+      }
       const btn = el("jobs-intake-submit-btn");
       btn.disabled = true;
       try {
         const res = await apiFetch("/api/jobs/intake", {
           method: "POST",
           body: JSON.stringify({
-            input_text: el("jobs-intake-input").value,
+            input_text: rawInput,
             profile: el("jobs-intake-profile").value || null,
           }),
         });
@@ -2765,13 +2969,18 @@
     });
 
     el("override-add-btn").addEventListener("click", async () => {
+      const comp = el("override-company-input").value;
+      if (!comp.trim()) {
+        showToast("Please enter a company name before saving an override.", "error");
+        return;
+      }
       const btn = el("override-add-btn");
       btn.disabled = true;
       try {
         await apiFetch("/api/company-overrides", {
           method: "POST",
           body: JSON.stringify({
-            company: el("override-company-input").value,
+            company: comp,
             rule: el("override-rule-select").value,
             reason: el("override-reason-input").value,
           }),
@@ -2785,6 +2994,21 @@
       } finally {
         btn.disabled = false;
       }
+    });
+
+    el("theme-toggle-btn").addEventListener("click", toggleTheme);
+    el("toast-dismiss-btn").addEventListener("click", dismissToast);
+    el("rb-status-banner-dismiss").addEventListener("click", () => {
+      el("rb-status-banner").classList.add("hidden");
+    });
+    el("rb-latex-warnings-dismiss").addEventListener("click", () => {
+      el("rb-latex-warnings").classList.add("hidden");
+    });
+    el("rb-preview-error-dismiss").addEventListener("click", () => {
+      el("rb-preview-error").classList.add("hidden");
+    });
+    el("rb-import-error-dismiss").addEventListener("click", () => {
+      el("rb-import-error").classList.add("hidden");
     });
 
     el("refresh-btn").addEventListener("click", async () => {
@@ -2828,20 +3052,11 @@
     });
 
     el("rb-save-bank-btn").addEventListener("click", async () => {
-      if (!state.resumeBank) return;
+      const bank = syncRbHeaderFromDom();
+      if (!bank) return;
       const btn = el("rb-save-bank-btn");
       btn.disabled = true;
       try {
-        const bank = state.resumeBank.bank;
-        bank.header.full_name = el("rb-full-name").value;
-        bank.selection_limits = {
-          max_experience_entries: Number(el("rb-limit-exp").value),
-          max_bullets_per_experience: Number(el("rb-limit-exp-bullets").value),
-          max_projects: Number(el("rb-limit-proj").value),
-          max_bullets_per_project: Number(el("rb-limit-proj-bullets").value),
-          max_skills_per_category: Number(el("rb-limit-skills").value),
-          min_page_fill_ratio: Number(el("rb-limit-fill").value),
-        };
         const res = await apiFetch("/api/resume-bank/bank", {
           method: "PUT",
           body: JSON.stringify(bank),
@@ -2851,6 +3066,21 @@
         await afterResumeBankMutation();
       } catch (err) {
         showToast(`Save bank.yaml failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("rb-preview-unsaved-bank-btn").addEventListener("click", async () => {
+      const bank = syncRbHeaderFromDom();
+      if (!bank) return;
+      const btn = el("rb-preview-unsaved-bank-btn");
+      btn.disabled = true;
+      try {
+        await fetchResumeBankPreview({ bank });
+        showToast("Compiled unsaved Header & Limits preview.", "success");
+      } catch (err) {
+        showToast(`Preview failed: ${err.message}`, "error");
       } finally {
         btn.disabled = false;
       }
@@ -2880,6 +3110,7 @@
         ],
       });
       renderRbExperienceSection();
+      showToast("Added new experience role draft.", "info");
     });
 
     el("rb-save-exp-btn").addEventListener("click", async () => {
@@ -2901,6 +3132,20 @@
       }
     });
 
+    el("rb-preview-unsaved-exp-btn").addEventListener("click", async () => {
+      if (!state.resumeBank) return;
+      const btn = el("rb-preview-unsaved-exp-btn");
+      btn.disabled = true;
+      try {
+        await fetchResumeBankPreview({ experiences: state.resumeBank.experiences });
+        showToast("Compiled unsaved Experience preview.", "success");
+      } catch (err) {
+        showToast(`Preview failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     el("rb-add-edu-btn").addEventListener("click", () => {
       if (!state.resumeBank) return;
       const idx = state.resumeBank.educations.length + 1;
@@ -2917,6 +3162,7 @@
         coursework: [],
       });
       renderRbEducationSection();
+      showToast("Added new education entry draft.", "info");
     });
 
     el("rb-save-edu-btn").addEventListener("click", async () => {
@@ -2938,11 +3184,26 @@
       }
     });
 
+    el("rb-preview-unsaved-edu-btn").addEventListener("click", async () => {
+      if (!state.resumeBank) return;
+      const btn = el("rb-preview-unsaved-edu-btn");
+      btn.disabled = true;
+      try {
+        await fetchResumeBankPreview({ educations: state.resumeBank.educations });
+        showToast("Compiled unsaved Education preview.", "success");
+      } catch (err) {
+        showToast(`Preview failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     el("rb-add-cat-btn").addEventListener("click", () => {
       if (!state.resumeBank) return;
       const idx = state.resumeBank.skills.categories.length + 1;
       state.resumeBank.skills.categories.push({ id: `cat_${idx}`, label: `Category ${idx}` });
       renderRbSkillsSection();
+      showToast("Added new skill category.", "info");
     });
 
     el("rb-add-skill-btn").addEventListener("click", () => {
@@ -2959,26 +3220,39 @@
         aliases: [],
       });
       renderRbSkillsSection();
+      showToast("Added new skill draft.", "info");
     });
 
     el("rb-save-skills-btn").addEventListener("click", async () => {
-      if (!state.resumeBank) return;
+      const skillsPayload = syncRbSkillsRulesFromDom();
+      if (!skillsPayload) return;
       const btn = el("rb-save-skills-btn");
       btn.disabled = true;
       try {
-        state.resumeBank.skills.rules = {
-          max_tier3_total: Number(el("rb-skills-max-tier3").value),
-          prefer_substantiated: el("rb-skills-prefer-substantiated").checked,
-        };
         const res = await apiFetch("/api/resume-bank/skills", {
           method: "PUT",
-          body: JSON.stringify(state.resumeBank.skills),
+          body: JSON.stringify(skillsPayload),
         });
         applyLoadedResumeBank(res);
         showRbResetFeedback("Saved skills.yaml.", res);
         await afterResumeBankMutation();
       } catch (err) {
         showToast(`Save skills.yaml failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("rb-preview-unsaved-skills-btn").addEventListener("click", async () => {
+      const skillsPayload = syncRbSkillsRulesFromDom();
+      if (!skillsPayload) return;
+      const btn = el("rb-preview-unsaved-skills-btn");
+      btn.disabled = true;
+      try {
+        await fetchResumeBankPreview({ skills: skillsPayload });
+        showToast("Compiled unsaved Skills preview.", "success");
+      } catch (err) {
+        showToast(`Preview failed: ${err.message}`, "error");
       } finally {
         btn.disabled = false;
       }
@@ -3009,15 +3283,21 @@
       });
       state.rbSelectedProjectIdx = state.resumeBank.projects.length - 1;
       renderRbProjectsSection();
+      showToast("Created new project draft.", "info");
     });
 
     el("rb-save-template-btn").addEventListener("click", async () => {
+      const tplText = el("rb-template-editor").value;
+      if (!tplText.trim()) {
+        showToast("template.tex cannot be empty.", "error");
+        return;
+      }
       const btn = el("rb-save-template-btn");
       btn.disabled = true;
       try {
         const res = await apiFetch("/api/resume-bank/template", {
           method: "PUT",
-          body: JSON.stringify({ content: el("rb-template-editor").value }),
+          body: JSON.stringify({ content: tplText }),
         });
         if (state.resumeBank) {
           state.resumeBank.template = { is_custom: res.is_custom, content: res.content };
@@ -3051,13 +3331,30 @@
     });
 
     el("rb-import-tex-btn").addEventListener("click", async () => {
+      const texRaw = el("rb-import-tex-input").value;
+      const errBox = el("rb-import-error");
+      const errText = el("rb-import-error-text");
+      if (!texRaw.trim()) {
+        const msg = "Please paste a LaTeX (.tex) resume before clicking Import .tex.";
+        if (errText) {
+          errText.textContent = msg;
+        } else {
+          errBox.textContent = msg;
+        }
+        errBox.classList.remove("hidden");
+        showToast(msg, "error");
+        return;
+      }
+      errBox.classList.add("hidden");
+      if (errText) errText.textContent = "";
+
       const btn = el("rb-import-tex-btn");
       btn.disabled = true;
       try {
         const res = await apiFetch("/api/resume-bank/import-tex", {
           method: "POST",
           body: JSON.stringify({
-            tex_content: el("rb-import-tex-input").value,
+            tex_content: texRaw,
             smart_import: el("rb-import-smart-toggle").checked,
           }),
         });
@@ -3065,7 +3362,14 @@
         showRbResetFeedback("Imported .tex into Resume Bank.", res);
         await afterResumeBankMutation();
       } catch (err) {
-        showToast(`Import .tex failed: ${err.message}`, "error");
+        const msg = `Import .tex failed: ${err.message}`;
+        if (errText) {
+          errText.textContent = msg;
+        } else {
+          errBox.textContent = msg;
+        }
+        errBox.classList.remove("hidden");
+        showToast(msg, "error");
       } finally {
         btn.disabled = false;
       }
@@ -3076,6 +3380,7 @@
       btn.disabled = true;
       try {
         await fetchResumeBankPreview(null);
+        showToast("Compiled Base Resume Preview.", "success");
       } catch (err) {
         showToast(`Preview failed: ${err.message}`, "error");
       } finally {
@@ -3084,10 +3389,16 @@
     });
 
     el("rb-preview-unsaved-tpl-btn").addEventListener("click", async () => {
+      const tplText = el("rb-template-editor").value;
+      if (!tplText.trim()) {
+        showToast("template.tex cannot be empty.", "error");
+        return;
+      }
       const btn = el("rb-preview-unsaved-tpl-btn");
       btn.disabled = true;
       try {
-        await fetchResumeBankPreview(el("rb-template-editor").value);
+        await fetchResumeBankPreview({ template_tex: tplText });
+        showToast("Compiled unsaved template preview.", "success");
       } catch (err) {
         showToast(`Template preview failed: ${err.message}`, "error");
       } finally {
@@ -3097,6 +3408,7 @@
   }
 
   async function init() {
+    initTheme();
     bindEvents();
     try {
       await Promise.all([loadSummary(), loadJobs(), loadBoards(), loadOverrides()]);

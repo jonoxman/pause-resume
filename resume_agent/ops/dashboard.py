@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import argparse
-import io
 import json
-import shutil
 import subprocess
 import tempfile
 import threading
@@ -152,6 +150,12 @@ class ResumeBankImportTexRequest(BaseModel):
 class ResumeBankPreviewRequest(BaseModel):
     template_tex: Optional[str] = None
     mode: str = "default"
+    bank: Optional[dict[str, Any]] = None
+    experiences: Optional[list[dict[str, Any]]] = None
+    educations: Optional[list[dict[str, Any]]] = None
+    skills: Optional[dict[str, Any]] = None
+    project: Optional[dict[str, Any]] = None
+    project_target_id: Optional[str] = None
 
 
 def validate_loopback_host(host: str) -> str:
@@ -421,14 +425,9 @@ def _compile_preview_pdf(
                 )
 
             pdf_bytes = work_pdf.read_bytes()
-            pages = 1
-            try:
-                from pypdf import PdfReader
-
-                pages = len(PdfReader(io.BytesIO(pdf_bytes)).pages)
-            except Exception:
-                pages = 1
-            fill_ratio = build_resume._parse_fill_ratio(log_text, stdout_text)
+            pages = build_resume.count_pdf_pages(log_text, stdout_text, pdf_bytes)
+            last_page_fill = build_resume._parse_fill_ratio(log_text, stdout_text)
+            fill_ratio = build_resume.compute_total_fill_ratio(pages, last_page_fill)
             return pdf_bytes, pages, fill_ratio
         finally:
             build_resume.cleanup_latex_artifacts(tmp_dir, stem="preview")
@@ -1300,32 +1299,21 @@ def create_app(
             )
 
         try:
-            bank = resume_bank.load_resume_bank(resolved_bank_dir, validate_latex=True)
+            tex_source = resume_bank.preview_staged_bank(
+                resolved_bank_dir,
+                bank_payload=req.bank,
+                experience_payload=req.experiences,
+                education_payload=req.educations,
+                skills_payload=req.skills,
+                project_payload=req.project,
+                project_target_id=req.project_target_id,
+                template_tex=req.template_tex,
+                mode=mode,
+            )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-        selection = (
-            resume_bank.build_all_selection(bank)
-            if mode == "all"
-            else resume_bank.resolve_selection(bank, {})
-        )
-
-        if req.template_tex is not None:
-            try:
-                resume_bank.validate_template_tex(req.template_tex)
-            except resume_bank.ResumeBankValidationError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            with tempfile.TemporaryDirectory(prefix="rb_tpl_") as tmp_tpl_dir:
-                tpl_path = Path(tmp_tpl_dir) / "template.tex"
-                tpl_path.write_text(req.template_tex, encoding="utf-8")
-                from dataclasses import replace
-
-                effective_bank = replace(bank, template_path=tpl_path)
-                tex_source = resume_bank.render_resume_tex(effective_bank, selection)
-        else:
-            tex_source = resume_bank.render_resume_tex(bank, selection)
 
         pdf_bytes, pages, fill_ratio = _compile_preview_pdf(
             tex_source,

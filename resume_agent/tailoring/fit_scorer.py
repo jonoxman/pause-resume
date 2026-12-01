@@ -570,29 +570,17 @@ def score_staged_queue(
             scored_count += 1
 
             if score < min_score:
-                build_resume.main(
-                    [
-                        "skip",
-                        "--db-id",
-                        str(db_id),
-                        "--job-file",
-                        str(job_path),
-                        "--company",
-                        company,
-                        "--role",
-                        role,
-                        "--job-id",
-                        job_id,
-                        "--score",
-                        str(score),
-                        "--reason",
-                        reason,
-                        "--db-path",
-                        str(resolved_db),
-                        "--output-dir",
-                        str(resolved_out),
-                        "--no-csv",
-                    ]
+                build_resume.mark_job_skipped(
+                    db_id=db_id,
+                    job_file=job_path,
+                    company=company,
+                    role=role,
+                    job_id=job_id,
+                    score=score,
+                    reason=reason,
+                    db_path=resolved_db,
+                    output_dir=resolved_out,
+                    skip_csv=True,
                 )
                 rejected_ids.append(db_id)
             else:

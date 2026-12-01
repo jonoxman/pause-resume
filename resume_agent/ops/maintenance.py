@@ -10,7 +10,6 @@ import logging
 from pathlib import Path
 import re
 import sqlite3
-import sys
 from typing import Any, Optional, Sequence
 from urllib.parse import parse_qs, urlsplit
 

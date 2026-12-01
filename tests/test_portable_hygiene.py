@@ -35,13 +35,9 @@ TEMPLATE_CONFIG_DIR = PROJECT_ROOT / "templates" / "config"
 # ---------------------------------------------------------------------------
 
 
-def _extract_pdflatex_paths(cmd: list[str]) -> tuple[Path, Path]:
-    out_dir = None
-    for arg in cmd:
-        if arg.startswith("-output-directory="):
-            out_dir = Path(arg.split("=", 1)[1])
+def _extract_pdflatex_paths(cmd: list[str], kwargs: dict[str, Any]) -> tuple[Path, Path]:
+    out_dir = Path(kwargs["cwd"])
     tex_arg = Path(cmd[-1])
-    assert out_dir is not None
     return out_dir, tex_arg
 
 
@@ -53,7 +49,6 @@ def _spawn_all_latex_artifacts(work_dir: Path, stem: str) -> None:
 @pytest.mark.parametrize("mode", ["success", "log_error", "stdout_only_error"])
 def test_pdflatex_removes_all_artifacts_and_preserves_diagnostics(
     tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
     mode: str,
 ):
     db_file = tmp_path / "jobs.db"
@@ -65,15 +60,11 @@ def test_pdflatex_removes_all_artifacts_and_preserves_diagnostics(
     job_file = q_dir / f"job_{jid}.txt"
     job_file.write_text(f"DB_ID: {jid}\nATS_TYPE: custom\n\nBackend role", encoding="utf-8")
 
-    draft = tmp_path / "draft_resume.tex"
-    draft.write_text(r"\documentclass{article}\begin{document}Hi\end{document}", encoding="utf-8")
-    # Also pre-plant stale artifacts next to draft and output_dir to confirm cleanup
-    _spawn_all_latex_artifacts(tmp_path, "draft_resume")
-
+    tex_src = r"\documentclass{article}\begin{document}Hi\end{document}"
     observed_work_dirs: list[Path] = []
 
     def fake_run(cmd, **kwargs):
-        work_dir, work_tex = _extract_pdflatex_paths(cmd)
+        work_dir, work_tex = _extract_pdflatex_paths(cmd, kwargs)
         observed_work_dirs.append(work_dir)
         _spawn_all_latex_artifacts(work_dir, work_tex.stem)
         if mode == "success":
@@ -103,42 +94,54 @@ def test_pdflatex_removes_all_artifacts_and_preserves_diagnostics(
         patch("resume_agent.tailoring.build_resume.find_pdflatex", return_value="pdflatex"),
         patch("resume_agent.tailoring.build_resume.subprocess.run", side_effect=fake_run),
     ):
-        rc = build_resume.main(
-            [
-                "compile",
-                "--db-id", str(jid),
-                "--job-file", str(job_file),
-                "--company", "Acme",
-                "--role", "Backend",
-                "--job-id", "A-1",
-                "--score", "8",
-                "--reason", "Good match",
-                "--tex-file", str(draft),
-                "--db-path", str(db_file),
-                "--output-dir", str(out_dir),
-            ]
+        res = build_resume.compile_tex_source(tex_src, work_dir_parent=out_dir)
+
+    if res.ok and res.pdf_bytes is not None:
+        build_resume.save_compiled_resume(
+            tex_source=tex_src,
+            pdf_bytes=res.pdf_bytes,
+            db_id=jid,
+            job_file=job_file,
+            company="Acme",
+            role="Backend",
+            job_id="A-1",
+            score=8,
+            reason="Good match",
+            db_path=db_file,
+            output_dir=out_dir,
+        )
+    else:
+        build_resume.mark_tailoring_failed(
+            db_id=jid,
+            job_file=job_file,
+            company="Acme",
+            role="Backend",
+            job_id="A-1",
+            score=8,
+            reason=res.error,
+            note=res.error,
+            db_path=db_file,
+            output_dir=out_dir,
         )
 
-    stdout_out = capsys.readouterr().out
     row = db.get_job(jid, db_path=db_file)
 
     if mode == "success":
-        assert rc == 0
-        assert "COMPILED_OK" in stdout_out
+        assert res.ok is True
         assert (out_dir / "Acme_Backend_A-1.pdf").is_file()
         assert row["status"] == "TAILORED"
     elif mode == "log_error":
-        assert rc == 1
-        assert "Undefined control sequence" in stdout_out
+        assert res.ok is False
+        assert "Undefined control sequence" in res.error
         assert "Undefined control sequence" in (row["fit_reason"] or "")
         assert row["status"] == "FAILED"
     else:
-        assert rc == 1
-        assert "Missing $ inserted" in stdout_out
+        assert res.ok is False
+        assert "Missing $ inserted" in res.error
         assert "Missing $ inserted" in (row["fit_reason"] or "")
         assert row["status"] == "FAILED"
 
-    # Zero LaTeX auxiliary artifacts may survive in output_dir or draft dir
+    # Zero LaTeX auxiliary artifacts may survive in output_dir or tmp_path
     for folder in (out_dir, tmp_path):
         for ext in build_resume.LATEX_ARTIFACT_SUFFIXES:
             assert list(folder.glob(f"*{ext}")) == [], f"Leftover {ext} in {folder}"
@@ -231,10 +234,10 @@ def test_paths_with_spaces_across_build_scheduler_sandbox_and_dashboard(tmp_path
     shutil.copytree(TEMPLATE_RESUME_BANK, bank_spaced)
     loaded_spaced = resume_bank.load_resume_bank(bank_spaced)
     sel_spaced = resume_bank.resolve_selection(loaded_spaced, {})
-    draft.write_text(resume_bank.render_resume_tex(loaded_spaced, sel_spaced), encoding="utf-8")
+    tex_spaced = resume_bank.render_resume_tex(loaded_spaced, sel_spaced)
 
     def fake_ok(cmd, **kwargs):
-        work_dir, work_tex = _extract_pdflatex_paths(cmd)
+        work_dir, work_tex = _extract_pdflatex_paths(cmd, kwargs)
         assert kwargs["cwd"] == str(work_dir)
         assert "My Resume Workspace (v2)" in str(work_dir)
         assert work_tex.name == Path(cmd[-1]).name
@@ -249,22 +252,22 @@ def test_paths_with_spaces_across_build_scheduler_sandbox_and_dashboard(tmp_path
         patch("resume_agent.tailoring.build_resume.find_pdflatex", return_value=r"C:\Program Files\MiKTeX\pdflatex.exe"),
         patch("resume_agent.tailoring.build_resume.subprocess.run", side_effect=fake_ok),
     ):
-        rc = build_resume.main(
-            [
-                "compile",
-                "--db-id", str(jid),
-                "--job-file", str(job_file),
-                "--company", "Space Co",
-                "--role", "ML Eng",
-                "--job-id", "SP-1",
-                "--score", "9",
-                "--reason", "Fits",
-                "--tex-file", str(draft),
-                "--db-path", str(db_file),
-                "--output-dir", str(out_dir),
-            ]
-        )
-    assert rc == 0
+        res = build_resume.compile_tex_source(tex_spaced, work_dir_parent=out_dir)
+
+    assert res.ok is True and res.pdf_bytes is not None
+    build_resume.save_compiled_resume(
+        tex_source=tex_spaced,
+        pdf_bytes=res.pdf_bytes,
+        db_id=jid,
+        job_file=job_file,
+        company="Space Co",
+        role="ML Eng",
+        job_id="SP-1",
+        score=9,
+        reason="Fits",
+        db_path=db_file,
+        output_dir=out_dir,
+    )
     assert (out_dir / "Space_Co_ML_Eng_SP-1.pdf").is_file()
 
     # 3b. setup_scheduler space quoting

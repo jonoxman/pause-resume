@@ -13,17 +13,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_BANK_DIR = PROJECT_ROOT / "templates" / "resume_bank"
 
 
-def _extract_pdflatex_paths(cmd: list[str]) -> tuple[Path, Path]:
-    out_dir = None
-    for arg in cmd:
-        if arg.startswith("-output-directory="):
-            out_dir = Path(arg.split("=", 1)[1])
-    tex_path = Path(cmd[-1])
-    assert out_dir is not None
-    return out_dir, tex_path
-
-
-def test_skip_updates_db_csv_and_deletes_queue_file(tmp_path: Path):
+def test_mark_job_skipped_updates_db_csv_and_deletes_queue_file(tmp_path: Path):
     db_file = tmp_path / "jobs.db"
     out_dir = tmp_path / "tailored_resumes"
     q_dir = tmp_path / "queue"
@@ -33,21 +23,17 @@ def test_skip_updates_db_csv_and_deletes_queue_file(tmp_path: Path):
     job_file = q_dir / f"job_{jid}.txt"
     job_file.write_text(f"DB_ID: {jid}\nATS_TYPE: custom\n\nSenior Java Architect", encoding="utf-8")
 
-    rc = build_resume.main(
-        [
-            "skip",
-            "--db-id", str(jid),
-            "--job-file", str(job_file),
-            "--company", "MegaBank",
-            "--role", "Java Architect",
-            "--job-id", "MB-1",
-            "--score", "3",
-            "--reason", "Requires 10+ years Java enterprise architecture.",
-            "--db-path", str(db_file),
-            "--output-dir", str(out_dir),
-        ]
+    build_resume.mark_job_skipped(
+        db_id=jid,
+        job_file=job_file,
+        company="MegaBank",
+        role="Java Architect",
+        job_id="MB-1",
+        score=3,
+        reason="Requires 10+ years Java enterprise architecture.",
+        db_path=db_file,
+        output_dir=out_dir,
     )
-    assert rc == 0
     assert not job_file.exists()
 
     row = db.get_job(jid, db_path=db_file)
@@ -57,113 +43,66 @@ def test_skip_updates_db_csv_and_deletes_queue_file(tmp_path: Path):
     assert (out_dir / "batch_summary.csv").exists()
 
 
-def test_compile_mocked_overflow_error_and_retry_success(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
-    db_file = tmp_path / "jobs.db"
-    out_dir = tmp_path / "tailored_resumes"
-    q_dir = tmp_path / "queue"
-    q_dir.mkdir()
+def test_compile_tex_source_multipage_fill_and_rerun_behavior(tmp_path: Path):
+    tex = r"\documentclass{article}\begin{document}Test\end{document}"
 
-    jid, _ = db.upsert_job(raw_text="AI Engineer Python PyTorch", status="PREFILTER_PASSED", db_path=db_file)
-    job_file = q_dir / f"job_{jid}.txt"
-    job_file.write_text(f"DB_ID: {jid}\nATS_TYPE: greenhouse\n\nAI Engineer", encoding="utf-8")
-    draft = tmp_path / "draft_resume.tex"
-    draft.write_text("\\documentclass{article}\\begin{document}Test\\end{document}", encoding="utf-8")
+    pass_counts = [0]
 
-    def fake_latex_error(cmd, **kwargs):
-        work_dir, work_tex = _extract_pdflatex_paths(cmd)
+    def fake_single_pass(cmd, **kwargs):
+        pass_counts[0] += 1
+        assert "-no-shell-escape" in cmd
+        assert not any(arg.startswith("-output-directory") for arg in cmd)
+        work_dir = Path(kwargs["cwd"])
+        work_tex = Path(cmd[-1])
+        (work_dir / f"{work_tex.stem}.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
         (work_dir / f"{work_tex.stem}.log").write_text(
-            "! Undefined control sequence.\nl.12 \\badmacro\n",
+            f"Output written on {work_tex.stem}.pdf (1 page, 5000 bytes).\n"
+            "RESUME_FILL_PT:450.0pt/500.0pt\n",
             encoding="utf-8",
         )
-        return subprocess.CompletedProcess(cmd, 1)
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
 
-    with patch("resume_agent.tailoring.build_resume.subprocess.run", side_effect=fake_latex_error):
-        rc_err = build_resume.main(
-            [
-                "compile",
-                "--db-id", str(jid),
-                "--job-file", str(job_file),
-                "--company", "Acme AI",
-                "--role", "AI Engineer",
-                "--job-id", "AC-9",
-                "--score", "8",
-                "--reason", "Strong match",
-                "--tex-file", str(draft),
-                "--db-path", str(db_file),
-                "--output-dir", str(out_dir),
-            ]
-        )
-    assert rc_err == 1
-    assert "LATEX_ERROR" in capsys.readouterr().out
-    assert job_file.exists()
-    assert db.get_job(jid, db_path=db_file)["status"] == "FAILED"
-    assert list(out_dir.glob("*.pdf")) == []
+    with patch("resume_agent.tailoring.build_resume.find_pdflatex", return_value="pdflatex"), patch(
+        "resume_agent.tailoring.build_resume.subprocess.run", side_effect=fake_single_pass
+    ):
+        res1 = build_resume.compile_tex_source(tex, work_dir_parent=tmp_path)
 
-    def fake_overflow(cmd, **kwargs):
-        work_dir, work_tex = _extract_pdflatex_paths(cmd)
-        (work_dir / f"{work_tex.stem}.pdf").write_bytes(b"%PDF-1.4 fake 2p")
-        (work_dir / f"{work_tex.stem}.log").write_text(
-            f"Output written on {work_tex.stem}.pdf (2 pages, 12345 bytes).\n",
-            encoding="utf-8",
-        )
-        return subprocess.CompletedProcess(cmd, 0)
+    assert res1.ok is True
+    assert res1.pages == 1
+    assert res1.fill_ratio == 0.9
+    assert pass_counts[0] == 1
 
-    with patch("resume_agent.tailoring.build_resume.subprocess.run", side_effect=fake_overflow):
-        rc_ovf = build_resume.main(
-            [
-                "compile",
-                "--db-id", str(jid),
-                "--job-file", str(job_file),
-                "--company", "Acme AI",
-                "--role", "AI Engineer",
-                "--job-id", "AC-9",
-                "--score", "8",
-                "--reason", "Strong match",
-                "--tex-file", str(draft),
-                "--db-path", str(db_file),
-                "--output-dir", str(out_dir),
-            ]
-        )
-    assert rc_ovf == 1
-    assert "OVERFLOW" in capsys.readouterr().out
-    assert job_file.exists()
-    assert db.get_job(jid, db_path=db_file)["status"] == "FAILED"
-    assert list(out_dir.glob("*.pdf")) == []
+    # Multi-page + rerun case: 2 pages with 30% on page 2 -> cumulative 1.3
+    pass_counts_2 = [0]
 
-    def fake_ok_1p(cmd, **kwargs):
-        work_dir, work_tex = _extract_pdflatex_paths(cmd)
-        (work_dir / f"{work_tex.stem}.pdf").write_bytes(b"%PDF-1.4 fake 1p")
-        (work_dir / f"{work_tex.stem}.log").write_text(
-            f"Output written on {work_tex.stem}.pdf (1 page, 9000 bytes).\n",
-            encoding="utf-8",
-        )
-        return subprocess.CompletedProcess(cmd, 0)
+    def fake_two_page_rerun(cmd, **kwargs):
+        pass_counts_2[0] += 1
+        work_dir = Path(kwargs["cwd"])
+        work_tex = Path(cmd[-1])
+        (work_dir / f"{work_tex.stem}.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+        if pass_counts_2[0] == 1:
+            (work_dir / f"{work_tex.stem}.log").write_text(
+                "LaTeX Warning: Label(s) may have changed. Rerun to get cross-references right.\n"
+                f"Output written on {work_tex.stem}.pdf (2 pages, 8000 bytes).\n",
+                encoding="utf-8",
+            )
+        else:
+            (work_dir / f"{work_tex.stem}.log").write_text(
+                f"Output written on {work_tex.stem}.pdf (2 pages, 8000 bytes).\n"
+                "RESUME_FILL_PT:150.0pt/500.0pt\n",
+                encoding="utf-8",
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
 
-    with patch("resume_agent.tailoring.build_resume.subprocess.run", side_effect=fake_ok_1p):
-        rc_ok = build_resume.main(
-            [
-                "compile",
-                "--db-id", str(jid),
-                "--job-file", str(job_file),
-                "--company", "Acme AI",
-                "--role", "AI Engineer",
-                "--job-id", "AC-9",
-                "--score", "8",
-                "--reason", "Strong match",
-                "--tex-file", str(draft),
-                "--db-path", str(db_file),
-                "--output-dir", str(out_dir),
-            ]
-        )
-    assert rc_ok == 0
-    assert "COMPILED_OK" in capsys.readouterr().out
-    assert not job_file.exists()
-    assert not draft.exists()
+    with patch("resume_agent.tailoring.build_resume.find_pdflatex", return_value="pdflatex"), patch(
+        "resume_agent.tailoring.build_resume.subprocess.run", side_effect=fake_two_page_rerun
+    ):
+        res2 = build_resume.compile_tex_source(tex, work_dir_parent=tmp_path)
 
-    row = db.get_job(jid, db_path=db_file)
-    assert row["status"] == "TAILORED"
-    assert (out_dir / "Acme_AI_AI_Engineer_AC-9.pdf").exists()
-    assert (out_dir / "Acme_AI_AI_Engineer_AC-9.tex").exists()
+    assert res2.ok is True
+    assert res2.pages == 2
+    assert res2.fill_ratio == 1.3
+    assert pass_counts_2[0] == 2
 
 
 def test_real_pdflatex_smoke_compile_from_resume_bank(tmp_path: Path):
@@ -222,51 +161,6 @@ def test_real_pdflatex_smoke_compile_from_resume_bank(tmp_path: Path):
     assert len(csv_rows) == 1
     assert csv_rows[0]["Company"] == "SmokeCo"
     assert csv_rows[0]["Status"] == "TAILORED"
-
-
-def test_pdflatex_uses_no_shell_escape(tmp_path: Path):
-    db_file = tmp_path / "jobs.db"
-    out_dir = tmp_path / "tailored_resumes"
-    q_dir = tmp_path / "queue"
-    q_dir.mkdir()
-
-    jid, _ = db.upsert_job(raw_text="ML Engineer", status="PREFILTER_PASSED", db_path=db_file)
-    job_file = q_dir / f"job_{jid}.txt"
-    job_file.write_text(f"DB_ID: {jid}\nATS_TYPE: greenhouse\n\nML Engineer", encoding="utf-8")
-    draft = tmp_path / "draft_resume.tex"
-    draft.write_text("\\documentclass{article}\\begin{document}Test\\end{document}", encoding="utf-8")
-
-    seen_cmds: list[list[str]] = []
-
-    def fake_pdflatex(cmd, **kwargs):
-        seen_cmds.append(list(cmd))
-        work_dir, work_tex = _extract_pdflatex_paths(cmd)
-        (work_dir / f"{work_tex.stem}.log").write_text("Output written on test.pdf (1 page).\n", encoding="utf-8")
-        (work_dir / f"{work_tex.stem}.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
-        return subprocess.CompletedProcess(cmd, 0)
-
-    with patch("resume_agent.tailoring.build_resume.find_pdflatex", return_value="pdflatex"), patch(
-        "resume_agent.tailoring.build_resume.subprocess.run", side_effect=fake_pdflatex
-    ):
-        rc = build_resume.main(
-            [
-                "compile",
-                "--db-id", str(jid),
-                "--job-file", str(job_file),
-                "--company", "SafeCo",
-                "--role", "ML Engineer",
-                "--job-id", "SF-1",
-                "--score", "8",
-                "--reason", "Good match",
-                "--tex-file", str(draft),
-                "--db-path", str(db_file),
-                "--output-dir", str(out_dir),
-            ]
-        )
-
-    assert rc == 0
-    assert len(seen_cmds) == 1
-    assert "-no-shell-escape" in seen_cmds[0]
 
 
 def test_build_unique_stem_avoids_pdf_collision_across_jobs(tmp_path: Path):
@@ -367,201 +261,3 @@ def test_run_agent_forwards_custom_dir_flags_and_compiles_json_selection(tmp_pat
     assert (out_dir / "Acme_Backend_Eng_AC-42.pdf").is_file()
     assert (out_dir / "Acme_Backend_Eng_AC-42.tex").is_file()
     assert not (q_dir / f"job_{jid}.txt").exists()
-
-
-def test_lint_resume_style_detects_cliches_and_duplicate_verbs_and_ignores_comments():
-    bank = resume_bank.load_resume_bank(TEMPLATE_BANK_DIR)
-    rendered = resume_bank.render_resume_tex(bank, resume_bank.resolve_selection(bank, {}))
-    assert build_resume.lint_resume_style(rendered) == []
-
-    bad_tex = r"""
-\documentclass{article}
-\begin{document}
-% \item Spearheaded a commented-out bullet that must be ignored.
-% \item Built another commented bullet.
-% \item Built a second commented bullet.
-\begin{itemize}
-    \item \textbf{Built} a streaming log parser in Python achieving 95\% accuracy.
-    \item Built an automated CI suite using pytest.
-    \item Leveraged cutting-edge tools to ship fast.
-\end{itemize}
-\begin{itemize}
-    \item \textbf{Languages:} Python, SQL
-    \item \textbf{Tools:} Docker, Git
-\end{itemize}
-\end{document}
-"""
-    violations = build_resume.lint_resume_style(bad_tex)
-    assert any("cutting-edge" in v for v in violations)
-    assert any("leveraged" in v for v in violations)
-    assert any("Duplicate leading verb 'built'" in v for v in violations)
-    assert not any("spearheaded" in v for v in violations)
-
-
-def test_compile_style_error_blocks_pdflatex_and_skip_flag_bypasses(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-):
-    db_file = tmp_path / "jobs.db"
-    out_dir = tmp_path / "tailored_resumes"
-    q_dir = tmp_path / "queue"
-    q_dir.mkdir()
-
-    jid, _ = db.upsert_job(raw_text="AI Engineer", status="PREFILTER_PASSED", db_path=db_file)
-    job_file = q_dir / f"job_{jid}.txt"
-    job_file.write_text(f"DB_ID: {jid}\nATS_TYPE: greenhouse\n\nAI Engineer", encoding="utf-8")
-    draft = tmp_path / "draft_resume.tex"
-    draft.write_text(
-        r"\documentclass{article}\begin{document}\begin{itemize}\item Spearheaded an innovative pipeline.\end{itemize}\end{document}",
-        encoding="utf-8",
-    )
-
-    with patch("resume_agent.tailoring.build_resume.subprocess.run") as mock_run:
-        rc_style = build_resume.main(
-            [
-                "compile",
-                "--db-id", str(jid),
-                "--job-file", str(job_file),
-                "--company", "Acme",
-                "--role", "AI Engineer",
-                "--job-id", "AC-1",
-                "--score", "8",
-                "--reason", "Good match",
-                "--tex-file", str(draft),
-                "--db-path", str(db_file),
-                "--output-dir", str(out_dir),
-            ]
-        )
-    assert rc_style == 1
-    mock_run.assert_not_called()
-    assert "STYLE_ERROR" in capsys.readouterr().out
-    assert db.get_job(jid, db_path=db_file)["status"] == "FAILED"
-
-    def fake_ok_1p(cmd, **kwargs):
-        work_dir, work_tex = _extract_pdflatex_paths(cmd)
-        (work_dir / f"{work_tex.stem}.pdf").write_bytes(b"%PDF-1.4 fake 1p")
-        (work_dir / f"{work_tex.stem}.log").write_text(
-            f"Output written on {work_tex.stem}.pdf (1 page, 9000 bytes).\n",
-            encoding="utf-8",
-        )
-        return subprocess.CompletedProcess(cmd, 0)
-
-    with patch("resume_agent.tailoring.build_resume.find_pdflatex", return_value="pdflatex"), patch(
-        "resume_agent.tailoring.build_resume.subprocess.run", side_effect=fake_ok_1p
-    ):
-        rc_skip = build_resume.main(
-            [
-                "compile",
-                "--db-id", str(jid),
-                "--job-file", str(job_file),
-                "--company", "Acme",
-                "--role", "AI Engineer",
-                "--job-id", "AC-1",
-                "--score", "8",
-                "--reason", "Good match",
-                "--tex-file", str(draft),
-                "--skip-style-lint",
-                "--db-path", str(db_file),
-                "--output-dir", str(out_dir),
-            ]
-        )
-    assert rc_skip == 0
-    assert db.get_job(jid, db_path=db_file)["status"] == "TAILORED"
-
-
-def test_pdflatex_skips_second_pass_without_xref_warning_and_reruns_when_needed(tmp_path: Path):
-    db_file = tmp_path / "jobs.db"
-    out_dir = tmp_path / "tailored_resumes"
-    q_dir = tmp_path / "queue"
-    q_dir.mkdir()
-
-    jid1, _ = db.upsert_job(raw_text="ML Role 1", status="PREFILTER_PASSED", db_path=db_file)
-    jf1 = q_dir / f"job_{jid1}.txt"
-    jf1.write_text(f"DB_ID: {jid1}\n\nML Role 1", encoding="utf-8")
-    draft1 = tmp_path / "draft1.tex"
-    draft1.write_text(r"\documentclass{article}\begin{document}Clean\end{document}", encoding="utf-8")
-
-    pass_counts: list[int] = [0]
-
-    def fake_single_pass(cmd, **kwargs):
-        pass_counts[0] += 1
-        assert "-no-shell-escape" in cmd
-        work_dir, work_tex = _extract_pdflatex_paths(cmd)
-        (work_dir / f"{work_tex.stem}.pdf").write_bytes(b"%PDF-1.4 ok")
-        (work_dir / f"{work_tex.stem}.log").write_text(
-            f"Output written on {work_tex.stem}.pdf (1 page, 5000 bytes).\n",
-            encoding="utf-8",
-        )
-        return subprocess.CompletedProcess(cmd, 0)
-
-    with patch("resume_agent.tailoring.build_resume.find_pdflatex", return_value="pdflatex"), patch(
-        "resume_agent.tailoring.build_resume.subprocess.run", side_effect=fake_single_pass
-    ):
-        rc1 = build_resume.main(
-            [
-                "compile",
-                "--db-id", str(jid1),
-                "--job-file", str(jf1),
-                "--company", "OnePassCo",
-                "--role", "ML Eng",
-                "--job-id", "OP-1",
-                "--score", "8",
-                "--reason", "Fits",
-                "--tex-file", str(draft1),
-                "--db-path", str(db_file),
-                "--output-dir", str(out_dir),
-                "--no-csv",
-            ]
-        )
-
-    assert rc1 == 0
-    assert pass_counts[0] == 1
-    assert not (out_dir / "batch_summary.csv").exists()
-
-    jid2, _ = db.upsert_job(raw_text="ML Role 2", status="PREFILTER_PASSED", db_path=db_file)
-    jf2 = q_dir / f"job_{jid2}.txt"
-    jf2.write_text(f"DB_ID: {jid2}\n\nML Role 2", encoding="utf-8")
-    draft2 = tmp_path / "draft2.tex"
-    draft2.write_text(r"\documentclass{article}\begin{document}Ref\end{document}", encoding="utf-8")
-
-    pass_counts_2: list[int] = [0]
-
-    def fake_two_pass(cmd, **kwargs):
-        pass_counts_2[0] += 1
-        assert "-no-shell-escape" in cmd
-        work_dir, work_tex = _extract_pdflatex_paths(cmd)
-        (work_dir / f"{work_tex.stem}.pdf").write_bytes(b"%PDF-1.4 ok")
-        if pass_counts_2[0] == 1:
-            (work_dir / f"{work_tex.stem}.log").write_text(
-                "LaTeX Warning: Label(s) may have changed. Rerun to get cross-references right.\n"
-                f"Output written on {work_tex.stem}.pdf (1 page, 5000 bytes).\n",
-                encoding="utf-8",
-            )
-        else:
-            (work_dir / f"{work_tex.stem}.log").write_text(
-                f"Output written on {work_tex.stem}.pdf (1 page, 5000 bytes).\n",
-                encoding="utf-8",
-            )
-        return subprocess.CompletedProcess(cmd, 0)
-
-    with patch("resume_agent.tailoring.build_resume.find_pdflatex", return_value="pdflatex"), patch(
-        "resume_agent.tailoring.build_resume.subprocess.run", side_effect=fake_two_pass
-    ):
-        rc2 = build_resume.main(
-            [
-                "compile",
-                "--db-id", str(jid2),
-                "--job-file", str(jf2),
-                "--company", "TwoPassCo",
-                "--role", "ML Eng",
-                "--job-id", "TP-2",
-                "--score", "9",
-                "--reason", "Fits",
-                "--tex-file", str(draft2),
-                "--db-path", str(db_file),
-                "--output-dir", str(out_dir),
-            ]
-        )
-
-    assert rc2 == 0
-    assert pass_counts_2[0] == 2
-    assert (out_dir / "batch_summary.csv").exists()

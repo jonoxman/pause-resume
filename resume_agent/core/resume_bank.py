@@ -1942,3 +1942,89 @@ def reset_template_tex(bank_dir: Path) -> ResumeBank:
     if user_tpl.is_file():
         user_tpl.unlink()
     return load_resume_bank(resolved_bank, validate_latex=True)
+
+
+def preview_staged_bank(
+    bank_dir: Path,
+    *,
+    bank_payload: Optional[Mapping[str, Any]] = None,
+    experience_payload: Optional[Sequence[Mapping[str, Any]]] = None,
+    education_payload: Optional[Sequence[Mapping[str, Any]]] = None,
+    skills_payload: Optional[Mapping[str, Any]] = None,
+    project_payload: Optional[Mapping[str, Any]] = None,
+    project_target_id: Optional[str] = None,
+    template_tex: Optional[str] = None,
+    mode: str = "default",
+) -> str:
+    """
+    Stages `bank_dir` in a temporary directory with optional unsaved overrides,
+    validates schema and LaTeX syntax without mutating `bank_dir`, and returns
+    rendered LaTeX source for the requested preview mode ('default' or 'all').
+    """
+    clean_mode = (mode or "default").strip().lower()
+    if clean_mode not in ("default", "all"):
+        raise ResumeBankValidationError(f"Invalid preview mode {mode!r}. Allowed: ('default', 'all').")
+
+    resolved_bank = Path(bank_dir).resolve()
+    if not resolved_bank.is_dir():
+        raise FileNotFoundError(f"Resume bank directory not found: {resolved_bank}")
+
+    with tempfile.TemporaryDirectory(prefix="rb_preview_stage_") as tmp_str:
+        stage_dir = Path(tmp_str) / "resume_bank"
+        shutil.copytree(resolved_bank, stage_dir)
+        (stage_dir / "projects").mkdir(parents=True, exist_ok=True)
+
+        if bank_payload is not None:
+            (stage_dir / "bank.yaml").write_text(
+                _dump_yaml_str(_normalize_bank_payload(bank_payload)),
+                encoding="utf-8",
+            )
+        if experience_payload is not None:
+            (stage_dir / "experience.yaml").write_text(
+                _dump_yaml_str(_normalize_experience_payload({"experiences": list(experience_payload)})),
+                encoding="utf-8",
+            )
+        if education_payload is not None:
+            (stage_dir / "education.yaml").write_text(
+                _dump_yaml_str(_normalize_education_payload({"educations": list(education_payload)})),
+                encoding="utf-8",
+            )
+        if skills_payload is not None:
+            (stage_dir / "skills.yaml").write_text(
+                _dump_yaml_str(_normalize_skills_payload(skills_payload)),
+                encoding="utf-8",
+            )
+        if project_payload is not None:
+            norm_proj = _normalize_project_payload(project_payload)
+            target_file: Optional[Path] = None
+            if project_target_id and project_target_id.strip():
+                try:
+                    target_file = _find_project_file(stage_dir, project_target_id.strip())
+                except FileNotFoundError:
+                    target_file = None
+            if target_file is None:
+                raw_stem = str(norm_proj.get("id") or norm_proj.get("name") or "")
+                stem = sanitize_project_stem(raw_stem)
+                if stem.startswith("proj_") and len(stem) > 5:
+                    stem = stem[5:]
+                projects_dir = (stage_dir / "projects").resolve()
+                target_file = (projects_dir / f"{stem}.yaml").resolve()
+                idx = 2
+                while target_file.exists():
+                    target_file = (projects_dir / f"{stem}_{idx}.yaml").resolve()
+                    idx += 1
+            if not norm_proj.get("id") and project_target_id:
+                norm_proj["id"] = project_target_id.strip()
+            target_file.write_text(_dump_yaml_str(norm_proj), encoding="utf-8")
+
+        if template_tex is not None:
+            validate_template_tex(template_tex)
+            (stage_dir / "template.tex").write_text(template_tex, encoding="utf-8")
+
+        bank = load_resume_bank(stage_dir, validate_latex=True)
+        selection = (
+            build_all_selection(bank)
+            if clean_mode == "all"
+            else resolve_selection(bank, {})
+        )
+        return render_resume_tex(bank, selection)

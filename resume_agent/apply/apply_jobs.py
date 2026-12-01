@@ -116,13 +116,6 @@ def resolve_target_url(job: dict[str, Any]) -> str:
     return (job.get("apply_url") or job.get("canonical_url") or "").strip()
 
 
-def resolve_job_adapter(job: dict[str, Any]) -> str:
-    """Determines adapter name while strictly forcing LinkedIn jobs to manual_assist."""
-    if is_linkedin_job(job):
-        return "manual_assist"
-    return resolve_adapter_name(job)
-
-
 def resolve_effective_adapter(
     job: Mapping[str, Any],
     *,

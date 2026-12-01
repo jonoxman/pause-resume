@@ -11,8 +11,6 @@ from resume_agent.discovery import harvest_boards
 from resume_agent.discovery import prefilter
 from resume_agent.discovery import prep_queue
 
-from resume_agent import PROJECT_ROOT
-
 
 def _resolve_active_pollers(
     *,

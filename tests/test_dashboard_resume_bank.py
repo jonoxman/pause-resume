@@ -659,16 +659,216 @@ def test_resume_bank_security_guards_and_frontend_assets(tmp_path: Path):
     for dom_id in (
         'data-tab="resume-bank"',
         'id="tab-resume-bank"',
+        'id="theme-toggle-btn"',
+        'id="toast-dismiss-btn"',
+        'id="rb-status-banner-dismiss"',
+        'id="rb-latex-warnings-dismiss"',
+        'id="rb-preview-error-dismiss"',
+        'id="rb-import-error"',
+        'id="rb-import-error-dismiss"',
         'id="rb-preview-all-toggle"',
         'id="rb-preview-btn"',
         'id="rb-preview-iframe"',
         'id="rb-save-bank-btn"',
+        'id="rb-preview-unsaved-bank-btn"',
         'id="rb-save-exp-btn"',
+        'id="rb-preview-unsaved-exp-btn"',
         'id="rb-save-edu-btn"',
+        'id="rb-preview-unsaved-edu-btn"',
         'id="rb-save-skills-btn"',
+        'id="rb-preview-unsaved-skills-btn"',
         'id="rb-new-project-btn"',
         'id="rb-save-template-btn"',
+        'id="rb-preview-unsaved-tpl-btn"',
         'id="rb-reset-template-btn"',
         'id="rb-import-tex-btn"',
     ):
         assert dom_id in html
+
+    assert "Base Resume Preview" in html
+    assert "Live PDF Preview" not in html
+    assert "prefers-color-scheme: dark" in css
+    assert ".rb-skill-card[data-tier=\"1\"]" in css
+    assert ".rb-project-top-actions" in css
+    assert "rb-preview-unsaved-project-btn" in js
+    assert "proj.filename" not in js
+
+
+def test_resume_bank_preview_multipage_count_and_cumulative_fill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    fx = _seed_resume_bank_fixture(tmp_path)
+
+    def _fake_multipage_run(cmd, **kwargs):
+        cwd = Path(kwargs["cwd"])
+        (cwd / "preview.pdf").write_bytes(b"%PDF-1.4\n%2pages\n%%EOF\n")
+        (cwd / "preview.log").write_text(
+            "Output written on preview.pdf (2 pages, 19842 bytes).\n"
+            "RESUME_FILL_PT:210.0pt/700.0pt\n",
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(dashboard.subprocess, "run", _fake_multipage_run)
+    client = _make_client(fx, tmp_path, pdflatex_exe="pdflatex")
+
+    resp = client.post("/api/resume-bank/preview", json={"mode": "all"})
+    assert resp.status_code == 200
+    assert resp.headers["x-resume-preview-pages"] == "2"
+    # 1 full first page + 0.30 of page 2 = 1.30
+    assert resp.headers["x-resume-preview-fill-ratio"] == "1.3"
+
+    # Real pdflatex multi-page compile check when MiKTeX is available
+    exe = build_resume.find_pdflatex()
+    if exe is not None:
+        monkeypatch.undo()
+        real_client = _make_client(fx, tmp_path, pdflatex_exe=exe)
+        cur = real_client.get("/api/resume-bank").json()
+        extra_exps = copy.deepcopy(cur["experiences"])
+        for n in range(1, 7):
+            extra_exps.append(
+                {
+                    "id": f"exp_extra_{n}",
+                    "company": f"Overflow Corp {n}",
+                    "title": "Senior Engineer",
+                    "location": "Anytown, US",
+                    "dates": "2020 -- 2024",
+                    "pinned": True,
+                    "bullets": [
+                        {
+                            "id": f"exp_extra_{n}_b{b}",
+                            "text": f"Engineered high-throughput distributed service {n}-{b} handling 50k RPS across clusters.",
+                            "required": True,
+                            "exclusive_group": None,
+                            "skills": ["python"],
+                            "tags": ["backend"],
+                        }
+                        for b in (1, 2, 3)
+                    ],
+                }
+            )
+        r_real = real_client.post(
+            "/api/resume-bank/preview",
+            json={"mode": "all", "experiences": extra_exps},
+        )
+        assert r_real.status_code == 200, r_real.text
+        pages = int(r_real.headers["x-resume-preview-pages"])
+        assert pages >= 2
+        fill_val = float(r_real.headers["x-resume-preview-fill-ratio"])
+        assert fill_val > 1.0
+
+
+def test_resume_bank_preview_unsaved_sections_without_mutating_disk_or_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    fx = _seed_resume_bank_fixture(tmp_path)
+    recorded_tex: list[str] = []
+
+    def _fake_run(cmd, **kwargs):
+        cwd = Path(kwargs["cwd"])
+        recorded_tex.append((cwd / cmd[-1]).read_text(encoding="utf-8"))
+        (cwd / "preview.pdf").write_bytes(b"%PDF-1.4\n%unsaved\n%%EOF\n")
+        (cwd / "preview.log").write_text(
+            "Output written on preview.pdf (1 page, 5000 bytes).\nRESUME_FILL_PT:550.0pt/680.0pt\n",
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(dashboard.subprocess, "run", _fake_run)
+
+    # Seed one PREFILTER_PASSED job to ensure preview NEVER resets jobs
+    jid, _ = db.upsert_job(
+        raw_text="Backend Engineer",
+        canonical_url="https://boards.greenhouse.io/acme/jobs/777",
+        company="Acme",
+        role="Backend Engineer",
+        status="PREFILTER_PASSED",
+        db_path=fx["db_path"],
+    )
+
+    client = _make_client(fx, tmp_path, pdflatex_exe="pdflatex")
+    cur = client.get("/api/resume-bank").json()
+    disk_before = {
+        f: (fx["bank_dir"] / f).read_text(encoding="utf-8")
+        for f in ("bank.yaml", "experience.yaml", "education.yaml", "skills.yaml")
+    }
+
+    # 1. Unsaved Header & Limits
+    unsaved_bank = copy.deepcopy(cur["bank"])
+    unsaved_bank["header"]["full_name"] = "Unsaved Preview Person"
+    assert client.post("/api/resume-bank/preview", json={"bank": unsaved_bank}).status_code == 200
+    assert "Unsaved Preview Person" in recorded_tex[-1]
+
+    # 2. Unsaved Experience
+    unsaved_exp = copy.deepcopy(cur["experiences"])
+    unsaved_exp[0]["company"] = "Unsaved Rocket Corp"
+    assert client.post("/api/resume-bank/preview", json={"experiences": unsaved_exp}).status_code == 200
+    assert "Unsaved Rocket Corp" in recorded_tex[-1]
+
+    # 3. Unsaved Education
+    unsaved_edu = copy.deepcopy(cur["educations"])
+    unsaved_edu[0]["institution"] = "Unsaved Polytech Institute"
+    assert client.post("/api/resume-bank/preview", json={"educations": unsaved_edu}).status_code == 200
+    assert "Unsaved Polytech Institute" in recorded_tex[-1]
+
+    # 4. Unsaved Skills
+    unsaved_skills = copy.deepcopy(cur["skills"])
+    unsaved_skills["skills"].append(
+        {
+            "id": "zig_unsaved",
+            "name": "ZigLangUnsaved",
+            "category": "languages",
+            "tier": 1,
+            "always_include": True,
+            "generic_fill": False,
+            "aliases": [],
+        }
+    )
+    assert client.post("/api/resume-bank/preview", json={"skills": unsaved_skills}).status_code == 200
+    assert "ZigLangUnsaved" in recorded_tex[-1]
+
+    # 5. Unsaved Project (existing override + new draft)
+    unsaved_proj = copy.deepcopy(cur["projects"][0])
+    unsaved_proj["name"] = "Unsaved Edited Project"
+    unsaved_proj["pinned"] = True
+    assert (
+        client.post(
+            "/api/resume-bank/preview",
+            json={"project": unsaved_proj, "project_target_id": unsaved_proj["id"]},
+        ).status_code
+        == 200
+    )
+    assert "Unsaved Edited Project" in recorded_tex[-1]
+
+    new_proj_draft = {
+        "id": "proj_unsaved_brand_new",
+        "name": "Brand New Unsaved Draft",
+        "url": None,
+        "dates": None,
+        "pinned": True,
+        "tags": [],
+        "skills": [],
+        "bullets": [
+            {
+                "id": "proj_unsaved_b1",
+                "text": "Built unsaved draft prototype.",
+                "required": True,
+                "exclusive_group": None,
+                "skills": [],
+                "tags": [],
+            }
+        ],
+    }
+    assert client.post("/api/resume-bank/preview", json={"project": new_proj_draft}).status_code == 200
+    assert "Brand New Unsaved Draft" in recorded_tex[-1]
+
+    # 6. Invalid unsaved payload returns HTTP 422 without touching disk
+    bad_exp = copy.deepcopy(cur["experiences"])
+    bad_exp[0]["bullets"][0]["text"] = "Bad 50% unescaped"
+    assert client.post("/api/resume-bank/preview", json={"experiences": bad_exp}).status_code == 422
+
+    # Disk files and SQLite job status remain completely untouched
+    for fname, before_txt in disk_before.items():
+        assert (fx["bank_dir"] / fname).read_text(encoding="utf-8") == before_txt
+    assert db.get_job(jid, db_path=fx["db_path"])["status"] == "PREFILTER_PASSED"
+

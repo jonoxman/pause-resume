@@ -645,32 +645,19 @@ def run_headless_agent(
                 score = min_score
 
         if int(score) < min_score:
-            skip_argv = ["skip"]
-            if db_id is not None:
-                skip_argv.extend(["--db-id", str(db_id)])
-            skip_argv.extend(
-                [
-                    "--job-file",
-                    str(job_path),
-                    "--company",
-                    company,
-                    "--role",
-                    role,
-                    "--job-id",
-                    job_id,
-                    "--score",
-                    str(int(score)),
-                    "--reason",
-                    reason,
-                    "--db-path",
-                    str(resolved_db_path),
-                    "--output-dir",
-                    str(resolved_output_dir),
-                    "--no-csv",
-                ]
-            )
             with db_sync_lock:
-                build_resume.main(skip_argv)
+                build_resume.mark_job_skipped(
+                    db_id=db_id,
+                    job_file=job_path,
+                    company=company,
+                    role=role,
+                    job_id=job_id,
+                    score=int(score),
+                    reason=reason,
+                    db_path=resolved_db_path,
+                    output_dir=resolved_output_dir,
+                    skip_csv=True,
+                )
             reporter.advance(1, detail=f"{job_path.name} -> REJECTED_LLM fit={score}")
             return 0
 

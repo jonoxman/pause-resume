@@ -9,8 +9,6 @@ from resume_agent.core import db
 from resume_agent.core.progress import ProgressReporter
 from resume_agent.discovery import resume_parser
 
-from resume_agent import PROJECT_ROOT
-
 DEFAULT_KNOCKOUT_PHRASES: tuple[str, ...] = (
     "unable to sponsor",
     "cannot sponsor",
