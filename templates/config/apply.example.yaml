@@ -29,14 +29,25 @@ eligibility_guard:
     - "no longer accepting applications"
     - "this job is closed"
     - "job not found"
+    - "this position is no longer available"
+    - "job posting has expired"
+    - "job has expired"
+    - "position is closed"
+    - "application deadline has passed"
   flag_knockout_phrases:
     - "unable to sponsor"
     - "cannot sponsor"
     - "will not sponsor"
     - "no visa sponsorship"
     - "without sponsorship"
+    - "not eligible for sponsorship"
+    - "cannot provide sponsorship"
+    - "must not require sponsorship"
     - "citizens only"
     - "active security clearance"
+    - "ts/sci"
+    - "top secret clearance"
+    - "polygraph"
 
 answer_drafting:
   enabled: true

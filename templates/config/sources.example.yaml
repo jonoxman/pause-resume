@@ -194,10 +194,10 @@ ats_boards:
 blocked_boards: []
 
 board_harvesting:
-  # Automatically discovers and registers new company ATS boards from job URLs and web search.
-  # Replace "FILL_ME" with your target role title (e.g. "Software Engineer" or "Machine Learning Engineer"),
-  # then set `enabled: true` and `harvest_from_search: true`.
-  enabled: false
+  # Passive harvesting from discovered URLs (`harvest_from_db: true`) works out of the box.
+  # To also discover boards via web search, replace "FILL_ME" below with your target role
+  # (e.g. "Software Engineer" or "Machine Learning Engineer") and set `harvest_from_search: true`.
+  enabled: true
   harvest_from_db: true
   harvest_from_search: false
   require_prefilter_match_on_search: true

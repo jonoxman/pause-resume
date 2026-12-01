@@ -1,6 +1,7 @@
 # Customizable Job Filtering Rules Template (Safe to Commit)
-# Copy this file to user_data/config/filters.yaml and fill in your target role preferences.
-# Switch active_profile or pass `--profile <name>` to prefilter.py / prep_queue.py.
+# Copy this file to user_data/config/filters.yaml (or run setup_init.bat) and customize.
+# `setup_init.bat --sync-from-resume` automatically populates `keywords_any` from your resume bank.
+# Switch active_profile or pass `--profile <name>` to prefilter.py / prep_queue.py / discover_and_prep.bat.
 
 active_profile: "default"
 
@@ -9,22 +10,36 @@ profiles:
     target_role_summary: "FILL_ME: Describe your target roles and seniority level."
     title_include:
       - "FILL_ME"
+    # Universal non-target leadership & non-engineering titles.
+    # Optionally add seniority exclusions for your level (e.g. "intern", "co-op", "senior", "staff", "principal").
     title_exclude:
       - "manager"
       - "director"
       - "vp"
+      - "vice president"
+      - "head of"
+      - "chief"
+      - "sales"
+      - "account executive"
+      - "recruiter"
     keywords_any:
       - "FILL_ME"
     min_keyword_matches: 1
+    # Hard body-text knockouts (remove clearance entries if you hold an active clearance).
     keywords_exclude:
       - "security clearance"
+      - "ts/sci"
+      - "top secret clearance"
+      - "polygraph"
     max_years_experience: 5
+    # Add your target cities, countries, and "Remote" as desired.
     allowed_locations:
       - "Remote"
+    # Optional explicit location/country blocklist (e.g. ["United Kingdom", "India"]).
     disallowed_locations: []
     blocked_companies: []
     preferred_companies: []
-    min_resume_match_score: 0.15
-    enforce_degree_match: true
-    min_llm_fit_score: 7
+    min_resume_match_score: 0.15    # BM25 + skill-overlap floor against your resume bank (0.0..1.0 or null)
+    enforce_degree_match: true      # Rejects PhD-only roles unless your resume bank includes a PhD
+    min_llm_fit_score: 7            # Minimum 1..10 LLM score required to compile a tailored resume
     custom_llm_notes: ""

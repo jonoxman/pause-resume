@@ -4,7 +4,7 @@
 pipeline:
   max_tailor_per_run: 12            # Hard daily cap to protect Antigravity quota
   tailor_timeout_sec: 900
-  tailor_max_workers: 3             # Parallel sandboxed tailoring workers
+  tailor_max_workers: 3             # Parallel tailoring workers (increase to 4 on fast machines)
   fit_batch_size: 10                # Jobs per batched fit-scorer prompt
   fit_max_workers: 2                # Concurrent fit-scorer batch workers
   fit_model: "gemini-4-hydrogen-low"
@@ -27,6 +27,7 @@ maintenance:
   log_max_bytes: 2097152            # 2 MB rotating log
   log_backup_count: 5
   screenshot_retention_days: 30
+  digest_retention_days: 60         # Days to keep daily Markdown digests (null disables pruning)
   link_check_timeout_sec: 12
   link_check_max_workers: 6
 

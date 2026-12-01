@@ -1,6 +1,7 @@
 # Candidate Fact Vault Template (Safe to Commit)
-# Copy this file to user_data/config/profile.yaml and fill in your personal details.
-# Use "PAUSE_FOR_HUMAN" for any field that future form-fillers must never guess.
+# Copy this file to user_data/config/profile.yaml (or run setup_init.bat) and review.
+# `setup_init.bat --sync-from-resume` auto-fills personal contact details, links, and education from your resume bank.
+# Use "PAUSE_FOR_HUMAN" for any field that form-fillers must never guess.
 
 personal:
   full_name: "Jane Doe"
@@ -14,7 +15,7 @@ personal:
 links:
   github: "https://github.com/username"
   linkedin: "FILL_ME"
-  portfolio_url: "FILL_ME"
+  portfolio_url: ""                 # Optional; leave blank if you do not have a portfolio site
 
 education:
   - institution: "Example University"
@@ -40,27 +41,36 @@ work_authorization:
 preferences:
   # Minimum acceptable base salary (integer) or null to leave unspecified
   target_salary_min: null
-  earliest_start_date: "FILL_ME"
-  notice_period: "FILL_ME"
+  earliest_start_date: "Immediately"
+  notice_period: "2 weeks"
 
 eeo_defaults:
   gender: "Decline to answer"
   race_ethnicity: "Decline to answer"
-  veteran_status: "PAUSE_FOR_HUMAN"
+  veteran_status: "Decline to answer"
   disability_status: "Decline to answer"
 
 standard_answers:
   how_did_you_hear: "Online Job Board"
   additional_information: "PAUSE_FOR_HUMAN"
 
-# Note: work_authorization fields already default to "PAUSE_FOR_HUMAN" until
-# explicitly configured. Adding "visa" or "sponsorship" here hard-blocks all
-# sponsorship mapping even after you configure work_authorization.
+# Universal legal, government-ID, and sensitive attestation fields that must never be auto-filled.
+# Note: work_authorization fields already default to "PAUSE_FOR_HUMAN" until explicitly configured.
+# Adding "visa" or "sponsorship" here hard-blocks all sponsorship mapping even after configuring work_authorization.
 never_auto_fill:
   - "clearance"
   - "security clearance"
   - "criminal"
+  - "felony"
+  - "conviction"
   - "background check"
   - "citizenship"
+  - "passport"
   - "sin"
   - "ssn"
+  - "social security"
+  - "date of birth"
+  - "dob"
+  - "bank account"
+  - "driver's license"
+  - "non-compete"
