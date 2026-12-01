@@ -110,6 +110,15 @@ def test_normalize_url_ashby_jid_strip_vs_keep():
         ("https://acme.recruitee.com/o/ml-engineer", False, ("recruitee", False)),
         # Rippling
         ("https://ats.rippling.com/acme/jobs/123", False, ("rippling", False)),
+        # Pinpoint
+        ("https://acme.pinpointhq.com/en/postings/123", False, ("pinpoint", False)),
+        # Breezy HR
+        ("https://acme.breezy.hr/p/abc-ml-engineer", False, ("breezy", False)),
+        # Personio
+        ("https://acme.jobs.personio.de/job/123", False, ("personio", False)),
+        ("https://acme.jobs.personio.com/job/456", False, ("personio", False)),
+        # Teamtailor
+        ("https://acme.teamtailor.com/jobs/789-ml-engineer", False, ("teamtailor", False)),
         # Workday
         ("https://rbc.wd3.myworkdayjobs.com/en-US/RBC/job/Toronto/123", False, ("workday", True)),
         ("https://acme.myworkdaysite.com/recruiting/acme/careers", False, ("workday", True)),
@@ -213,3 +222,128 @@ def test_resolve_canonical_url_error_and_http_failure_fallback():
         return_value=_FakeResponse(url="mailto:jobs@acme.com", status_code=200),
     ):
         assert ats_classifier.resolve_canonical_url(outbound) == outbound
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "https://acme.pinpointhq.com/en/postings/abc-1",
+            {"ats_type": "pinpoint", "slug": "acme", "region": "global"},
+        ),
+        (
+            "https://acme-ai.breezy.hr/p/123-ml",
+            {"ats_type": "breezy", "slug": "acme-ai", "region": "global"},
+        ),
+        (
+            "https://bio-de.jobs.personio.de/job/555",
+            {"ats_type": "personio", "slug": "bio-de", "region": "eu"},
+        ),
+        (
+            "https://bio-com.jobs.personio.com/job/777",
+            {"ats_type": "personio", "slug": "bio-com", "region": "global"},
+        ),
+        (
+            "https://nordic.teamtailor.com/jobs/999-ml-engineer",
+            {"ats_type": "teamtailor", "slug": "nordic", "region": "global"},
+        ),
+        ("https://www.breezy.hr/features", None),
+        ("https://www.teamtailor.com/pricing", None),
+    ],
+)
+def test_extract_ats_board_new_providers(url, expected):
+    assert ats_classifier.extract_ats_board(url) == expected
+
+
+def test_verify_ats_board_pinpoint_breezy_personio_and_teamtailor():
+    class _VerifyResp:
+        def __init__(self, *, status_code=200, payload=None, text=""):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = text
+
+        def json(self):
+            return self._payload
+
+    # Pinpoint
+    pin_payload = {
+        "data": [
+            {
+                "id": "p1",
+                "title": "ML Engineer",
+                "url": "https://pinco.pinpointhq.com/en/postings/p1",
+                "location": {"name": "Office", "city": "Toronto", "province": "ON", "country_name": "Canada"},
+                "description": "<p>Python</p>",
+            }
+        ]
+    }
+    with patch("resume_agent.discovery.ats_classifier.requests.get", return_value=_VerifyResp(payload=pin_payload)):
+        res_pin = ats_classifier.verify_ats_board("pinpoint", "pinco")
+    assert res_pin["ok"] is True
+    assert res_pin["job_count"] == 1
+    assert "Toronto, ON, Canada" in res_pin["sample_jobs"][0]["location"]
+
+    # Breezy (remote_details.value == Hybrid overrides is_remote == True)
+    breezy_payload = [
+        {
+            "id": "b1",
+            "friendly_id": "b1-swe",
+            "name": "Software Engineer",
+            "url": "https://breezyco.breezy.hr/p/b1-swe",
+            "company": {"name": "BreezyCo"},
+            "location": {
+                "name": "Toronto, Canada",
+                "is_remote": True,
+                "remote_details": {"value": "Hybrid"},
+            },
+        }
+    ]
+    with patch("resume_agent.discovery.ats_classifier.requests.get", return_value=_VerifyResp(payload=breezy_payload)):
+        res_bz = ats_classifier.verify_ats_board("breezy", "breezyco")
+    assert res_bz["ok"] is True
+    assert res_bz["company_hint"] == "BreezyCo"
+    assert "Workplace: hybrid" in res_bz["sample_jobs"][0]["raw_text"]
+
+    # Personio: global (.com) 404s -> falls back cleanly to .de
+    personio_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <workzag-jobs>
+      <position>
+        <id>42</id>
+        <subcompany>BioLab GmbH</subcompany>
+        <name>Data Scientist</name>
+        <office>Berlin</office>
+        <jobDescriptions><jobDescription><name>Role</name><value>&lt;p&gt;PyTorch&lt;/p&gt;</value></jobDescription></jobDescriptions>
+      </position>
+    </workzag-jobs>"""
+
+    def fake_personio_get(url, **kwargs):
+        if url.endswith(".personio.com/xml"):
+            return _VerifyResp(status_code=404)
+        if url.endswith(".personio.de/xml"):
+            return _VerifyResp(status_code=200, text=personio_xml)
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    with patch("resume_agent.discovery.ats_classifier.requests.get", side_effect=fake_personio_get):
+        res_per = ats_classifier.verify_ats_board("personio", "biolab", region="global")
+    assert res_per["ok"] is True
+    assert res_per["company_hint"] == "BioLab GmbH"
+    assert res_per["sample_jobs"][0]["canonical_url"] == "https://biolab.jobs.personio.de/job/42"
+
+    # Teamtailor RSS/XML
+    tt_rss = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0" xmlns:tt="https://teamtailor.com/locations">
+      <channel>
+        <title>Nordic AI - Jobs</title>
+        <item>
+          <title>ML Engineer</title>
+          <link>https://nordic.teamtailor.com/jobs/101-ml-engineer</link>
+          <description>&lt;p&gt;Build Python models&lt;/p&gt;</description>
+          <tt:location>Stockholm, Sweden</tt:location>
+        </item>
+      </channel>
+    </rss>"""
+    with patch("resume_agent.discovery.ats_classifier.requests.get", return_value=_VerifyResp(text=tt_rss)):
+        res_tt = ats_classifier.verify_ats_board("teamtailor", "nordic")
+    assert res_tt["ok"] is True
+    assert res_tt["company_hint"] == "Nordic AI"
+    assert res_tt["sample_jobs"][0]["location"] == "Stockholm, Sweden"

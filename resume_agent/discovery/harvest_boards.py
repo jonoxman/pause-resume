@@ -166,7 +166,7 @@ def harvest_from_db(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """
-    Method A: Extracts Greenhouse, Lever, and Ashby board slugs from existing jobs in SQLite,
+    Method A: Extracts supported ATS board slugs from existing jobs in SQLite,
     verifies live endpoints, and registers newly discovered boards in ats_boards.
     """
     summary = _zero_db_summary()

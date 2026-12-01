@@ -57,17 +57,25 @@ def test_real_sources_yaml_is_valid():
     )
     assert template_data["settings"]["request_timeout_sec"] > 0
     assert template_data["settings"]["ats_delay_sec"] >= 0
-    assert len(template_data["ats_boards"]) >= 1
-    assert len(template_data["board_harvesting"]["search_queries"]) >= 8
+    assert template_data["settings"]["workday_max_jobs"] == 100
+    assert len(template_data["ats_boards"]) >= 12
+    assert len(template_data["board_harvesting"]["search_queries"]) >= 15
+    assert template_data["public_feeds"]["enabled"] is True
+    assert template_data["public_feeds"]["himalayas"]["enabled"] is True
+    assert template_data["public_feeds"]["remotive"]["enabled"] is True
+    assert template_data["public_feeds"]["jobicy"]["enabled"] is True
+    assert template_data["api_aggregators"]["enabled"] is False
+    assert template_data["api_aggregators"]["adzuna"]["enabled"] is False
+    assert template_data["api_aggregators"]["jsearch"]["enabled"] is False
     all_template_sites = {
         site
         for q in template_data["jobspy_searches"]["queries"]
         for site in q["sites"]
     }
+    assert "google" not in all_template_sites
+    assert "zip_recruiter" not in all_template_sites
     assert {
         "indeed",
-        "google",
-        "zip_recruiter",
         "glassdoor",
         "linkedin",
         "seek",
@@ -615,3 +623,65 @@ def test_sources_example_yaml_loads_with_linkedin_defaults():
     assert jobspy["linkedin_circuit_breaker"] is True
     assert jobspy["linkedin_search_fallback"] is True
     assert jobspy["linkedin_fallback_backends"] == list(config_loader.DEFAULT_SEARCH_BACKENDS)
+
+
+def test_minimal_sources_defaults_for_feeds_apis_and_workday_max_jobs():
+    validated = config_loader.validate_sources_data(_minimal_valid_sources())
+    assert validated["settings"]["workday_max_jobs"] == 100
+    assert validated["public_feeds"]["enabled"] is False
+    assert validated["public_feeds"]["himalayas"]["enabled"] is False
+    assert validated["public_feeds"]["remotive"]["enabled"] is False
+    assert validated["public_feeds"]["jobicy"]["enabled"] is False
+    assert validated["api_aggregators"]["enabled"] is False
+    assert validated["api_aggregators"]["adzuna"]["enabled"] is False
+    assert validated["api_aggregators"]["jsearch"]["enabled"] is False
+
+
+def test_sources_validates_new_ats_and_feeds_and_rejects_literal_secrets():
+    data = _minimal_valid_sources()
+    data["ats_boards"].extend(
+        [
+            {"company": "PinCo", "ats": "pinpoint", "slug": "pinco"},
+            {"company": "BreezyCo", "ats": "breezy", "slug": "breezyco"},
+            {"company": "PersonioCo", "ats": "personio", "slug": "personioco", "region": "eu"},
+            {"company": "TTCo", "ats": "teamtailor", "slug": "ttco"},
+        ]
+    )
+    data["settings"]["workday_max_jobs"] = 60
+    data["public_feeds"] = {
+        "enabled": True,
+        "himalayas": {"enabled": True, "seniority": "Senior"},
+        "remotive": {"enabled": True, "searches": ["python"]},
+        "jobicy": {"enabled": True, "count": 25},
+    }
+    data["api_aggregators"] = {
+        "enabled": True,
+        "adzuna": {
+            "enabled": True,
+            "queries": [{"name": "ca_ml", "country": "ca", "what": "machine learning"}],
+        },
+        "jsearch": {
+            "enabled": True,
+            "queries": [{"name": "js_ml", "query": "ML Engineer Canada"}],
+        },
+    }
+    validated = config_loader.validate_sources_data(data)
+    assert validated["settings"]["workday_max_jobs"] == 60
+    assert validated["public_feeds"]["himalayas"]["seniority"] == ["Senior"]
+    assert validated["api_aggregators"]["adzuna"]["queries"][0]["country"] == "ca"
+
+    bad_secret = _minimal_valid_sources()
+    bad_secret["api_aggregators"] = {
+        "enabled": True,
+        "adzuna": {"enabled": True, "app_key": "hardcoded-secret", "queries": []},
+    }
+    with pytest.raises(ConfigValidationError, match="literal credentials"):
+        config_loader.validate_sources_data(bad_secret)
+
+    bad_jsearch_secret = _minimal_valid_sources()
+    bad_jsearch_secret["api_aggregators"] = {
+        "enabled": True,
+        "jsearch": {"enabled": True, "api_key": "hardcoded-secret", "queries": []},
+    }
+    with pytest.raises(ConfigValidationError, match="literal credentials"):
+        config_loader.validate_sources_data(bad_jsearch_secret)

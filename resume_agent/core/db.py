@@ -95,6 +95,10 @@ ALLOWED_ATS_TYPES = (
     "recruitee",
     "rippling",
     "workday",
+    "pinpoint",
+    "breezy",
+    "personio",
+    "teamtailor",
     "icims",
     "taleo",
     "linkedin_easy_apply",
@@ -126,6 +130,10 @@ ALLOWED_BOARD_ATS_TYPES = (
     "recruitee",
     "rippling",
     "workday",
+    "pinpoint",
+    "breezy",
+    "personio",
+    "teamtailor",
 )
 
 ALLOWED_BOARD_REGIONS = (
@@ -696,6 +704,10 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
                     or "'workable'" not in table_sql
                     or "'recruitee'" not in table_sql
                     or "'rippling'" not in table_sql
+                    or "'pinpoint'" not in table_sql
+                    or "'breezy'" not in table_sql
+                    or "'personio'" not in table_sql
+                    or "'teamtailor'" not in table_sql
                     or "'linkedin_easy_apply'" not in table_sql
                     or "'CLOSED_OR_SKIPPED'" not in table_sql
                     or "'GHOSTED'" not in table_sql
@@ -816,6 +828,10 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
                     or "'recruitee'" not in ab_sql
                     or "'rippling'" not in ab_sql
                     or "'workday'" not in ab_sql
+                    or "'pinpoint'" not in ab_sql
+                    or "'breezy'" not in ab_sql
+                    or "'personio'" not in ab_sql
+                    or "'teamtailor'" not in ab_sql
                 ):
                     _migrate_ats_boards_check_constraint(conn)
                 else:

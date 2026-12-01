@@ -914,3 +914,144 @@ def test_discover_harvest_flags_max_workers_and_exclusions(tmp_path: Path):
     mock_no_harvest.assert_not_called()
     mock_ats_nh.assert_called_once()
     mock_js_nh.assert_not_called()
+
+
+def test_discover_feeds_and_apis_cli_flags_and_daily_pipeline_passthrough(tmp_path: Path):
+    from resume_agent.ops import daily_pipeline
+
+    sources_file = _write_phase25_sources(
+        tmp_path / "sources.yaml",
+        harvest_enabled=True,
+        harvest_from_search=False,
+    )
+    filters_file = _write_filters(tmp_path / "filters.yaml")
+    db_file = tmp_path / "jobs.db"
+    queue_dir = tmp_path / "queue"
+    csv_file = tmp_path / "batch_summary.csv"
+
+    # Mutual exclusions
+    for bad_args in (
+        ["--feeds-only", "--no-feeds"],
+        ["--apis-only", "--no-apis"],
+        ["--feeds-only", "--ats-only"],
+    ):
+        with pytest.raises((SystemExit, ValueError)):
+            discover.main(
+                [
+                    "--sources-path",
+                    str(sources_file),
+                    "--filters-path",
+                    str(filters_file),
+                    "--db-path",
+                    str(db_file),
+                    *bad_args,
+                ]
+            )
+
+    zero_feeds = {
+        "fetched": 0,
+        "inserted": 0,
+        "duplicates": 0,
+        "skipped_stale": 0,
+        "skipped_blocked": 0,
+        "errors": 0,
+    }
+    zero_ats = {"fetched": 0, "inserted": 0, "duplicates": 0, "skipped_stale": 0, "errors": 0}
+    zero_js = {
+        "fetched": 0,
+        "inserted": 0,
+        "duplicates": 0,
+        "skipped_short": 0,
+        "skipped_stale": 0,
+        "errors": 0,
+    }
+
+    # --feeds-only runs feeds only (skips ATS, JobSpy, and APIs)
+    with (
+        patch("resume_agent.discovery.discover_feeds.run_feeds_discovery", return_value=zero_feeds) as mock_feeds,
+        patch("resume_agent.discovery.discover_ats.run_ats_discovery") as mock_ats,
+        patch("resume_agent.discovery.discover_jobspy.run_jobspy_discovery") as mock_js,
+    ):
+        res_f = discover.run_discovery(
+            sources_path=sources_file,
+            filters_path=filters_file,
+            db_path=db_file,
+            queue_dir=queue_dir,
+            csv_path=csv_file,
+            feeds_only=True,
+            no_harvest=True,
+            no_stage=True,
+        )
+    assert res_f["source"] == "public_feeds"
+    assert mock_feeds.call_args.kwargs["run_feeds"] is True
+    assert mock_feeds.call_args.kwargs["run_apis"] is False
+    mock_ats.assert_not_called()
+    mock_js.assert_not_called()
+
+    # --apis-only runs APIs only
+    with (
+        patch("resume_agent.discovery.discover_feeds.run_feeds_discovery", return_value=zero_feeds) as mock_apis,
+        patch("resume_agent.discovery.discover_ats.run_ats_discovery") as mock_ats2,
+        patch("resume_agent.discovery.discover_jobspy.run_jobspy_discovery") as mock_js2,
+    ):
+        res_a = discover.run_discovery(
+            sources_path=sources_file,
+            filters_path=filters_file,
+            db_path=db_file,
+            queue_dir=queue_dir,
+            csv_path=csv_file,
+            apis_only=True,
+            no_harvest=True,
+            no_stage=True,
+        )
+    assert res_a["source"] == "api_aggregators"
+    assert mock_apis.call_args.kwargs["run_feeds"] is False
+    assert mock_apis.call_args.kwargs["run_apis"] is True
+    mock_ats2.assert_not_called()
+    mock_js2.assert_not_called()
+
+    # --no-feeds and --no-apis skip discover_feeds entirely when both disabled
+    with (
+        patch("resume_agent.discovery.discover_feeds.run_feeds_discovery") as mock_skip_feeds,
+        patch("resume_agent.discovery.discover_ats.run_ats_discovery", return_value=zero_ats),
+        patch("resume_agent.discovery.discover_jobspy.run_jobspy_discovery", return_value=zero_js),
+    ):
+        discover.main(
+            [
+                "--sources-path",
+                str(sources_file),
+                "--filters-path",
+                str(filters_file),
+                "--db-path",
+                str(db_file),
+                "--queue-dir",
+                str(queue_dir),
+                "--csv-path",
+                str(csv_file),
+                "--no-feeds",
+                "--no-apis",
+                "--no-harvest",
+                "--no-stage",
+            ]
+        )
+    mock_skip_feeds.assert_not_called()
+
+    # daily_pipeline CLI pass-through for --feeds-only and --no-apis
+    with patch.object(
+        daily_pipeline,
+        "run_daily_pipeline",
+        return_value={
+            "status": "completed",
+            "discovered_count": 0,
+            "prefilter_passed_count": 0,
+            "stale_closed_count": 0,
+            "tailored_count": 0,
+            "drafted_count": 0,
+            "ghosted_count": 0,
+            "error_count": 0,
+        },
+    ) as mock_daily:
+        rc = daily_pipeline.main(["--feeds-only", "--no-apis", "--discover-only", "--dry-run"])
+    assert rc == 0
+    assert mock_daily.call_args.kwargs["feeds_only"] is True
+    assert mock_daily.call_args.kwargs["no_apis"] is True

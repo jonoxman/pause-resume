@@ -225,6 +225,10 @@ def run_daily_pipeline(
     profile_override: Optional[str] = None,
     ats_only: bool = False,
     jobspy_only: bool = False,
+    feeds_only: bool = False,
+    apis_only: bool = False,
+    no_feeds: bool = False,
+    no_apis: bool = False,
     no_harvest: bool = False,
     discover_only: bool = False,
     no_tailor: bool = False,
@@ -247,8 +251,22 @@ def run_daily_pipeline(
     """
     Runs the lock-protected, quota-capped daily job pipeline with per-step exception isolation.
     """
-    if ats_only and jobspy_only:
-        raise ValueError("Cannot specify both --ats-only and --jobspy-only.")
+    active_modes = [
+        flag
+        for flag, enabled in (
+            ("--ats-only", ats_only),
+            ("--jobspy-only", jobspy_only),
+            ("--feeds-only", feeds_only),
+            ("--apis-only", apis_only),
+        )
+        if enabled
+    ]
+    if len(active_modes) > 1:
+        raise ValueError(f"Cannot specify both {active_modes[0]} and {active_modes[1]}.")
+    if feeds_only and no_feeds:
+        raise ValueError("Cannot specify both --feeds-only and --no-feeds.")
+    if apis_only and no_apis:
+        raise ValueError("Cannot specify both --apis-only and --no-apis.")
     if trigger not in db.ALLOWED_PIPELINE_TRIGGERS:
         raise ValueError(f"Invalid trigger '{trigger}'. Allowed: {db.ALLOWED_PIPELINE_TRIGGERS}")
     if max_tailor is not None and (isinstance(max_tailor, bool) or int(max_tailor) < 0):
@@ -347,6 +365,10 @@ def run_daily_pipeline(
                     csv_path=csv_path,
                     ats_only=ats_only,
                     jobspy_only=jobspy_only,
+                    feeds_only=feeds_only,
+                    apis_only=apis_only,
+                    no_feeds=no_feeds,
+                    no_apis=no_apis,
                     no_harvest=no_harvest,
                     profile_override=profile_override,
                     dry_run=dry_run,
@@ -683,6 +705,10 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument("--ats-only", action="store_true", help="Run ATS discovery only")
     mode_group.add_argument("--jobspy-only", action="store_true", help="Run JobSpy discovery only")
+    mode_group.add_argument("--feeds-only", action="store_true", help="Run public remote JSON feeds only")
+    mode_group.add_argument("--apis-only", action="store_true", help="Run optional API aggregators only")
+    parser.add_argument("--no-feeds", action="store_true", help="Skip public remote JSON feeds during discovery")
+    parser.add_argument("--no-apis", action="store_true", help="Skip optional API aggregators during discovery")
     parser.add_argument("--no-harvest", action="store_true", help="Skip board harvesting during discovery")
     parser.add_argument("--discover-only", action="store_true", help="Skip tailoring and answer drafting")
     parser.add_argument("--no-tailor", action="store_true", help="Skip tailoring step")
@@ -713,6 +739,10 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             profile_override=args.profile,
             ats_only=args.ats_only,
             jobspy_only=args.jobspy_only,
+            feeds_only=args.feeds_only,
+            apis_only=args.apis_only,
+            no_feeds=args.no_feeds,
+            no_apis=args.no_apis,
             no_harvest=args.no_harvest,
             discover_only=args.discover_only,
             no_tailor=args.no_tailor,

@@ -59,7 +59,7 @@ Creates missing `user_data/` files from `templates/`, activates the `.githooks` 
   - `jobs.txt`: Optional manual job links or pasted descriptions separated by `===JOB===`.
   - `config/profile.yaml`: Contact info, links, education, work authorization, Equal Employment defaults, and `never_auto_fill` topics. Replace any remaining `FILL_ME` values. Keep `PAUSE_FOR_HUMAN` on fields you always want to answer yourself.
   - `config/filters.yaml`: Role titles, required skills, blocked words, max years of experience, allowed/disallowed locations (`allowed_locations`, optional `disallowed_locations`), geo-locked remote filtering, degree check (`enforce_degree_match`), resume match threshold (`min_resume_match_score`), and minimum fit score (`1`-`10`).
-  - `config/sources.yaml`: Company job boards (Greenhouse global/EU, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, Workday) and multi-site search queries (with optional `proxies` and LinkedIn pacing/fallback settings).
+  - `config/sources.yaml`: Company job boards (Greenhouse global/EU, Lever global/EU, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, Workday with bounded pagination, Pinpoint, Breezy HR, Personio `.de`/`.com`, and Teamtailor), free remote JSON feeds (`public_feeds`: Himalayas, Remotive, Jobicy), optional env-var API aggregators (`api_aggregators`: Adzuna `ADZUNA_APP_ID`/`ADZUNA_APP_KEY`, JSearch `JSEARCH_API_KEY`), board harvesting, and multi-site JobSpy queries (with optional `proxies` and LinkedIn pacing/fallback settings).
   - `config/apply.yaml`: Browser typing speed, warning/closed phrases, auto-drafting during apply (`auto_draft_on_apply`), multi-step wizard limit (`max_wizard_steps`), and optional `allow_authenticated_portals` (`workday`/`icims`/`taleo` sign-in prefill).
   - `config/operations.yaml`: Daily resume cap, parallel tailoring/scoring worker settings (`tailor_max_workers`, `fit_batch_size`, `fit_max_workers`), model settings, follow-up reminders, backup count, retention days, and daily schedule time.
 
@@ -84,6 +84,9 @@ Runs your daily workflow in one step: backs up data, finds jobs, filters and ran
   - `run_daily.bat --no-draft` (skip question harvesting and answer writing)
   - `run_daily.bat --ats-only` (check company boards only)
   - `run_daily.bat --jobspy-only` (check job search sites only)
+  - `run_daily.bat --feeds-only` (check free remote JSON feeds only)
+  - `run_daily.bat --apis-only` (check optional env-var API aggregators only)
+  - `run_daily.bat --no-feeds` / `--no-apis` (skip public feeds or API aggregators)
   - `run_daily.bat --no-harvest` (do not add new company boards)
   - `run_daily.bat --profile <name>` (use another filter preset)
 
@@ -91,7 +94,7 @@ Runs your daily workflow in one step: backs up data, finds jobs, filters and ran
 
 ### 3. Find & Filter Jobs (`discover_and_prep.bat`)
 
-Finds jobs from company boards (Greenhouse global & EU, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, and Workday feeds) and job search sites (with optional `proxies`, automatic LinkedIn pacing/429 circuit-breaker, and search-engine fallback), discovers new company boards, filters out sponsorship/clearance, PhD, and geo-locked remote knockouts, scores how closely each job matches `user_data/resume_bank/` (`min_resume_match_score`), streams unbuffered stage progress/ETA, and queues matching jobs for tailoring.
+Finds jobs from company boards (Greenhouse global & EU, Lever global & EU, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, Workday with paginated CXS polling, Pinpoint, Breezy HR, Personio, and Teamtailor), free structured remote JSON feeds (Himalayas, Remotive, Jobicy), optional env-var API aggregators (Adzuna, JSearch), and job search sites (with optional `proxies`, automatic LinkedIn pacing/429 circuit-breaker, and search-engine fallback), discovers new company boards, filters out sponsorship/clearance, PhD, and geo-locked remote knockouts, scores how closely each job matches `user_data/resume_bank/` (`min_resume_match_score`), streams unbuffered stage progress/ETA, and queues matching jobs for tailoring.
 
 - Run discovery and queue matches:
   ```bat
@@ -104,6 +107,9 @@ Finds jobs from company boards (Greenhouse global & EU, Lever, Ashby, SmartRecru
 - Common options:
   - `discover_and_prep.bat --ats-only` (company boards only)
   - `discover_and_prep.bat --jobspy-only` (search sites only)
+  - `discover_and_prep.bat --feeds-only` (free remote JSON feeds only)
+  - `discover_and_prep.bat --apis-only` (optional env-var API aggregators only)
+  - `discover_and_prep.bat --no-feeds` / `--no-apis` (skip public feeds or API aggregators)
   - `discover_and_prep.bat --harvest-only` (only find new company boards)
   - `discover_and_prep.bat --harvest-search` (also search the web for new company boards)
   - `discover_and_prep.bat --no-harvest` (skip new board search)

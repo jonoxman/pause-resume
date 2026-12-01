@@ -1,63 +1,195 @@
 # Automated Job Discovery Configuration Template (Safe to Commit)
-# Copy this file to user_data/config/sources.yaml (or run setup_init.bat) and replace FILL_ME placeholders.
+# Copy this file to user_data/config/sources.yaml (or run setup_init.bat) and customize for your search.
 
 settings:
   request_timeout_sec: 20
   ats_delay_sec: 0.75
   ats_max_workers: 6
+  workday_max_jobs: 100         # Max jobs fetched per Workday CXS board (20 per page)
   prune_max_consecutive_errors: 2
   prune_stale_days: 60          # null disables staleness pruning
   resolve_aggregator_redirects: true
   max_job_age_days: 60          # 60 days keeps active evergreen ATS postings; null disables age cutoff
 
 ats_boards:
-  # Supported `ats` values (all 8 native JSON providers):
+  # Supported `ats` values (all 12 native public pollers):
   #   "greenhouse" (global & region: "eu"), "lever" (global & region: "eu"),
-  #   "ashby", "smartrecruiters", "workable", "recruitee", "rippling", "workday"
+  #   "ashby", "smartrecruiters", "workable", "recruitee", "rippling", "workday",
+  #   "pinpoint", "breezy", "personio" (region: "eu" for .de / "global" for .com), "teamtailor"
   # For "workday", use composite slug "{tenant}|{instance}|{site}" (e.g. "nvidia|wd5|NVIDIAExternalCareerSite").
   # Optional fields: `region: "eu"` (defaults to "global"), `enabled: false`.
-  - company: "Example Greenhouse Company"
+
+  # --- AI / ML & Foundation Labs ---
+  - company: "Anthropic"
     ats: "greenhouse"
-    slug: "FILL_ME"
+    slug: "anthropic"
+    enabled: true
+  - company: "Databricks"
+    ats: "greenhouse"
+    slug: "databricks"
+    enabled: true
+  - company: "Scale AI"
+    ats: "greenhouse"
+    slug: "scaleai"
+    enabled: true
+  - company: "Mistral AI"
+    ats: "lever"
+    slug: "mistral"
+    region: "eu"
+    enabled: true
+  - company: "Cohere"
+    ats: "ashby"
+    slug: "cohere"
+    enabled: true
+  - company: "OpenAI"
+    ats: "ashby"
+    slug: "openai"
+    enabled: true
+  - company: "Perplexity"
+    ats: "ashby"
+    slug: "perplexity"
+    enabled: true
+
+  # --- Software, Cloud & Fintech ---
+  - company: "Stripe"
+    ats: "greenhouse"
+    slug: "stripe"
+    enabled: true
+  - company: "Cloudflare"
+    ats: "greenhouse"
+    slug: "cloudflare"
+    enabled: true
+  - company: "Figma"
+    ats: "greenhouse"
+    slug: "figma"
+    enabled: true
+  - company: "Linear"
+    ats: "ashby"
+    slug: "linear"
+    enabled: true
+  - company: "Ramp"
+    ats: "ashby"
+    slug: "ramp"
+    enabled: true
+  - company: "Spotify"
+    ats: "lever"
+    slug: "spotify"
+    enabled: true
+  - company: "Palantir"
+    ats: "lever"
+    slug: "palantir"
+    enabled: true
+  - company: "Vercel"
+    ats: "greenhouse"
+    slug: "vercel"
+    enabled: true
+
+  # --- Biotech & Computational Biology ---
+  - company: "Recursion Pharmaceuticals"
+    ats: "greenhouse"
+    slug: "recursionpharmaceuticals"
+    enabled: true
+  - company: "Benchling"
+    ats: "greenhouse"
+    slug: "benchling"
+    enabled: true
+  - company: "Tempus"
+    ats: "greenhouse"
+    slug: "tempus"
+    enabled: true
+  - company: "Generate Biomedicines"
+    ats: "greenhouse"
+    slug: "generatebiomedicines"
+    enabled: true
+  - company: "Ginkgo Bioworks"
+    ats: "greenhouse"
+    slug: "ginkgobioworks"
+    enabled: true
+  - company: "Isomorphic Labs"
+    ats: "greenhouse"
+    slug: "isomorphiclabs"
+    enabled: true
+  - company: "Deep Genomics"
+    ats: "lever"
+    slug: "deepgenomics"
+    enabled: true
+
+  # --- Canadian & US Enterprises / Scaleups ---
+  - company: "Shopify"
+    ats: "smartrecruiters"
+    slug: "Shopify"
+    enabled: true
+  - company: "Visa"
+    ats: "smartrecruiters"
+    slug: "Visa"
+    enabled: true
+  - company: "RBC"
+    ats: "workday"
+    slug: "rbc|wd3|RBCGLOBAL1"
+    enabled: true
+  - company: "NVIDIA"
+    ats: "workday"
+    slug: "nvidia|wd5|NVIDIAExternalCareerSite"
+    enabled: true
+  - company: "Adobe"
+    ats: "workday"
+    slug: "adobe|wd5|external_experienced"
+    enabled: true
+  - company: "Salesforce"
+    ats: "workday"
+    slug: "salesforce|wd12|External_Career_Site"
+    enabled: true
+  - company: "AMD"
+    ats: "workday"
+    slug: "amd|wd5|AMD"
+    enabled: true
+  - company: "Wealthsimple"
+    ats: "lever"
+    slug: "wealthsimple"
+    enabled: true
+  - company: "1Password"
+    ats: "ashby"
+    slug: "1password"
+    enabled: true
+  - company: "Jane Street"
+    ats: "greenhouse"
+    slug: "janestreet"
+    enabled: true
+
+  # --- Additional Supported ATS Providers (Workable, Recruitee, Rippling, Pinpoint, Breezy, Personio, Teamtailor) ---
+  - company: "Hugging Face"
+    ats: "workable"
+    slug: "huggingface"
+    enabled: true
+  - company: "Canonical"
+    ats: "greenhouse"
+    slug: "canonical"
+    enabled: true
+  - company: "Example Recruitee Company"
+    ats: "recruitee"
+    slug: "exampleco"
     enabled: false
-  # - company: "Example Greenhouse EU Company"
-  #   ats: "greenhouse"
-  #   slug: "example-eu"
-  #   region: "eu"
-  #   enabled: false
-  # - company: "Example Lever Company"
-  #   ats: "lever"
-  #   slug: "example-co"
-  #   enabled: false
-  # - company: "Example Lever EU Company"
-  #   ats: "lever"
-  #   slug: "example-eu"
-  #   region: "eu"
-  #   enabled: false
-  # - company: "Example Ashby Company"
-  #   ats: "ashby"
-  #   slug: "example-co"
-  #   enabled: false
-  # - company: "Example SmartRecruiters Company"
-  #   ats: "smartrecruiters"
-  #   slug: "ExampleCo"
-  #   enabled: false
-  # - company: "Example Workable Company"
-  #   ats: "workable"
-  #   slug: "example-co"
-  #   enabled: false
-  # - company: "Example Recruitee Company"
-  #   ats: "recruitee"
-  #   slug: "exampleco"
-  #   enabled: false
-  # - company: "Example Rippling Company"
-  #   ats: "rippling"
-  #   slug: "example-co"
-  #   enabled: false
-  # - company: "Example Workday Company"
-  #   ats: "workday"
-  #   slug: "exampletenant|wd5|ExampleExternalCareerSite"
-  #   enabled: false
+  - company: "Example Rippling Company"
+    ats: "rippling"
+    slug: "example-co"
+    enabled: false
+  - company: "Example Pinpoint Company"
+    ats: "pinpoint"
+    slug: "exampleco"
+    enabled: false
+  - company: "Example Breezy Company"
+    ats: "breezy"
+    slug: "exampleco"
+    enabled: false
+  - company: "Example Personio Company"
+    ats: "personio"
+    slug: "exampleco"
+    region: "eu"
+    enabled: false
+  - company: "Example Teamtailor Company"
+    ats: "teamtailor"
+    slug: "exampleco"
+    enabled: false
 
 blocked_boards: []
 
@@ -90,6 +222,74 @@ board_harvesting:
     - 'site:recruitee.com "FILL_ME"'
     - 'site:ats.rippling.com "FILL_ME"'
     - 'site:myworkdayjobs.com "FILL_ME"'
+    - 'site:wd5.myworkdayjobs.com "FILL_ME"'
+    - 'site:pinpointhq.com "FILL_ME"'
+    - 'site:breezy.hr "FILL_ME"'
+    - 'site:jobs.personio.de "FILL_ME"'
+    - 'site:jobs.personio.com "FILL_ME"'
+    - 'site:teamtailor.com "FILL_ME"'
+
+public_feeds:
+  # Free structured remote JSON feeds (no API keys required).
+  enabled: true
+  delay_between_requests_sec: 1.0
+  himalayas:
+    enabled: true
+    queries: []                   # Optional search terms; empty polls the main feed
+    country: ""                   # Optional 2-letter country filter (e.g. "CA", "US")
+    worldwide_only: false
+    seniority: []                 # Optional seniority levels (e.g. ["Mid-level", "Senior"])
+    limit: 50
+    max_pages: 2
+    api_key_env: "HIMALAYAS_API_KEY"  # Optional env var for higher rate limits (never paste tokens here)
+  remotive:
+    enabled: true
+    searches: []                  # Optional search terms; empty fetches latest jobs
+    category: ""                  # Optional Remotive category slug (e.g. "software-dev")
+    limit: 100
+  jobicy:
+    enabled: true
+    tags: []                      # Optional tag queries (e.g. ["python", "machine-learning"])
+    geo: ""                       # Optional region filter (e.g. "canada", "usa")
+    industry: ""                  # Optional industry slug (e.g. "engineering")
+    count: 50                     # 1..100
+
+api_aggregators:
+  # Optional free-tier structured API aggregators.
+  # Credentials MUST be set via OS environment variables (never store raw keys in YAML).
+  enabled: false
+  delay_between_requests_sec: 1.0
+  adzuna:
+    enabled: false
+    app_id_env: "ADZUNA_APP_ID"
+    app_key_env: "ADZUNA_APP_KEY"
+    queries:
+      - name: "adzuna_ca_swe_ml"
+        enabled: true
+        country: "ca"
+        what: "software machine learning engineer"
+        where: ""
+        max_days_old: 14
+        results_per_page: 50
+        max_pages: 1
+      - name: "adzuna_us_swe_ml"
+        enabled: true
+        country: "us"
+        what: "software machine learning engineer"
+        where: ""
+        max_days_old: 14
+        results_per_page: 50
+        max_pages: 1
+  jsearch:
+    enabled: false
+    api_key_env: "JSEARCH_API_KEY"
+    queries:
+      - name: "jsearch_north_america"
+        enabled: true
+        query: "Software Engineer OR Machine Learning Engineer in Canada or Remote"
+        date_posted: "week"       # all, today, 3days, week, month
+        remote_jobs_only: false
+        num_pages: 1
 
 jobspy_searches:
   # Replace "FILL_ME" below and set `enabled: true` on the section and queries you want to run.
@@ -107,17 +307,14 @@ jobspy_searches:
     - "startpage"
     - "mojeek"
   queries:
-    # Primary multi-engine search across all 5 global / North American job aggregators
+    # Primary multi-engine search across reliable JobSpy aggregators
     - name: "broad_multi_site_search"
       enabled: false
       sites:
         - "indeed"
-        - "google"
-        - "zip_recruiter"
         - "glassdoor"
         - "linkedin"
       search_term: "FILL_ME"
-      google_search_term: "FILL_ME jobs since 7 days ago"
       location: "Remote"
       country_indeed: "USA"
       is_remote: true

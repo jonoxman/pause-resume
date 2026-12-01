@@ -893,3 +893,74 @@ def test_harvest_from_search_multipage_pagination_and_desktop_client_config(tmp_
     dummy_ddgs = DummyRealDDGS()
     harvest_boards._configure_desktop_engine_clients(dummy_ddgs, "yahoo", timeout=15)
     assert dummy_ddgs.eng.http_client.client != "old_random_client"
+
+
+def test_harvest_from_db_and_search_supports_new_ats_providers(tmp_path: Path):
+    db_file = tmp_path / "jobs.db"
+    sources_file = _write_sources(
+        tmp_path / "sources.yaml",
+        search_queries=[
+            'site:pinpointhq.com "ML"',
+            'site:breezy.hr "ML"',
+            'site:jobs.personio.de "ML"',
+            'site:teamtailor.com "ML"',
+        ],
+        require_prefilter_match_on_search=False,
+    )
+    filters_file = _write_filters(tmp_path / "filters.yaml")
+
+    # Method A: jobs from feeds/aggregators carrying direct ATS links
+    for idx, (company, url, ats_type) in enumerate(
+        (
+            ("PinCo", "https://pinco.pinpointhq.com/en/postings/101", "pinpoint"),
+            ("BreezyCo", "https://breezyco.breezy.hr/p/abc-ml", "breezy"),
+        ),
+        start=1,
+    ):
+        db.upsert_job(
+            raw_text=f"ML Engineer at {company}",
+            canonical_url=f"https://himalayas.app/jobs/{idx}",
+            apply_url=url,
+            company=company,
+            role="ML Engineer",
+            ats_type=ats_type,
+            source="feed:himalayas",
+            db_path=db_file,
+        )
+
+    class _MockDDGS:
+        def text(self, query, max_results=25, backend="yahoo", page=1):
+            if "personio.de" in query:
+                return [{"href": "https://bio.jobs.personio.de/job/99"}]
+            if "teamtailor.com" in query:
+                return [{"href": "https://nordic.teamtailor.com/jobs/88-ml"}]
+            return []
+
+    def fake_verify(ats_type, slug, region="global", timeout=15):
+        return {
+            "ok": True,
+            "status_code": 200,
+            "company_hint": slug.title(),
+            "job_count": 2,
+            "sample_jobs": [],
+            "error": None,
+        }
+
+    with (
+        patch("resume_agent.discovery.harvest_boards.DDGS", return_value=_MockDDGS()),
+        patch("resume_agent.discovery.harvest_boards.ats_classifier.verify_ats_board", side_effect=fake_verify),
+    ):
+        res = harvest_boards.run_harvest(
+            from_db=True,
+            from_search=True,
+            db_path=db_file,
+            sources_path=sources_file,
+            filters_path=filters_file,
+        )
+
+    assert res["inserted"] == 4
+    boards = {(b["ats_type"], b["slug"], b["region"]) for b in db.fetch_all_boards(db_path=db_file)}
+    assert ("pinpoint", "pinco", "global") in boards
+    assert ("breezy", "breezyco", "global") in boards
+    assert ("personio", "bio", "eu") in boards
+    assert ("teamtailor", "nordic", "global") in boards

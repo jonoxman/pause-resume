@@ -1,11 +1,14 @@
 import argparse
 import concurrent.futures
+import email.utils
 import html
+import json
 import logging
 import re
 import sqlite3
 import threading
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
@@ -65,7 +68,10 @@ def _parse_timestamp(value: Any) -> tuple[Optional[str], Optional[datetime]]:
         try:
             dt = datetime.fromisoformat(raw)
         except ValueError:
-            return (None, None)
+            try:
+                dt = email.utils.parsedate_to_datetime(value.strip())
+            except (TypeError, ValueError, IndexError):
+                return (None, None)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         else:
@@ -203,6 +209,16 @@ def _build_board_url(board: dict[str, Any]) -> str:
             raise ValueError(f"Invalid Workday composite slug '{slug}'")
         tenant, instance, site = parsed
         return f"https://{tenant}.{instance}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs"
+    if ats == "pinpoint":
+        return f"https://{slug}.pinpointhq.com/postings.json"
+    if ats == "breezy":
+        return f"https://{slug}.breezy.hr/json"
+    if ats == "personio":
+        region = str(board.get("region") or "global").strip().lower()
+        tld = "de" if region == "eu" else "com"
+        return f"https://{slug}.jobs.personio.{tld}/xml"
+    if ats == "teamtailor":
+        return f"https://{slug}.teamtailor.com/jobs.rss"
     raise ValueError(f"Unsupported ATS provider '{ats}'")
 
 
@@ -744,6 +760,366 @@ def _parse_workday_jobs(payload: Any, board: dict[str, Any]) -> list[dict[str, A
     return parsed
 
 
+def _parse_pinpoint_jobs(payload: Any, board: dict[str, Any]) -> list[dict[str, Any]]:
+    """Parses Pinpoint postings.json into normalized job records."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        raise ValueError("Expected JSON object with 'data' list from Pinpoint API")
+
+    company = board["company"].strip()
+    slug = board["slug"].strip()
+    parsed: list[dict[str, Any]] = []
+    for item in payload["data"]:
+        if not isinstance(item, dict):
+            continue
+        job_id = str(item.get("id") or "").strip()
+        title = str(item.get("title") or "").strip()
+
+        loc_obj = item.get("location")
+        if isinstance(loc_obj, dict):
+            city = str(loc_obj.get("city") or "").strip()
+            province = str(loc_obj.get("province") or loc_obj.get("state") or "").strip()
+            country = str(loc_obj.get("country_name") or loc_obj.get("country") or "").strip()
+            if city or province:
+                location = ", ".join(p for p in (city, province, country) if p)
+            else:
+                location = str(loc_obj.get("name") or country or "").strip()
+        else:
+            location = str(loc_obj or "").strip()
+
+        raw_url = str(item.get("url") or "").strip() or (
+            f"https://{slug}.pinpointhq.com/en/postings/{job_id}" if job_id else ""
+        )
+        raw_apply = str(item.get("application_url") or "").strip()
+        canonical_url = ats_classifier.normalize_url(raw_url or raw_apply)
+        if not canonical_url and not title:
+            continue
+        apply_url = _distinct_apply_url(raw_apply, canonical_url)
+
+        posted_at, posted_dt = _parse_timestamp(
+            item.get("posted_at") or item.get("published_at") or item.get("created_at")
+        )
+        workplace_type = _normalize_workplace_type(
+            item.get("workplace_type_text") or item.get("workplace_type"),
+            location=location,
+            title=title,
+        )
+        desc_parts = [
+            _html_to_clean_text(item.get("description")),
+            _html_to_clean_text(item.get("key_responsibilities")),
+            _html_to_clean_text(item.get("skills_knowledge_expertise")),
+            _html_to_clean_text(item.get("benefits")),
+        ]
+        description = re.sub(r"\n{3,}", "\n\n", "\n\n".join(p for p in desc_parts if p)).strip()
+
+        parsed.append(
+            {
+                "company": company,
+                "role": title,
+                "job_id": job_id,
+                "location": location,
+                "workplace_type": workplace_type,
+                "canonical_url": canonical_url,
+                "apply_url": apply_url,
+                "posted_at": posted_at,
+                "posted_dt": posted_dt,
+                "description": description,
+            }
+        )
+    return parsed
+
+
+def _normalize_breezy_workplace(item: dict[str, Any], loc_obj: Any, *, location: str, title: str) -> str:
+    """Checks remote_details.value before is_remote so hybrid is preserved cleanly."""
+    remote_details = (
+        loc_obj.get("remote_details")
+        if isinstance(loc_obj, dict) and loc_obj.get("remote_details") is not None
+        else item.get("remote_details")
+    )
+    remote_val: Any = None
+    if isinstance(remote_details, dict):
+        remote_val = remote_details.get("value") or remote_details.get("id")
+    elif isinstance(remote_details, str):
+        remote_val = remote_details
+
+    explicit_not_remote = False
+    if isinstance(remote_val, str) and remote_val.strip():
+        low = remote_val.strip().lower()
+        if "hybrid" in low:
+            return "hybrid"
+        if any(
+            tok in low
+            for tok in ("not remote", "non-remote", "onsite", "on-site", "in-office", "in-person")
+        ) or low in ("no", "none", "false"):
+            explicit_not_remote = True
+            matched = _match_workplace_text(remote_val)
+            if matched:
+                return matched
+        else:
+            matched = _match_workplace_text(remote_val)
+            if matched:
+                return matched
+
+    is_remote = (
+        loc_obj.get("is_remote")
+        if isinstance(loc_obj, dict) and "is_remote" in loc_obj
+        else item.get("is_remote")
+    )
+    if explicit_not_remote:
+        is_remote = False
+
+    return _normalize_workplace_type(
+        None,
+        location=location,
+        title=title,
+        is_remote=is_remote,
+    )
+
+
+def _parse_breezy_jobs(payload: Any, board: dict[str, Any]) -> list[dict[str, Any]]:
+    """Parses Breezy HR JSON list into normalized job records."""
+    if not isinstance(payload, list):
+        raise ValueError("Expected JSON list from Breezy API")
+
+    company = board["company"].strip()
+    slug = board["slug"].strip()
+    parsed: list[dict[str, Any]] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        raw_id = str(item.get("friendly_id") or item.get("id") or "").strip()
+        job_id = f"{slug}:{raw_id}" if raw_id else ""
+        title = str(item.get("name") or item.get("title") or "").strip()
+
+        loc_obj = item.get("location")
+        if isinstance(loc_obj, dict):
+            location = str(loc_obj.get("name") or "").strip()
+            if not location:
+                city = str(loc_obj.get("city") or "").strip()
+                state_raw = loc_obj.get("state")
+                state = (
+                    str(state_raw.get("name") or state_raw.get("id") or "").strip()
+                    if isinstance(state_raw, dict)
+                    else str(state_raw or "").strip()
+                )
+                country_raw = loc_obj.get("country")
+                country = (
+                    str(country_raw.get("name") or country_raw.get("id") or "").strip()
+                    if isinstance(country_raw, dict)
+                    else str(country_raw or "").strip()
+                )
+                location = ", ".join(p for p in (city, state, country) if p)
+        else:
+            location = str(loc_obj or "").strip()
+
+        raw_url = str(item.get("url") or "").strip() or (
+            f"https://{slug}.breezy.hr/p/{raw_id}" if raw_id else ""
+        )
+        canonical_url = ats_classifier.normalize_url(raw_url)
+        if not canonical_url and not title:
+            continue
+
+        posted_at, posted_dt = _parse_timestamp(
+            item.get("published_date") or item.get("creation_date") or item.get("updated_date")
+        )
+        workplace_type = _normalize_breezy_workplace(
+            item,
+            loc_obj,
+            location=location,
+            title=title,
+        )
+        description = _html_to_clean_text(item.get("description"))
+        detail_url = canonical_url if not description and canonical_url else ""
+
+        parsed.append(
+            {
+                "company": company,
+                "role": title,
+                "job_id": job_id,
+                "location": location,
+                "workplace_type": workplace_type,
+                "canonical_url": canonical_url,
+                "apply_url": None,
+                "posted_at": posted_at,
+                "posted_dt": posted_dt,
+                "description": description,
+                "_detail_url": detail_url,
+            }
+        )
+    return parsed
+
+
+def _parse_personio_jobs(
+    xml_text: Any, board: dict[str, Any], *, host_tld: str = "com"
+) -> list[dict[str, Any]]:
+    """Parses Personio XML job feed via stdlib xml.etree.ElementTree."""
+    if not isinstance(xml_text, str) or not xml_text.strip():
+        raise ValueError("Expected non-empty XML string from Personio feed")
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        raise ValueError(f"Invalid Personio XML payload: {exc}") from exc
+
+    company = board["company"].strip()
+    slug = board["slug"].strip()
+    parsed: list[dict[str, Any]] = []
+    for pos in root.findall(".//position"):
+        job_id = ats_classifier._xml_child_text(pos, "id")
+        title = ats_classifier._xml_child_text(pos, "name")
+        office = ats_classifier._xml_child_text(pos, "office")
+        extra_offices = [
+            (el.text or "").strip()
+            for el in pos.findall("./additionalOffices/office")
+            if (el.text or "").strip()
+        ]
+        locs: list[str] = []
+        for loc in [office, *extra_offices]:
+            if loc and loc not in locs:
+                locs.append(loc)
+        location = ", ".join(locs)
+
+        raw_url = ats_classifier._xml_child_text(pos, "url") or (
+            f"https://{slug}.jobs.personio.{host_tld}/job/{job_id}" if job_id else ""
+        )
+        canonical_url = ats_classifier.normalize_url(raw_url)
+        if not canonical_url and not title:
+            continue
+
+        posted_at, posted_dt = _parse_timestamp(ats_classifier._xml_child_text(pos, "createdAt"))
+        workplace_type = _normalize_workplace_type(None, location=location, title=title)
+
+        desc_parts: list[str] = []
+        for jd in pos.findall("./jobDescriptions/jobDescription"):
+            sec_name = ats_classifier._xml_child_text(jd, "name")
+            sec_body = _html_to_clean_text(ats_classifier._xml_child_text(jd, "value"))
+            if sec_name and sec_body:
+                desc_parts.append(f"{sec_name}\n{sec_body}")
+            elif sec_body:
+                desc_parts.append(sec_body)
+        description = re.sub(r"\n{3,}", "\n\n", "\n\n".join(desc_parts)).strip()
+
+        parsed.append(
+            {
+                "company": company,
+                "role": title,
+                "job_id": job_id,
+                "location": location,
+                "workplace_type": workplace_type,
+                "canonical_url": canonical_url,
+                "apply_url": None,
+                "posted_at": posted_at,
+                "posted_dt": posted_dt,
+                "description": description,
+            }
+        )
+    return parsed
+
+
+def _parse_teamtailor_jobs(raw_payload: Any, board: dict[str, Any]) -> list[dict[str, Any]]:
+    """Parses Teamtailor RSS/XML feed (or JSON payload) into normalized job records."""
+    company = board["company"].strip()
+    slug = board["slug"].strip()
+
+    if isinstance(raw_payload, (dict, list)):
+        items = (
+            raw_payload
+            if isinstance(raw_payload, list)
+            else (raw_payload.get("data") or raw_payload.get("jobs") or [])
+        )
+        if not isinstance(items, list):
+            raise ValueError("Expected list or dict with 'data'/'jobs' from Teamtailor JSON")
+        parsed: list[dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else item
+            job_id = str(item.get("id") or attrs.get("id") or "").strip()
+            title = str(attrs.get("title") or "").strip()
+            links = item.get("links") if isinstance(item.get("links"), dict) else {}
+            raw_url = str(
+                links.get("careersite-job-url") or attrs.get("url") or attrs.get("link") or ""
+            ).strip() or (f"https://{slug}.teamtailor.com/jobs/{job_id}" if job_id else "")
+            canonical_url = ats_classifier.normalize_url(raw_url)
+            if not canonical_url and not title:
+                continue
+            location = str(attrs.get("location") or "").strip()
+            posted_at, posted_dt = _parse_timestamp(
+                attrs.get("created-at") or attrs.get("created_at") or attrs.get("pubDate")
+            )
+            workplace_type = _normalize_workplace_type(
+                attrs.get("remote-status") or attrs.get("remoteStatus"),
+                location=location,
+                title=title,
+            )
+            description = _html_to_clean_text(attrs.get("body") or attrs.get("description"))
+            parsed.append(
+                {
+                    "company": company,
+                    "role": title,
+                    "job_id": job_id,
+                    "location": location,
+                    "workplace_type": workplace_type,
+                    "canonical_url": canonical_url,
+                    "apply_url": None,
+                    "posted_at": posted_at,
+                    "posted_dt": posted_dt,
+                    "description": description,
+                }
+            )
+        return parsed
+
+    if not isinstance(raw_payload, str) or not raw_payload.strip():
+        raise ValueError("Expected non-empty RSS/XML string from Teamtailor feed")
+    try:
+        root = ET.fromstring(raw_payload)
+    except ET.ParseError as exc:
+        raise ValueError(f"Invalid Teamtailor RSS/XML payload: {exc}") from exc
+
+    parsed = []
+    for item in root.findall(".//item"):
+        title = ats_classifier._xml_child_text(item, "title")
+        link = ats_classifier._xml_child_text(item, "link")
+        guid = ats_classifier._xml_child_text(item, "guid")
+        canonical_url = ats_classifier.normalize_url(link or guid)
+        if not canonical_url and not title:
+            continue
+
+        job_id = ""
+        m = re.search(r"/jobs/([^/?#]+)", canonical_url or guid)
+        if m:
+            job_id = m.group(1).strip()
+        elif guid:
+            job_id = guid
+
+        location = ats_classifier._extract_teamtailor_xml_location(item)
+        posted_at, posted_dt = _parse_timestamp(
+            ats_classifier._xml_child_text(item, "pubDate", "published", "updated")
+        )
+        remote_hint = ats_classifier._xml_child_text(item, "remoteStatus", "remote", "workplace")
+        workplace_type = _normalize_workplace_type(
+            remote_hint or None,
+            location=location,
+            title=title,
+        )
+        raw_desc = ats_classifier._xml_child_text(item, "encoded", "description")
+        description = _html_to_clean_text(raw_desc)
+
+        parsed.append(
+            {
+                "company": company,
+                "role": title,
+                "job_id": job_id,
+                "location": location,
+                "workplace_type": workplace_type,
+                "canonical_url": canonical_url,
+                "apply_url": None,
+                "posted_at": posted_at,
+                "posted_dt": posted_dt,
+                "description": description,
+            }
+        )
+    return parsed
+
+
 _PARSERS = {
     "greenhouse": _parse_greenhouse_jobs,
     "lever": _parse_lever_jobs,
@@ -753,6 +1129,10 @@ _PARSERS = {
     "recruitee": _parse_recruitee_jobs,
     "rippling": _parse_rippling_jobs,
     "workday": _parse_workday_jobs,
+    "pinpoint": _parse_pinpoint_jobs,
+    "breezy": _parse_breezy_jobs,
+    "personio": _parse_personio_jobs,
+    "teamtailor": _parse_teamtailor_jobs,
 }
 
 
@@ -912,13 +1292,32 @@ class _ProviderRateLimiter:
             self._last_call_ts[key] = time.monotonic()
 
 
+def _extract_html_description(raw_html: str) -> str:
+    """Extracts the primary job description section from a Breezy posting HTML page."""
+    if not raw_html or not isinstance(raw_html, str):
+        return ""
+    soup = BeautifulSoup(raw_html, "html.parser")
+    for tag in soup(["script", "style", "nav", "header", "footer", "noscript"]):
+        tag.decompose()
+    container = (
+        soup.select_one(".description")
+        or soup.select_one('[class*="job-description"]')
+        or soup.select_one('[class*="description"]')
+        or soup.find("main")
+        or soup.find("article")
+        or soup.body
+        or soup
+    )
+    return _html_to_clean_text(str(container))
+
+
 def _enrich_job_details(
     ats: str,
     jobs: list[dict[str, Any]],
     *,
     timeout_sec: float,
 ) -> None:
-    """Fetches per-posting detail JSON for ATS feeds whose list endpoint omits descriptions."""
+    """Fetches per-posting detail JSON or HTML for ATS feeds whose list endpoint omits descriptions."""
     for job in jobs:
         detail_url = job.pop("_detail_url", "")
         if not detail_url or job.get("description"):
@@ -926,6 +1325,13 @@ def _enrich_job_details(
         try:
             resp = requests.get(detail_url, impersonate="chrome", timeout=timeout_sec)
             if getattr(resp, "status_code", 200) >= 400:
+                continue
+            if ats == "breezy":
+                raw_html = getattr(resp, "text", "")
+                if isinstance(raw_html, str) and raw_html.strip():
+                    desc = _extract_html_description(raw_html)
+                    if desc:
+                        job["description"] = desc
                 continue
             detail = resp.json()
         except Exception:
@@ -969,27 +1375,117 @@ def _enrich_job_details(
                     )
 
 
-def _fetch_board_jobs(board: dict[str, Any], *, timeout_sec: float) -> list[dict[str, Any]]:
-    """Fetches and parses one ATS board's public JSON endpoint."""
-    ats = board["ats"].lower()
-    url = _build_board_url(board)
-    if ats == "workable":
-        resp = requests.post(url, json={}, impersonate="chrome", timeout=timeout_sec)
-    elif ats == "workday":
-        resp = requests.post(
-            url,
-            json={"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": ""},
-            impersonate="chrome",
-            timeout=timeout_sec,
-        )
-    else:
-        resp = requests.get(url, impersonate="chrome", timeout=timeout_sec)
-
+def _check_http_response(resp: Any, url: str) -> None:
     status_code = getattr(resp, "status_code", None)
     if status_code is not None and status_code >= 400:
         raise RuntimeError(f"HTTP {status_code} from {url}")
     if status_code is None and hasattr(resp, "raise_for_status"):
         resp.raise_for_status()
+
+
+def _fetch_workday_paginated(
+    url: str,
+    board: dict[str, Any],
+    *,
+    timeout_sec: float,
+    max_jobs: int = 100,
+) -> list[dict[str, Any]]:
+    """Polls Workday CXS in 20-job pages up to max_jobs, stopping at total or empty page."""
+    cap = max(1, int(max_jobs))
+    page_size = 20
+    offset = 0
+    all_jobs: list[dict[str, Any]] = []
+
+    while len(all_jobs) < cap:
+        try:
+            resp = requests.post(
+                url,
+                json={"appliedFacets": {}, "limit": page_size, "offset": offset, "searchText": ""},
+                impersonate="chrome",
+                timeout=timeout_sec,
+            )
+            _check_http_response(resp, url)
+            payload = resp.json()
+        except Exception as exc:
+            if offset == 0:
+                raise
+            logger.warning("Workday pagination stopped at offset %d for %s: %s", offset, url, exc)
+            break
+
+        page_jobs = _parse_workday_jobs(payload, board)
+        if not page_jobs:
+            break
+
+        remaining = cap - len(all_jobs)
+        all_jobs.extend(page_jobs[:remaining])
+        offset += len(page_jobs)
+
+        total = payload.get("total") if isinstance(payload, dict) else None
+        if isinstance(total, int) and total >= 0 and offset >= total:
+            break
+        if len(page_jobs) < page_size:
+            break
+
+    _enrich_job_details("workday", all_jobs, timeout_sec=timeout_sec)
+    return all_jobs
+
+
+def _fetch_board_jobs(
+    board: dict[str, Any],
+    *,
+    timeout_sec: float,
+    workday_max_jobs: int = 100,
+) -> list[dict[str, Any]]:
+    """Fetches and parses one ATS board's public JSON/XML/RSS endpoint."""
+    ats = board["ats"].lower()
+    url = _build_board_url(board)
+
+    if ats == "workday":
+        return _fetch_workday_paginated(
+            url, board, timeout_sec=timeout_sec, max_jobs=workday_max_jobs
+        )
+
+    if ats == "personio":
+        slug = board["slug"].strip()
+        region = str(board.get("region") or "global").strip().lower()
+        primary_tld = "de" if region == "eu" else "com"
+        alt_tld = "com" if primary_tld == "de" else "de"
+        last_exc: Optional[Exception] = None
+        for tld in (primary_tld, alt_tld):
+            cand_url = f"https://{slug}.jobs.personio.{tld}/xml"
+            try:
+                resp = requests.get(cand_url, impersonate="chrome", timeout=timeout_sec)
+                _check_http_response(resp, cand_url)
+                xml_text = getattr(resp, "text", None)
+                if not isinstance(xml_text, str):
+                    raise ValueError(f"Expected XML text from {cand_url}")
+                return _parse_personio_jobs(xml_text, board, host_tld=tld)
+            except Exception as exc:
+                last_exc = exc
+        raise last_exc or RuntimeError(f"Personio fetch failed for {slug}")
+
+    if ats == "workable":
+        resp = requests.post(url, json={}, impersonate="chrome", timeout=timeout_sec)
+    else:
+        resp = requests.get(url, impersonate="chrome", timeout=timeout_sec)
+
+    _check_http_response(resp, url)
+
+    if ats == "teamtailor":
+        raw_text = getattr(resp, "text", None)
+        payload: Any = None
+        if isinstance(raw_text, str) and raw_text.lstrip().startswith(("{", "[")):
+            try:
+                payload = json.loads(raw_text)
+            except Exception:
+                payload = raw_text
+        elif isinstance(raw_text, str) and raw_text.strip():
+            payload = raw_text
+        else:
+            payload = resp.json()
+        jobs = _parse_teamtailor_jobs(payload, board)
+        _enrich_job_details(ats, jobs, timeout_sec=timeout_sec)
+        return jobs
 
     payload = resp.json()
     parser_fn = _PARSERS[ats]
@@ -1003,12 +1499,17 @@ def _poll_board_worker(
     *,
     timeout_sec: float,
     rate_limiter: _ProviderRateLimiter,
+    workday_max_jobs: int = 100,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], Optional[str]]:
     """Worker thread entry point: applies per-provider pacing and fetches/parses one board without touching SQLite."""
     ats = str(board["ats"]).strip().lower()
     rate_limiter.wait(ats)
     try:
-        jobs = _fetch_board_jobs(board, timeout_sec=timeout_sec)
+        jobs = _fetch_board_jobs(
+            board,
+            timeout_sec=timeout_sec,
+            workday_max_jobs=workday_max_jobs,
+        )
         return (board, jobs, None)
     except Exception as exc:
         return (board, [], str(exc))
@@ -1035,6 +1536,7 @@ def run_ats_discovery(
     timeout_sec = float(settings["request_timeout_sec"])
     delay_sec = float(settings["ats_delay_sec"])
     max_age_days = settings["max_job_age_days"]
+    workday_max_jobs = int(settings.get("workday_max_jobs", 100))
 
     raw_workers = max_workers if max_workers is not None else settings.get("ats_max_workers", 6)
     if isinstance(raw_workers, bool):
@@ -1104,6 +1606,7 @@ def run_ats_discovery(
                         board,
                         timeout_sec=timeout_sec,
                         rate_limiter=rate_limiter,
+                        workday_max_jobs=workday_max_jobs,
                     )
                     for board in boards
                 ]

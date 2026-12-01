@@ -90,6 +90,10 @@ ALLOWED_DISCOVERY_ATS = (
     "recruitee",
     "rippling",
     "workday",
+    "pinpoint",
+    "breezy",
+    "personio",
+    "teamtailor",
 )
 ALLOWED_BOARD_REGIONS = ("global", "eu")
 DEFAULT_SEARCH_BACKENDS = ("yahoo", "duckduckgo", "brave", "startpage", "mojeek")
@@ -410,6 +414,15 @@ def _validate_sources_settings(settings_raw: Any, path_label: str) -> dict[str, 
     else:
         settings["prune_stale_days"] = 60
 
+    if "workday_max_jobs" in settings:
+        wd_max = settings["workday_max_jobs"]
+        if not _is_int_not_bool(wd_max) or wd_max < 1:
+            raise ConfigValidationError(
+                f"{path_label}.workday_max_jobs: expected positive integer (>= 1), got {wd_max!r}."
+            )
+    else:
+        settings["workday_max_jobs"] = 100
+
     return settings
 
 
@@ -583,6 +596,398 @@ def _validate_board_harvesting(raw_cfg: Any, path_label: str) -> dict[str, Any]:
     return cfg
 
 
+_FORBIDDEN_SECRET_KEYS = (
+    "api_key",
+    "app_id",
+    "app_key",
+    "bearer_token",
+    "token",
+    "secret",
+    "rapidapi_key",
+)
+_JSEARCH_DATE_POSTED = ("all", "today", "3days", "week", "month")
+
+
+def _reject_literal_secret_keys(cfg: dict[str, Any], path_label: str) -> None:
+    for bad_key in _FORBIDDEN_SECRET_KEYS:
+        if bad_key in cfg and cfg[bad_key] not in (None, ""):
+            raise ConfigValidationError(
+                f"{path_label}.{bad_key}: literal credentials are prohibited in YAML; "
+                "specify an environment variable name via the corresponding '*_env' key instead."
+            )
+
+
+def _default_public_feeds() -> dict[str, Any]:
+    return {
+        "enabled": False,
+        "delay_between_requests_sec": 1.0,
+        "himalayas": {
+            "enabled": False,
+            "queries": [],
+            "country": "",
+            "worldwide_only": False,
+            "seniority": [],
+            "limit": 50,
+            "max_pages": 2,
+            "api_key_env": "HIMALAYAS_API_KEY",
+        },
+        "remotive": {
+            "enabled": False,
+            "searches": [],
+            "category": "",
+            "limit": 100,
+        },
+        "jobicy": {
+            "enabled": False,
+            "tags": [],
+            "geo": "",
+            "industry": "",
+            "count": 50,
+        },
+    }
+
+
+def _validate_public_feeds(raw_cfg: Any, path_label: str) -> dict[str, Any]:
+    """Validates optional public_feeds section and populates defaults."""
+    cfg = _require_dict(raw_cfg, path_label)
+    defaults = _default_public_feeds()
+
+    if "enabled" in cfg:
+        _require_bool(cfg["enabled"], f"{path_label}.enabled")
+    else:
+        cfg["enabled"] = True
+
+    if "delay_between_requests_sec" in cfg:
+        delay = cfg["delay_between_requests_sec"]
+        if not _is_number_not_bool(delay) or delay < 0:
+            raise ConfigValidationError(
+                f"{path_label}.delay_between_requests_sec: expected non-negative number (>= 0), got {delay!r}."
+            )
+        cfg["delay_between_requests_sec"] = float(delay)
+    else:
+        cfg["delay_between_requests_sec"] = defaults["delay_between_requests_sec"]
+
+    # Himalayas
+    if "himalayas" in cfg and cfg["himalayas"] is not None:
+        h_cfg = _require_dict(cfg["himalayas"], f"{path_label}.himalayas")
+        _reject_literal_secret_keys(h_cfg, f"{path_label}.himalayas")
+        if "enabled" in h_cfg:
+            _require_bool(h_cfg["enabled"], f"{path_label}.himalayas.enabled")
+        else:
+            h_cfg["enabled"] = True
+        if "queries" in h_cfg and h_cfg["queries"] is not None:
+            h_cfg["queries"] = [
+                s.strip()
+                for s in _require_str_list(h_cfg["queries"], f"{path_label}.himalayas.queries", allow_empty_list=True)
+            ]
+        else:
+            h_cfg["queries"] = []
+        if "country" in h_cfg and h_cfg["country"] is not None:
+            h_cfg["country"] = _require_str(
+                h_cfg["country"], f"{path_label}.himalayas.country", allow_empty=True
+            ).strip()
+        else:
+            h_cfg["country"] = ""
+        if "worldwide_only" in h_cfg:
+            _require_bool(h_cfg["worldwide_only"], f"{path_label}.himalayas.worldwide_only")
+        else:
+            h_cfg["worldwide_only"] = False
+        if "seniority" in h_cfg and h_cfg["seniority"] is not None:
+            if isinstance(h_cfg["seniority"], str):
+                cleaned_sen = h_cfg["seniority"].strip()
+                h_cfg["seniority"] = [cleaned_sen] if cleaned_sen else []
+            else:
+                h_cfg["seniority"] = [
+                    s.strip()
+                    for s in _require_str_list(
+                        h_cfg["seniority"], f"{path_label}.himalayas.seniority", allow_empty_list=True
+                    )
+                ]
+        else:
+            h_cfg["seniority"] = []
+        if "limit" in h_cfg:
+            lim = h_cfg["limit"]
+            if not _is_int_not_bool(lim) or lim <= 0:
+                raise ConfigValidationError(
+                    f"{path_label}.himalayas.limit: expected positive integer (> 0), got {lim!r}."
+                )
+        else:
+            h_cfg["limit"] = 50
+        if "max_pages" in h_cfg:
+            mp = h_cfg["max_pages"]
+            if not _is_int_not_bool(mp) or mp < 1:
+                raise ConfigValidationError(
+                    f"{path_label}.himalayas.max_pages: expected integer >= 1, got {mp!r}."
+                )
+        else:
+            h_cfg["max_pages"] = 2
+        if "api_key_env" in h_cfg and h_cfg["api_key_env"] is not None:
+            h_cfg["api_key_env"] = _require_str(
+                h_cfg["api_key_env"], f"{path_label}.himalayas.api_key_env"
+            ).strip()
+        else:
+            h_cfg["api_key_env"] = "HIMALAYAS_API_KEY"
+        cfg["himalayas"] = h_cfg
+    else:
+        cfg["himalayas"] = defaults["himalayas"]
+
+    # Remotive
+    if "remotive" in cfg and cfg["remotive"] is not None:
+        r_cfg = _require_dict(cfg["remotive"], f"{path_label}.remotive")
+        if "enabled" in r_cfg:
+            _require_bool(r_cfg["enabled"], f"{path_label}.remotive.enabled")
+        else:
+            r_cfg["enabled"] = True
+        if "searches" in r_cfg and r_cfg["searches"] is not None:
+            r_cfg["searches"] = [
+                s.strip()
+                for s in _require_str_list(r_cfg["searches"], f"{path_label}.remotive.searches", allow_empty_list=True)
+            ]
+        else:
+            r_cfg["searches"] = []
+        if "category" in r_cfg and r_cfg["category"] is not None:
+            r_cfg["category"] = _require_str(
+                r_cfg["category"], f"{path_label}.remotive.category", allow_empty=True
+            ).strip()
+        else:
+            r_cfg["category"] = ""
+        if "limit" in r_cfg and r_cfg["limit"] is not None:
+            lim = r_cfg["limit"]
+            if not _is_int_not_bool(lim) or lim <= 0:
+                raise ConfigValidationError(
+                    f"{path_label}.remotive.limit: expected positive integer (> 0) or null, got {lim!r}."
+                )
+        else:
+            r_cfg["limit"] = 100
+        cfg["remotive"] = r_cfg
+    else:
+        cfg["remotive"] = defaults["remotive"]
+
+    # Jobicy
+    if "jobicy" in cfg and cfg["jobicy"] is not None:
+        j_cfg = _require_dict(cfg["jobicy"], f"{path_label}.jobicy")
+        if "enabled" in j_cfg:
+            _require_bool(j_cfg["enabled"], f"{path_label}.jobicy.enabled")
+        else:
+            j_cfg["enabled"] = True
+        if "tags" in j_cfg and j_cfg["tags"] is not None:
+            j_cfg["tags"] = [
+                s.strip()
+                for s in _require_str_list(j_cfg["tags"], f"{path_label}.jobicy.tags", allow_empty_list=True)
+            ]
+        else:
+            j_cfg["tags"] = []
+        if "geo" in j_cfg and j_cfg["geo"] is not None:
+            j_cfg["geo"] = _require_str(j_cfg["geo"], f"{path_label}.jobicy.geo", allow_empty=True).strip()
+        else:
+            j_cfg["geo"] = ""
+        if "industry" in j_cfg and j_cfg["industry"] is not None:
+            j_cfg["industry"] = _require_str(
+                j_cfg["industry"], f"{path_label}.jobicy.industry", allow_empty=True
+            ).strip()
+        else:
+            j_cfg["industry"] = ""
+        if "count" in j_cfg:
+            cnt = j_cfg["count"]
+            if not _is_int_not_bool(cnt) or not (1 <= cnt <= 100):
+                raise ConfigValidationError(
+                    f"{path_label}.jobicy.count: expected integer between 1 and 100, got {cnt!r}."
+                )
+        else:
+            j_cfg["count"] = 50
+        cfg["jobicy"] = j_cfg
+    else:
+        cfg["jobicy"] = defaults["jobicy"]
+
+    return cfg
+
+
+def _default_api_aggregators() -> dict[str, Any]:
+    return {
+        "enabled": False,
+        "delay_between_requests_sec": 1.0,
+        "adzuna": {
+            "enabled": False,
+            "app_id_env": "ADZUNA_APP_ID",
+            "app_key_env": "ADZUNA_APP_KEY",
+            "queries": [],
+        },
+        "jsearch": {
+            "enabled": False,
+            "api_key_env": "JSEARCH_API_KEY",
+            "queries": [],
+        },
+    }
+
+
+def _validate_adzuna_query(entry: Any, path_label: str) -> dict[str, Any]:
+    q = _require_dict(entry, path_label)
+    for req_key in ("name", "country", "what"):
+        if req_key not in q:
+            raise ConfigValidationError(f"{path_label}: missing required key '{req_key}'.")
+    q["name"] = _require_str(q["name"], f"{path_label}.name").strip()
+    q["country"] = _require_str(q["country"], f"{path_label}.country").strip().lower()
+    q["what"] = _require_str(q["what"], f"{path_label}.what").strip()
+
+    if "enabled" in q:
+        _require_bool(q["enabled"], f"{path_label}.enabled")
+    else:
+        q["enabled"] = True
+
+    if "where" in q and q["where"] is not None:
+        q["where"] = _require_str(q["where"], f"{path_label}.where", allow_empty=True).strip()
+    else:
+        q["where"] = ""
+
+    if "max_days_old" in q and q["max_days_old"] is not None:
+        mdo = q["max_days_old"]
+        if not _is_int_not_bool(mdo) or mdo <= 0:
+            raise ConfigValidationError(
+                f"{path_label}.max_days_old: expected positive integer (> 0) or null, got {mdo!r}."
+            )
+    else:
+        q["max_days_old"] = None
+
+    if "results_per_page" in q:
+        rpp = q["results_per_page"]
+        if not _is_int_not_bool(rpp) or not (1 <= rpp <= 50):
+            raise ConfigValidationError(
+                f"{path_label}.results_per_page: expected integer between 1 and 50, got {rpp!r}."
+            )
+    else:
+        q["results_per_page"] = 50
+
+    if "max_pages" in q:
+        mp = q["max_pages"]
+        if not _is_int_not_bool(mp) or mp < 1:
+            raise ConfigValidationError(
+                f"{path_label}.max_pages: expected integer >= 1, got {mp!r}."
+            )
+    else:
+        q["max_pages"] = 1
+
+    return q
+
+
+def _validate_jsearch_query(entry: Any, path_label: str) -> dict[str, Any]:
+    q = _require_dict(entry, path_label)
+    for req_key in ("name", "query"):
+        if req_key not in q:
+            raise ConfigValidationError(f"{path_label}: missing required key '{req_key}'.")
+    q["name"] = _require_str(q["name"], f"{path_label}.name").strip()
+    q["query"] = _require_str(q["query"], f"{path_label}.query").strip()
+
+    if "enabled" in q:
+        _require_bool(q["enabled"], f"{path_label}.enabled")
+    else:
+        q["enabled"] = True
+
+    if "date_posted" in q and q["date_posted"] is not None:
+        dp = _require_str(q["date_posted"], f"{path_label}.date_posted").strip().lower()
+        if dp not in _JSEARCH_DATE_POSTED:
+            raise ConfigValidationError(
+                f"{path_label}.date_posted: expected one of {_JSEARCH_DATE_POSTED}, got {dp!r}."
+            )
+        q["date_posted"] = dp
+    else:
+        q["date_posted"] = "week"
+
+    if "remote_jobs_only" in q:
+        _require_bool(q["remote_jobs_only"], f"{path_label}.remote_jobs_only")
+    else:
+        q["remote_jobs_only"] = False
+
+    if "num_pages" in q:
+        np = q["num_pages"]
+        if not _is_int_not_bool(np) or np < 1:
+            raise ConfigValidationError(
+                f"{path_label}.num_pages: expected integer >= 1, got {np!r}."
+            )
+    else:
+        q["num_pages"] = 1
+
+    return q
+
+
+def _validate_api_aggregators(raw_cfg: Any, path_label: str) -> dict[str, Any]:
+    """Validates optional api_aggregators section; credentials must be env var names only."""
+    cfg = _require_dict(raw_cfg, path_label)
+    defaults = _default_api_aggregators()
+
+    if "enabled" in cfg:
+        _require_bool(cfg["enabled"], f"{path_label}.enabled")
+    else:
+        cfg["enabled"] = False
+
+    if "delay_between_requests_sec" in cfg:
+        delay = cfg["delay_between_requests_sec"]
+        if not _is_number_not_bool(delay) or delay < 0:
+            raise ConfigValidationError(
+                f"{path_label}.delay_between_requests_sec: expected non-negative number (>= 0), got {delay!r}."
+            )
+        cfg["delay_between_requests_sec"] = float(delay)
+    else:
+        cfg["delay_between_requests_sec"] = defaults["delay_between_requests_sec"]
+
+    if "adzuna" in cfg and cfg["adzuna"] is not None:
+        az = _require_dict(cfg["adzuna"], f"{path_label}.adzuna")
+        _reject_literal_secret_keys(az, f"{path_label}.adzuna")
+        if "enabled" in az:
+            _require_bool(az["enabled"], f"{path_label}.adzuna.enabled")
+        else:
+            az["enabled"] = False
+        if "app_id_env" in az and az["app_id_env"] is not None:
+            az["app_id_env"] = _require_str(az["app_id_env"], f"{path_label}.adzuna.app_id_env").strip()
+        else:
+            az["app_id_env"] = "ADZUNA_APP_ID"
+        if "app_key_env" in az and az["app_key_env"] is not None:
+            az["app_key_env"] = _require_str(az["app_key_env"], f"{path_label}.adzuna.app_key_env").strip()
+        else:
+            az["app_key_env"] = "ADZUNA_APP_KEY"
+        if "queries" in az and az["queries"] is not None:
+            if not isinstance(az["queries"], list):
+                raise ConfigValidationError(
+                    f"{path_label}.adzuna.queries: expected list, got {type(az['queries']).__name__}."
+                )
+            az["queries"] = [
+                _validate_adzuna_query(item, f"{path_label}.adzuna.queries[{idx}]")
+                for idx, item in enumerate(az["queries"])
+            ]
+        else:
+            az["queries"] = []
+        cfg["adzuna"] = az
+    else:
+        cfg["adzuna"] = defaults["adzuna"]
+
+    if "jsearch" in cfg and cfg["jsearch"] is not None:
+        js = _require_dict(cfg["jsearch"], f"{path_label}.jsearch")
+        _reject_literal_secret_keys(js, f"{path_label}.jsearch")
+        if "enabled" in js:
+            _require_bool(js["enabled"], f"{path_label}.jsearch.enabled")
+        else:
+            js["enabled"] = False
+        if "api_key_env" in js and js["api_key_env"] is not None:
+            js["api_key_env"] = _require_str(js["api_key_env"], f"{path_label}.jsearch.api_key_env").strip()
+        else:
+            js["api_key_env"] = "JSEARCH_API_KEY"
+        if "queries" in js and js["queries"] is not None:
+            if not isinstance(js["queries"], list):
+                raise ConfigValidationError(
+                    f"{path_label}.jsearch.queries: expected list, got {type(js['queries']).__name__}."
+                )
+            js["queries"] = [
+                _validate_jsearch_query(item, f"{path_label}.jsearch.queries[{idx}]")
+                for idx, item in enumerate(js["queries"])
+            ]
+        else:
+            js["queries"] = []
+        cfg["jsearch"] = js
+    else:
+        cfg["jsearch"] = defaults["jsearch"]
+
+    return cfg
+
+
 def validate_sources_data(data: Any, source_label: str = "sources.yaml") -> dict[str, Any]:
     """Validates sources.yaml structure, ATS board entries, and JobSpy query definitions."""
     root = _require_dict(data, source_label)
@@ -681,6 +1086,20 @@ def validate_sources_data(data: Any, source_label: str = "sources.yaml") -> dict
         )
     for idx, q in enumerate(queries):
         _validate_jobspy_query(q, f"{source_label}.jobspy_searches.queries[{idx}]")
+
+    if "public_feeds" in root and root["public_feeds"] is not None:
+        root["public_feeds"] = _validate_public_feeds(
+            root["public_feeds"], f"{source_label}.public_feeds"
+        )
+    else:
+        root["public_feeds"] = _default_public_feeds()
+
+    if "api_aggregators" in root and root["api_aggregators"] is not None:
+        root["api_aggregators"] = _validate_api_aggregators(
+            root["api_aggregators"], f"{source_label}.api_aggregators"
+        )
+    else:
+        root["api_aggregators"] = _default_api_aggregators()
 
     return root
 

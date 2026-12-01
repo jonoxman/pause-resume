@@ -12,10 +12,18 @@ from resume_agent.discovery import discover_ats
 
 
 class _FakeResponse:
-    def __init__(self, payload, status_code: int = 200, *, json_error: Exception | None = None):
+    def __init__(
+        self,
+        payload=None,
+        status_code: int = 200,
+        *,
+        json_error: Exception | None = None,
+        text: str = "",
+    ):
         self._payload = payload
         self.status_code = status_code
         self._json_error = json_error
+        self.text = text
 
     def json(self):
         if self._json_error is not None:
@@ -749,3 +757,218 @@ def test_poll_new_ats_providers_and_detail_enrichment(tmp_path: Path):
     assert "CUDA and Deep Learning" in by_ats["workday"]["raw_text"]
     assert by_ats["workday"]["requires_login"] == 1
     assert by_ats["workable"]["requires_login"] == 0
+
+
+def test_poll_pinpoint_breezy_personio_and_teamtailor_boards(tmp_path: Path):
+    sources_file = _write_sources(
+        tmp_path / "sources.yaml",
+        boards=[
+            {"company": "PinCo", "ats": "pinpoint", "slug": "pinco", "enabled": True},
+            {"company": "BreezyCo", "ats": "breezy", "slug": "breezyco", "enabled": True},
+            {"company": "PersonioCo", "ats": "personio", "slug": "personioco", "region": "eu", "enabled": True},
+            {"company": "TeamCo", "ats": "teamtailor", "slug": "teamco", "enabled": True},
+        ],
+    )
+    db_file = tmp_path / "jobs.db"
+
+    recent_iso = _recent_iso(2)
+    recent_rfc = "Tue, 01 Dec 2026 12:00:00 +0000"
+
+    pinpoint_payload = {
+        "data": [
+            {
+                "id": "pin-1",
+                "title": "ML Engineer",
+                "url": "https://pinco.pinpointhq.com/en/postings/pin-1",
+                "location": {
+                    "name": "Main Office",
+                    "city": "Waterloo",
+                    "province": "ON",
+                    "country_name": "Canada",
+                },
+                "workplace_type": "hybrid",
+                "description": "<p>Build ML systems.</p>",
+                "posted_at": None,
+            }
+        ]
+    }
+    breezy_payload = [
+        {
+            "id": "raw-999",
+            "friendly_id": "bz-ai-1",
+            "name": "AI Engineer",
+            "url": "https://breezyco.breezy.hr/p/bz-ai-1",
+            "published_date": recent_iso,
+            "location": {
+                "name": "Toronto, Canada",
+                "is_remote": True,
+                "remote_details": {"value": "Hybrid"},
+            },
+        }
+    ]
+    breezy_detail_html = (
+        "<html><body><nav>Menu</nav>"
+        "<div class='description'><p>Train PyTorch models at BreezyCo.</p></div>"
+        "</body></html>"
+    )
+    personio_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+    <workzag-jobs>
+      <position>
+        <id>per-10</id>
+        <name>Applied Scientist</name>
+        <office>Munich</office>
+        <additionalOffices><office>Remote</office></additionalOffices>
+        <createdAt>{recent_iso}</createdAt>
+        <jobDescriptions>
+          <jobDescription>
+            <name>About</name>
+            <value>&lt;p&gt;Computational biology pipelines.&lt;/p&gt;</value>
+          </jobDescription>
+        </jobDescriptions>
+      </position>
+    </workzag-jobs>"""
+    teamtailor_rss = f"""<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:tt="https://teamtailor.com/locations">
+      <channel>
+        <title>TeamCo - Jobs</title>
+        <item>
+          <title>Platform Engineer</title>
+          <link>https://teamco.teamtailor.com/jobs/444-platform-engineer</link>
+          <pubDate>{recent_rfc}</pubDate>
+          <tt:locations><tt:location><tt:city>Ottawa</tt:city><tt:country>Canada</tt:country></tt:location></tt:locations>
+          <tt:remoteStatus>remote</tt:remoteStatus>
+          <content:encoded>&lt;p&gt;Kubernetes and Python.&lt;/p&gt;</content:encoded>
+        </item>
+      </channel>
+    </rss>"""
+
+    def fake_get(url, **kwargs):
+        if url == "https://pinco.pinpointhq.com/postings.json":
+            return _FakeResponse(pinpoint_payload)
+        if url == "https://breezyco.breezy.hr/json":
+            return _FakeResponse(breezy_payload)
+        if url == "https://breezyco.breezy.hr/p/bz-ai-1":
+            assert kwargs.get("impersonate") == "chrome"
+            return _FakeResponse(text=breezy_detail_html)
+        if url == "https://personioco.jobs.personio.de/xml":
+            return _FakeResponse(text=personio_xml)
+        if url == "https://teamco.teamtailor.com/jobs.rss":
+            return _FakeResponse(text=teamtailor_rss)
+        raise AssertionError(f"Unexpected GET URL: {url}")
+
+    with patch("resume_agent.discovery.discover_ats.requests.get", side_effect=fake_get):
+        stats = discover_ats.run_ats_discovery(
+            sources_path=sources_file,
+            db_path=db_file,
+            record_run=False,
+        )
+
+    assert stats == {"fetched": 4, "inserted": 4, "duplicates": 0, "skipped_stale": 0, "errors": 0}
+    by_ats = {j["ats_type"]: j for j in db.fetch_all_jobs(db_file)}
+    assert set(by_ats.keys()) == {"pinpoint", "breezy", "personio", "teamtailor"}
+
+    assert by_ats["pinpoint"]["location"] == "Waterloo, ON, Canada"
+    assert by_ats["pinpoint"]["posted_at"] is None
+    assert "Build ML systems." in by_ats["pinpoint"]["raw_text"]
+
+    assert by_ats["breezy"]["workplace_type"] == "hybrid"
+    assert by_ats["breezy"]["job_id"] == "breezyco:bz-ai-1"
+    assert "Train PyTorch models at BreezyCo." in by_ats["breezy"]["raw_text"]
+    assert "Menu" not in by_ats["breezy"]["raw_text"]
+
+    assert by_ats["personio"]["location"] == "Munich, Remote"
+    assert by_ats["personio"]["canonical_url"] == "https://personioco.jobs.personio.de/job/per-10"
+    assert "Computational biology pipelines." in by_ats["personio"]["raw_text"]
+
+    assert by_ats["teamtailor"]["location"] == "Ottawa, Canada"
+    assert by_ats["teamtailor"]["workplace_type"] == "remote"
+    assert by_ats["teamtailor"]["job_id"] == "444-platform-engineer"
+    assert by_ats["teamtailor"]["posted_at"] == "2026-12-01T12:00:00+00:00"
+    assert "Kubernetes and Python." in by_ats["teamtailor"]["raw_text"]
+
+
+def test_workday_bounded_pagination_stops_at_cap_and_total(tmp_path: Path):
+    sources_path = tmp_path / "sources.yaml"
+    data = {
+        "settings": {
+            "request_timeout_sec": 10,
+            "ats_delay_sec": 0,
+            "resolve_aggregator_redirects": True,
+            "max_job_age_days": 30,
+            "workday_max_jobs": 25,
+        },
+        "ats_boards": [
+            {
+                "company": "BigCorp",
+                "ats": "workday",
+                "slug": "bigcorp|wd5|External",
+                "enabled": True,
+            }
+        ],
+        "jobspy_searches": {"enabled": False, "delay_between_queries_sec": 1, "queries": []},
+    }
+    sources_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    db_file = tmp_path / "jobs.db"
+
+    offsets_seen: list[int] = []
+
+    def fake_post(url, json=None, **kwargs):
+        offset = int((json or {}).get("offset", 0))
+        offsets_seen.append(offset)
+        page_items = [
+            {
+                "title": f"Engineer {offset + i}",
+                "externalPath": f"/job/City/Eng_{offset + i}",
+                "locationsText": "Toronto, Canada",
+                "bulletFields": [f"REQ-{offset + i}"],
+                "jobDescription": "<p>Python role</p>",
+            }
+            for i in range(20)
+        ]
+        return _FakeResponse({"total": 55, "jobPostings": page_items})
+
+    with patch("resume_agent.discovery.discover_ats.requests.post", side_effect=fake_post):
+        stats = discover_ats.run_ats_discovery(
+            sources_path=sources_path,
+            db_path=db_file,
+            record_run=False,
+        )
+
+    assert offsets_seen == [0, 20]
+    assert stats["fetched"] == 25
+    assert stats["inserted"] == 25
+
+    # Verify stopping early when offset >= total
+    offsets_seen.clear()
+    db_file2 = tmp_path / "jobs2.db"
+
+    def fake_post_small_total(url, json=None, **kwargs):
+        offset = int((json or {}).get("offset", 0))
+        offsets_seen.append(offset)
+        count = 20 if offset == 0 else 3
+        return _FakeResponse(
+            {
+                "total": 23,
+                "jobPostings": [
+                    {
+                        "title": f"Role {offset + i}",
+                        "externalPath": f"/job/City/Role_{offset + i}",
+                        "locationsText": "Remote",
+                        "bulletFields": [f"R-{offset + i}"],
+                        "jobDescription": "<p>ML</p>",
+                    }
+                    for i in range(count)
+                ],
+            }
+        )
+
+    with patch("resume_agent.discovery.discover_ats.requests.post", side_effect=fake_post_small_total):
+        stats2 = discover_ats.run_ats_discovery(
+            sources_path=sources_path,
+            db_path=db_file2,
+            record_run=False,
+        )
+
+    assert offsets_seen == [0, 20]
+    assert stats2["fetched"] == 23
+    assert stats2["inserted"] == 23

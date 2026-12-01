@@ -6,46 +6,62 @@ from resume_agent.discovery import ats_classifier
 from resume_agent.core import config_loader
 from resume_agent.core import db
 from resume_agent.discovery import discover_ats
+from resume_agent.discovery import discover_feeds
 from resume_agent.discovery import discover_jobspy
 from resume_agent.discovery import harvest_boards
 from resume_agent.discovery import prefilter
 from resume_agent.discovery import prep_queue
 
 
-def _resolve_active_pollers(
+def _resolve_active_channels(
     *,
     ats_only: bool,
     jobspy_only: bool,
     harvest_only: bool = False,
+    feeds_only: bool = False,
+    apis_only: bool = False,
+    no_feeds: bool = False,
+    no_apis: bool = False,
     company: Optional[str],
     query: Optional[str],
-) -> tuple[bool, bool]:
-    """Determines whether ATS board polling and/or JobSpy searches should run."""
+) -> tuple[bool, bool, bool, bool]:
+    """Determines whether ATS polling, JobSpy, public feeds, and API aggregators should run."""
     active_modes = [
         flag
         for flag, enabled in (
             ("--ats-only", ats_only),
             ("--jobspy-only", jobspy_only),
             ("--harvest-only", harvest_only),
+            ("--feeds-only", feeds_only),
+            ("--apis-only", apis_only),
         )
         if enabled
     ]
     if len(active_modes) > 1:
         raise ValueError(f"Cannot specify both {active_modes[0]} and {active_modes[1]}.")
+    if feeds_only and no_feeds:
+        raise ValueError("Cannot specify both --feeds-only and --no-feeds.")
+    if apis_only and no_apis:
+        raise ValueError("Cannot specify both --apis-only and --no-apis.")
+
     if harvest_only:
-        return False, False
+        return False, False, False, False
     if ats_only:
-        return True, False
+        return True, False, False, False
     if jobspy_only:
-        return False, True
+        return False, True, False, False
+    if feeds_only:
+        return False, False, True, False
+    if apis_only:
+        return False, False, False, True
 
     has_company = bool(company and company.strip())
     has_query = bool(query and query.strip())
     if has_company and not has_query:
-        return True, False
+        return True, False, False, False
     if has_query and not has_company:
-        return False, True
-    return True, True
+        return False, True, False, False
+    return True, True, not no_feeds, not no_apis
 
 
 def _build_run_notes(
@@ -58,6 +74,8 @@ def _build_run_notes(
     harvest_only: bool = False,
     harvest_search: bool = False,
     no_harvest: bool = False,
+    no_feeds: bool = False,
+    no_apis: bool = False,
     max_workers: Optional[int] = None,
 ) -> str:
     parts = [f"profile={profile_name}"]
@@ -73,6 +91,10 @@ def _build_run_notes(
         parts.append("harvest_search=true")
     if no_harvest:
         parts.append("no_harvest=true")
+    if no_feeds:
+        parts.append("no_feeds=true")
+    if no_apis:
+        parts.append("no_apis=true")
     if max_workers is not None:
         parts.append(f"max_workers={max_workers}")
     if no_stage:
@@ -148,6 +170,10 @@ def run_discovery(
     ats_only: bool = False,
     jobspy_only: bool = False,
     harvest_only: bool = False,
+    feeds_only: bool = False,
+    apis_only: bool = False,
+    no_feeds: bool = False,
+    no_apis: bool = False,
     harvest_search: bool = False,
     no_harvest: bool = False,
     max_workers: Optional[int] = None,
@@ -160,11 +186,11 @@ def run_discovery(
     resolve_redirects_override: Optional[bool] = None,
 ) -> dict[str, Any]:
     """
-    Unified Phase 2.5 orchestrator:
+    Unified discovery orchestrator:
     1. Sync manual YAML boards into ats_boards
-    2. JobSpy discovery
+    2. JobSpy discovery + public remote JSON feeds & optional API aggregators
     3. Board harvesting (Method A DB URLs + Method C search)
-    4. Concurrent ATS discovery
+    4. Concurrent ATS discovery across all supported platforms
     5. Prefilter -> mark_board_matched -> prune_boards -> queue staging -> CSV export
     """
     if no_harvest and harvest_only:
@@ -174,10 +200,14 @@ def run_discovery(
     if max_workers is not None and (isinstance(max_workers, bool) or int(max_workers) < 1):
         raise ValueError(f"max_workers must be an integer >= 1, got {max_workers!r}.")
 
-    run_ats, run_jobspy = _resolve_active_pollers(
+    run_ats, run_jobspy, run_feeds, run_apis = _resolve_active_channels(
         ats_only=ats_only,
         jobspy_only=jobspy_only,
         harvest_only=harvest_only,
+        feeds_only=feeds_only,
+        apis_only=apis_only,
+        no_feeds=no_feeds,
+        no_apis=no_apis,
         company=company,
         query=query,
     )
@@ -194,10 +224,14 @@ def run_discovery(
 
     if harvest_only:
         run_source = "board_harvester"
-    elif run_ats and not run_jobspy:
+    elif run_ats and not run_jobspy and not run_feeds and not run_apis:
         run_source = "ats_poller"
-    elif run_jobspy and not run_ats:
+    elif run_jobspy and not run_ats and not run_feeds and not run_apis:
         run_source = "jobspy"
+    elif run_feeds and not run_ats and not run_jobspy and not run_apis:
+        run_source = "public_feeds"
+    elif run_apis and not run_ats and not run_jobspy and not run_feeds:
+        run_source = "api_aggregators"
     else:
         run_source = "all"
 
@@ -210,6 +244,14 @@ def run_discovery(
         "duplicates": 0,
         "skipped_short": 0,
         "skipped_stale": 0,
+        "errors": 0,
+    }
+    feeds_stats = {
+        "fetched": 0,
+        "inserted": 0,
+        "duplicates": 0,
+        "skipped_stale": 0,
+        "skipped_blocked": 0,
         "errors": 0,
     }
     pf_stats = {"evaluated": 0, "passed": 0, "rejected": 0, "unchanged": 0}
@@ -226,6 +268,8 @@ def run_discovery(
         harvest_only=harvest_only,
         harvest_search=harvest_search,
         no_harvest=no_harvest,
+        no_feeds=no_feeds,
+        no_apis=no_apis,
         max_workers=max_workers,
     )
 
@@ -248,6 +292,23 @@ def run_discovery(
                 query_filter=query,
                 dry_run=dry_run,
                 resolve_redirects_override=resolve_redirects_override,
+                record_run=False,
+            )
+
+        # Step 2b: Public remote JSON feeds & optional API aggregators (runs before harvesting)
+        if run_feeds or run_apis:
+            feeds_enabled = bool((sources.get("public_feeds") or {}).get("enabled", False))
+            apis_enabled = bool((sources.get("api_aggregators") or {}).get("enabled", False))
+            if (run_feeds and feeds_enabled) or (run_apis and apis_enabled):
+                print("[Discover] Stage: Public feeds & API aggregators...", flush=True)
+            feeds_stats = discover_feeds.run_feeds_discovery(
+                sources_path=sources_path,
+                db_path=db_path,
+                run_feeds=run_feeds,
+                run_apis=run_apis,
+                dry_run=dry_run,
+                resolve_redirects_override=resolve_redirects_override,
+                blocked_companies=profile_cfg.get("blocked_companies"),
                 record_run=False,
             )
 
@@ -327,10 +388,26 @@ def run_discovery(
         raise
     finally:
         if not dry_run and run_id is not None:
-            fetched_total = ats_stats.get("fetched", 0) + jobspy_stats.get("fetched", 0)
-            inserted_total = ats_stats.get("inserted", 0) + jobspy_stats.get("inserted", 0)
-            duplicates_total = ats_stats.get("duplicates", 0) + jobspy_stats.get("duplicates", 0)
-            errors_total = ats_stats.get("errors", 0) + jobspy_stats.get("errors", 0)
+            fetched_total = (
+                ats_stats.get("fetched", 0)
+                + jobspy_stats.get("fetched", 0)
+                + feeds_stats.get("fetched", 0)
+            )
+            inserted_total = (
+                ats_stats.get("inserted", 0)
+                + jobspy_stats.get("inserted", 0)
+                + feeds_stats.get("inserted", 0)
+            )
+            duplicates_total = (
+                ats_stats.get("duplicates", 0)
+                + jobspy_stats.get("duplicates", 0)
+                + feeds_stats.get("duplicates", 0)
+            )
+            errors_total = (
+                ats_stats.get("errors", 0)
+                + jobspy_stats.get("errors", 0)
+                + feeds_stats.get("errors", 0)
+            )
             finish_notes = f"{base_notes}, harvested={boards_harvested}, pruned={boards_pruned}"
             if run_error is not None:
                 finish_notes = f"{finish_notes}, failed: {run_error}"
@@ -349,16 +426,36 @@ def run_discovery(
         "run_id": run_id,
         "dry_run": dry_run,
         "no_stage": no_stage,
-        "fetched": ats_stats.get("fetched", 0) + jobspy_stats.get("fetched", 0),
-        "inserted": ats_stats.get("inserted", 0) + jobspy_stats.get("inserted", 0),
-        "duplicates": ats_stats.get("duplicates", 0) + jobspy_stats.get("duplicates", 0),
+        "fetched": (
+            ats_stats.get("fetched", 0)
+            + jobspy_stats.get("fetched", 0)
+            + feeds_stats.get("fetched", 0)
+        ),
+        "inserted": (
+            ats_stats.get("inserted", 0)
+            + jobspy_stats.get("inserted", 0)
+            + feeds_stats.get("inserted", 0)
+        ),
+        "duplicates": (
+            ats_stats.get("duplicates", 0)
+            + jobspy_stats.get("duplicates", 0)
+            + feeds_stats.get("duplicates", 0)
+        ),
         "rule_rejected": pf_stats["rejected"],
         "prefilter_passed": pf_stats["passed"],
         "staged": staged_count,
         "boards_harvested": boards_harvested,
         "boards_pruned": boards_pruned,
-        "errors": ats_stats.get("errors", 0) + jobspy_stats.get("errors", 0),
-        "skipped_stale": ats_stats.get("skipped_stale", 0) + jobspy_stats.get("skipped_stale", 0),
+        "errors": (
+            ats_stats.get("errors", 0)
+            + jobspy_stats.get("errors", 0)
+            + feeds_stats.get("errors", 0)
+        ),
+        "skipped_stale": (
+            ats_stats.get("skipped_stale", 0)
+            + jobspy_stats.get("skipped_stale", 0)
+            + feeds_stats.get("skipped_stale", 0)
+        ),
         "skipped_short": jobspy_stats.get("skipped_short", 0),
     }
     _print_summary_table(summary)
@@ -368,14 +465,18 @@ def run_discovery(
 def main(argv: Optional[Iterable[str]] = None) -> None:
     parser = argparse.ArgumentParser(description="Unified Job Discovery, Prefilter & Queue Stager")
     mode_group = parser.add_mutually_exclusive_group()
-    mode_group.add_argument("--ats-only", action="store_true", help="Run ATS board poller only (skip JobSpy)")
-    mode_group.add_argument("--jobspy-only", action="store_true", help="Run JobSpy searches only (skip ATS boards)")
+    mode_group.add_argument("--ats-only", action="store_true", help="Run ATS board poller only (skip JobSpy, feeds, APIs)")
+    mode_group.add_argument("--jobspy-only", action="store_true", help="Run JobSpy searches only (skip ATS, feeds, APIs)")
     mode_group.add_argument(
         "--harvest-only",
         action="store_true",
-        help="Run board harvesting only (skip JobSpy and ATS polling)",
+        help="Run board harvesting only (skip JobSpy, feeds, APIs, and ATS polling)",
     )
+    mode_group.add_argument("--feeds-only", action="store_true", help="Run public remote JSON feeds only")
+    mode_group.add_argument("--apis-only", action="store_true", help="Run optional API aggregators only")
 
+    parser.add_argument("--no-feeds", action="store_true", help="Skip public remote JSON feeds")
+    parser.add_argument("--no-apis", action="store_true", help="Skip optional API aggregators")
     parser.add_argument(
         "--harvest-search",
         action="store_true",
@@ -398,7 +499,7 @@ def main(argv: Optional[Iterable[str]] = None) -> None:
         dest="ats_filter",
         default=None,
         choices=config_loader.ALLOWED_DISCOVERY_ATS,
-        help="Filter ATS boards by platform (greenhouse, lever, ashby)",
+        help="Filter ATS boards by platform",
     )
     parser.add_argument("--query", default=None, help="Target a specific JobSpy query name from sources.yaml")
     parser.add_argument("--profile", default=None, help="Override active_profile in filters.yaml")
@@ -415,7 +516,7 @@ def main(argv: Optional[Iterable[str]] = None) -> None:
     parser.add_argument(
         "--no-resolve-redirects",
         action="store_true",
-        help="Disable HTTP redirect resolution for aggregator links in JobSpy",
+        help="Disable HTTP redirect resolution for aggregator links in JobSpy and feeds/APIs",
     )
     parser.add_argument("--sources-path", default=None, help="Path to user_data/config/sources.yaml")
     parser.add_argument("--filters-path", default=None, help="Path to user_data/config/filters.yaml")
@@ -433,6 +534,10 @@ def main(argv: Optional[Iterable[str]] = None) -> None:
         ats_only=args.ats_only,
         jobspy_only=args.jobspy_only,
         harvest_only=args.harvest_only,
+        feeds_only=args.feeds_only,
+        apis_only=args.apis_only,
+        no_feeds=args.no_feeds,
+        no_apis=args.no_apis,
         harvest_search=args.harvest_search,
         no_harvest=args.no_harvest,
         max_workers=args.max_workers,
