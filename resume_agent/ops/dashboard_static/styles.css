@@ -863,15 +863,236 @@ tbody tr.selected {
   font-variant-numeric: tabular-nums;
 }
 
+/* Resume Bank Tab */
+.rb-toolbar {
+  padding: 10px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.rb-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rb-subtab-btn {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  padding: 5px 12px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rb-subtab-btn:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.rb-subtab-btn.active {
+  background: var(--accent-soft);
+  border-color: #cfe4fa;
+  color: var(--accent);
+}
+
+.rb-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.rb-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.rb-status-banner {
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  border: 1px solid #b7e1b5;
+  background: var(--success-soft);
+  color: var(--success);
+  font-weight: 600;
+}
+
+.rb-error-box {
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid #f1bbbc;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+.rb-workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(360px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.rb-editor-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rb-subpanel {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rb-subpanel.active {
+  display: flex;
+}
+
+.rb-panel-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.rb-subsection {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rb-subsection h3 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.rb-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rb-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.rb-row-grow {
+  flex: 1 1 180px;
+}
+
+.rb-limits-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.rb-entry-card {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  border-radius: 6px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rb-bullet-card {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rb-projects-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.rb-projects-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rb-project-tab {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rb-project-tab.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.rb-project-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rb-code-textarea {
+  width: 100%;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.rb-preview-card {
+  position: sticky;
+  top: 72px;
+}
+
+.rb-pdf-preview-wrap iframe {
+  height: 640px;
+}
+
 @media (max-width: 1080px) {
   .workspace-grid,
   .analytics-grid,
   .attention-grid,
-  .ops-top-grid {
+  .ops-top-grid,
+  .rb-workspace-grid,
+  .rb-projects-layout {
     grid-template-columns: 1fr;
   }
 
-  .detail-card {
+  .detail-card,
+  .rb-preview-card {
     position: static;
     max-height: none;
   }

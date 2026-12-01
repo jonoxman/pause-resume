@@ -17,6 +17,7 @@
         <button type="button" class="tab-btn active" data-tab="jobs">Jobs</button>
         <button type="button" class="tab-btn" data-tab="analytics">Analytics &amp; Attention</button>
         <button type="button" class="tab-btn" data-tab="vault">Answer Vault</button>
+        <button type="button" class="tab-btn" data-tab="resume-bank">Resume Bank</button>
         <button type="button" class="tab-btn" data-tab="boards">Boards &amp; Runs</button>
         <button type="button" class="tab-btn" data-tab="ops">Operations</button>
       </nav>
@@ -542,6 +543,222 @@
         <div id="vault-list" class="vault-list">
           <p class="empty-cell">Loading reusable answers...</p>
         </div>
+      </div>
+    </section>
+
+    <section id="tab-resume-bank" class="tab-panel">
+      <div class="card rb-toolbar">
+        <div class="rb-subtabs" role="tablist" aria-label="Resume Bank sections">
+          <button type="button" class="rb-subtab-btn active" data-rb-subtab="header">Header &amp; Limits</button>
+          <button type="button" class="rb-subtab-btn" data-rb-subtab="experience">Experience</button>
+          <button type="button" class="rb-subtab-btn" data-rb-subtab="education">Education</button>
+          <button type="button" class="rb-subtab-btn" data-rb-subtab="skills">Skills</button>
+          <button type="button" class="rb-subtab-btn" data-rb-subtab="projects">Projects</button>
+          <button type="button" class="rb-subtab-btn" data-rb-subtab="template">Template &amp; .tex Import</button>
+        </div>
+        <div class="rb-toolbar-actions">
+          <label class="rb-checkbox-label">
+            <input type="checkbox" id="rb-preview-all-toggle">
+            <span>Show all entries (ignore limits)</span>
+          </label>
+          <button type="button" id="rb-preview-btn" class="btn btn-primary">Preview PDF</button>
+        </div>
+      </div>
+
+      <div id="rb-status-banner" class="rb-status-banner hidden" role="status"></div>
+      <div id="rb-latex-warnings" class="rb-error-box hidden"></div>
+
+      <div class="rb-workspace-grid">
+        <div class="rb-editor-col">
+          <div id="rb-panel-header" class="card rb-subpanel active">
+            <div class="card-header">
+              <h2>Header, Section Order &amp; Selection Limits</h2>
+              <button type="button" id="rb-save-bank-btn" class="btn btn-primary btn-sm">Save Header &amp; Limits</button>
+            </div>
+            <div class="rb-panel-body">
+              <div class="filter-group">
+                <label for="rb-full-name">Full Name</label>
+                <input type="text" id="rb-full-name" placeholder="Candidate Full Name">
+              </div>
+
+              <div class="rb-subsection">
+                <div class="section-row">
+                  <h3>Contact Items</h3>
+                  <button type="button" id="rb-add-contact-btn" class="btn btn-secondary btn-sm">+ Add Contact</button>
+                </div>
+                <div id="rb-contact-items-list" class="rb-stack"></div>
+              </div>
+
+              <div class="rb-subsection">
+                <div class="section-row">
+                  <h3>Header Links</h3>
+                  <button type="button" id="rb-add-link-btn" class="btn btn-secondary btn-sm">+ Add Link</button>
+                </div>
+                <div id="rb-links-list" class="rb-stack"></div>
+              </div>
+
+              <div class="rb-subsection">
+                <h3>Section Order &amp; Titles</h3>
+                <div id="rb-section-order-list" class="rb-stack"></div>
+              </div>
+
+              <div class="rb-subsection">
+                <h3>Selection Limits</h3>
+                <div class="rb-limits-grid">
+                  <div class="filter-group">
+                    <label for="rb-limit-exp">Max Experiences</label>
+                    <input type="number" id="rb-limit-exp" min="1">
+                  </div>
+                  <div class="filter-group">
+                    <label for="rb-limit-exp-bullets">Max Bullets / Exp</label>
+                    <input type="number" id="rb-limit-exp-bullets" min="1">
+                  </div>
+                  <div class="filter-group">
+                    <label for="rb-limit-proj">Max Projects</label>
+                    <input type="number" id="rb-limit-proj" min="0">
+                  </div>
+                  <div class="filter-group">
+                    <label for="rb-limit-proj-bullets">Max Bullets / Proj</label>
+                    <input type="number" id="rb-limit-proj-bullets" min="1">
+                  </div>
+                  <div class="filter-group">
+                    <label for="rb-limit-skills">Max Skills / Cat</label>
+                    <input type="number" id="rb-limit-skills" min="1">
+                  </div>
+                  <div class="filter-group">
+                    <label for="rb-limit-fill">Min Page Fill Ratio</label>
+                    <input type="number" id="rb-limit-fill" min="0.1" max="1" step="0.05">
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="rb-panel-experience" class="card rb-subpanel">
+            <div class="card-header">
+              <h2>Experience Roles &amp; Bullets</h2>
+              <div class="action-buttons">
+                <button type="button" id="rb-add-exp-btn" class="btn btn-secondary btn-sm">+ Add Role</button>
+                <button type="button" id="rb-save-exp-btn" class="btn btn-primary btn-sm">Save Experience</button>
+              </div>
+            </div>
+            <div class="rb-panel-body">
+              <div id="rb-experience-list" class="rb-stack"></div>
+            </div>
+          </div>
+
+          <div id="rb-panel-education" class="card rb-subpanel">
+            <div class="card-header">
+              <h2>Education, Notes &amp; Coursework</h2>
+              <div class="action-buttons">
+                <button type="button" id="rb-add-edu-btn" class="btn btn-secondary btn-sm">+ Add Education</button>
+                <button type="button" id="rb-save-edu-btn" class="btn btn-primary btn-sm">Save Education</button>
+              </div>
+            </div>
+            <div class="rb-panel-body">
+              <div id="rb-education-list" class="rb-stack"></div>
+            </div>
+          </div>
+
+          <div id="rb-panel-skills" class="card rb-subpanel">
+            <div class="card-header">
+              <h2>Skills, Categories &amp; Anti-Stuffing Tiers</h2>
+              <button type="button" id="rb-save-skills-btn" class="btn btn-primary btn-sm">Save Skills</button>
+            </div>
+            <div class="rb-panel-body">
+              <div class="rb-limits-grid">
+                <div class="filter-group">
+                  <label for="rb-skills-max-tier3">Max Tier 3 Total</label>
+                  <input type="number" id="rb-skills-max-tier3" min="0">
+                </div>
+                <div class="filter-group">
+                  <label class="rb-checkbox-label">
+                    <input type="checkbox" id="rb-skills-prefer-substantiated">
+                    <span>Prefer Substantiated Skills</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="rb-subsection">
+                <div class="section-row">
+                  <h3>Categories</h3>
+                  <button type="button" id="rb-add-cat-btn" class="btn btn-secondary btn-sm">+ Add Category</button>
+                </div>
+                <div id="rb-skill-categories-list" class="rb-stack"></div>
+              </div>
+
+              <div class="rb-subsection">
+                <div class="section-row">
+                  <h3>Skills</h3>
+                  <button type="button" id="rb-add-skill-btn" class="btn btn-secondary btn-sm">+ Add Skill</button>
+                </div>
+                <div id="rb-skills-list" class="rb-stack"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="rb-panel-projects" class="card rb-subpanel">
+            <div class="card-header">
+              <h2>Projects (projects/*.yaml)</h2>
+              <button type="button" id="rb-new-project-btn" class="btn btn-secondary btn-sm">+ New Project</button>
+            </div>
+            <div class="rb-panel-body rb-projects-layout">
+              <aside id="rb-projects-sidebar" class="rb-projects-sidebar"></aside>
+              <div id="rb-project-editor" class="rb-project-editor">
+                <p class="muted">Select a project on the left or click "+ New Project".</p>
+              </div>
+            </div>
+          </div>
+
+          <div id="rb-panel-template" class="rb-subpanel">
+            <div class="card">
+              <div class="card-header">
+                <div class="section-row">
+                  <h2>LaTeX Template (template.tex)</h2>
+                  <span id="rb-template-badge" class="badge badge-neutral">Default template</span>
+                </div>
+                <div class="action-buttons">
+                  <button type="button" id="rb-preview-unsaved-tpl-btn" class="btn btn-secondary btn-sm">Preview Unsaved Template</button>
+                  <button type="button" id="rb-reset-template-btn" class="btn btn-warn btn-sm">Reset to Default Template</button>
+                  <button type="button" id="rb-save-template-btn" class="btn btn-primary btn-sm">Save Template</button>
+                </div>
+              </div>
+              <div class="rb-panel-body">
+                <p class="muted">Must include <span class="mono">%%HEADER%%</span> and <span class="mono">%%SECTIONS%%</span> placeholders.</p>
+                <textarea id="rb-template-editor" rows="15" class="mono rb-code-textarea"></textarea>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>Import Existing Single-Column .tex Resume</h2>
+                <button type="button" id="rb-import-tex-btn" class="btn btn-primary btn-sm">Import .tex</button>
+              </div>
+              <div class="rb-panel-body">
+                <p class="muted">Parses your LaTeX resume verbatim (including <span class="mono">%</span>-commented project pools) into modular YAML files without rewriting bullet prose.</p>
+                <textarea id="rb-import-tex-input" rows="10" class="mono rb-code-textarea" placeholder="Paste complete .tex source here..."></textarea>
+                <label class="rb-checkbox-label">
+                  <input type="checkbox" id="rb-import-smart-toggle">
+                  <span>Smart Import (LLM structural extraction with strict verbatim bullet check)</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="card rb-preview-card">
+          <div class="card-header">
+            <h2>Live PDF Preview</h2>
+            <span id="rb-preview-meta" class="muted mono">Not compiled yet</span>
+          </div>
+          <div class="rb-panel-body">
+            <div id="rb-preview-error" class="rb-error-box hidden"></div>
+            <div id="rb-preview-wrap" class="pdf-preview-wrap rb-pdf-preview-wrap hidden">
+              <iframe id="rb-preview-iframe" title="Resume Bank PDF Preview"></iframe>
+            </div>
+            <p id="rb-preview-empty" class="muted">Click "Preview PDF" to compile your Resume Bank via pdflatex.</p>
+          </div>
+        </aside>
       </div>
     </section>
 
