@@ -1,0 +1,7 @@
+# Paste job descriptions or direct job URLs below, separated by ===JOB===
+# Copy this file to user_data/jobs.txt before running prep_batch.bat.
+===JOB===
+https://boards.greenhouse.io/example/jobs/12345
+===JOB===
+Example Corp - Junior Backend Engineer
+Requirements: Python, FastAPI, SQL, pytest. Remote (US/Canada).

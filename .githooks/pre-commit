@@ -1,0 +1,2 @@
+#!/usr/bin/env sh
+python -m resume_agent.core.pii_scanner --staged

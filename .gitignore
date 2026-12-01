@@ -1,0 +1,29 @@
+# Ignore personal user data directory (base_resume.tex, jobs.txt, live config/*.yaml)
+user_data/
+
+# Ignore local databases, logs, backups, and runtime state
+data/
+
+# Ignore runtime staging, sandbox, and compiled outputs
+queue/
+sandbox/
+tailored_resumes/
+draft_resume.tex
+
+# Ignore LaTeX build artifacts
+*.aux
+*.log
+*.out
+*.toc
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+base_resume.pdf
+
+# Ignore Python caches and test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/

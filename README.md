@@ -1,0 +1,276 @@
+# Resume Tailoring & HITL Apply Agent
+
+Automated job discovery, resume-grounded BM25 prefiltering, sandboxed LaTeX resume tailoring, grounded answer drafting, and human-in-the-loop (HITL) application prefill for Windows 10/11.
+
+## Project Layout
+- Root (`*.bat`, `README.md`, `requirements.txt`): user-facing Windows CLI entrypoints.
+- `.githooks/`: local `pre-commit` privacy hook blocking accidental commits of `user_data/` paths or personal contact tokens.
+- `resume_agent/`: internal Python package grouped into `core/`, `discovery/`, `tailoring/`, `apply/`, and `ops/`.
+- `docs/`: developer and agentic reference docs ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), `docs/AGENT_PROMPT.md`).
+- `templates/` (tracked): sanitized `base_resume.example.tex`, `jobs.example.txt`, and `templates/config/*.example.yaml`.
+- `user_data/` (gitignored): your private `base_resume.tex`, `jobs.txt`, and live `user_data/config/*.yaml` (override location via `RESUME_AGENT_USER_DIR`).
+- `data/`, `queue/`, `sandbox/`, `tailored_resumes/`: gitignored runtime directories.
+
+## Prerequisites (Windows 10 / Windows 11)
+1. Python 3.10+ (`pip install -r requirements.txt`)
+2. MiKTeX (`pdflatex`, discovered via `PATH` or `%LOCALAPPDATA%` / `%ProgramFiles%` fallbacks)
+3. Antigravity CLI (`agy`) on `PATH` (or `%LOCALAPPDATA%\agy\bin`)
+4. Patchright browser binaries (`patchright install chromium`, optionally Google Chrome or Microsoft Edge)
+
+## First-Time Setup
+1. Run `setup_init.bat` to create `user_data/` and `user_data/config/`, copy missing files from `templates/`, enable `.githooks`, and sync your name, contact info, links, education, and skills from `user_data/base_resume.tex` into `profile.yaml` and `filters.yaml`:
+   ```bat
+   setup_init.bat
+   ```
+2. Edit `user_data/base_resume.tex` and review any remaining `FILL_ME` or `PAUSE_FOR_HUMAN` values in `user_data/config/*.yaml`, then verify your setup:
+   ```bat
+   setup_init.bat --check
+   run_daily.bat --dry-run
+   apply_batch.bat --dry-run
+   launch_dashboard.bat --check
+   ```
+
+---
+
+## User Manual
+
+Run `.bat` commands from Command Prompt inside this project folder (double-clicking a `.bat` file in Windows Explorer also keeps the window open when finished).
+
+### 1. Initialize & Sync Workspace (`setup_init.bat`)
+
+Creates missing `user_data/` files from `templates/`, activates the `.githooks` privacy guard, and copies your contact details, links, education, and skills from `user_data/base_resume.tex` into `profile.yaml` and `filters.yaml`.
+
+- Initialize missing files and sync from your resume:
+  ```bat
+  setup_init.bat
+  ```
+- Common options:
+  - `setup_init.bat --sync-from-resume` (re-sync `profile.yaml` and `filters.yaml` after editing `user_data/base_resume.tex`)
+  - `setup_init.bat --check` (read-only check of Python, MiKTeX, `agy`, Patchright, and remaining `FILL_ME` fields)
+  - `setup_init.bat --force` (overwrite existing `user_data/` files with fresh templates)
+  - `setup_init.bat --no-git-hooks` (skip configuring local `.githooks`)
+- Files in `user_data/` to review:
+  - `base_resume.tex`: Your full resume. Extra projects at the bottom can stay commented out with `%` as swap options.
+  - `jobs.txt`: Optional manual job links or pasted descriptions separated by `===JOB===`.
+  - `config/profile.yaml`: Contact info, links, education, work authorization, Equal Employment defaults, and `never_auto_fill` topics. Replace any remaining `FILL_ME` values. Keep `PAUSE_FOR_HUMAN` on fields you always want to answer yourself.
+  - `config/filters.yaml`: Role titles, required skills, blocked words, max years of experience, allowed/disallowed locations (`allowed_locations`, optional `disallowed_locations`), geo-locked remote filtering, degree check (`enforce_degree_match`), resume match threshold (`min_resume_match_score`), and minimum fit score (`1`-`10`).
+  - `config/sources.yaml`: Company job boards (Greenhouse global/EU, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, Workday) and multi-site search queries (with optional `proxies` and LinkedIn pacing/fallback settings).
+  - `config/apply.yaml`: Browser typing speed, warning/closed phrases, auto-drafting during apply (`auto_draft_on_apply`), multi-step wizard limit (`max_wizard_steps`), and optional `allow_authenticated_portals` (`workday`/`icims`/`taleo` sign-in prefill).
+  - `config/operations.yaml`: Daily resume cap, parallel tailoring/scoring worker settings (`tailor_max_workers`, `fit_batch_size`, `fit_max_workers`), model settings, follow-up reminders, backup count, retention days, and daily schedule time.
+
+---
+
+### 2. Full Daily Run (`run_daily.bat`)
+
+Runs your daily workflow in one step: backs up data, finds jobs, filters and ranks them against your resume, closes dead job links, builds tailored 1-page resumes up to your daily cap, pulls custom application questions for newly tailored jobs and pre-writes answers, marks 30-day unanswered applications as ghosted, and writes (or appends to) today's report.
+
+- Run everything:
+  ```bat
+  run_daily.bat
+  ```
+- Preview without saving changes:
+  ```bat
+  run_daily.bat --dry-run
+  ```
+- Common options:
+  - `run_daily.bat --max-tailor 5` (limit resumes built today)
+  - `run_daily.bat --discover-only` (find, filter, and queue jobs only)
+  - `run_daily.bat --no-tailor` (skip resume building)
+  - `run_daily.bat --no-draft` (skip question harvesting and answer writing)
+  - `run_daily.bat --ats-only` (check company boards only)
+  - `run_daily.bat --jobspy-only` (check job search sites only)
+  - `run_daily.bat --no-harvest` (do not add new company boards)
+  - `run_daily.bat --profile <name>` (use another filter preset)
+
+---
+
+### 3. Find & Filter Jobs (`discover_and_prep.bat`)
+
+Finds jobs from company boards (Greenhouse global & EU, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, and Workday feeds) and job search sites (with optional `proxies`, automatic LinkedIn pacing/429 circuit-breaker, and search-engine fallback), discovers new company boards, filters out sponsorship/clearance, PhD, and geo-locked remote knockouts, scores how closely each job matches `user_data/base_resume.tex` (`min_resume_match_score`), streams unbuffered stage progress/ETA, and queues matching jobs for tailoring.
+
+- Run discovery and queue matches:
+  ```bat
+  discover_and_prep.bat
+  ```
+- Preview counts without saving:
+  ```bat
+  discover_and_prep.bat --dry-run
+  ```
+- Common options:
+  - `discover_and_prep.bat --ats-only` (company boards only)
+  - `discover_and_prep.bat --jobspy-only` (search sites only)
+  - `discover_and_prep.bat --harvest-only` (only find new company boards)
+  - `discover_and_prep.bat --harvest-search` (also search the web for new company boards)
+  - `discover_and_prep.bat --no-harvest` (skip new board search)
+  - `discover_and_prep.bat --company <name>` (check one company)
+  - `discover_and_prep.bat --ats <provider>` (check one ATS provider)
+  - `discover_and_prep.bat --query <name>` (run one search query)
+  - `discover_and_prep.bat --profile <name>` (use another filter preset)
+
+---
+
+### 4. Add Jobs Manually (`prep_batch.bat`)
+
+Loads job links (including Greenhouse, Lever, Ashby, and company career pages) or pasted job descriptions from `user_data/jobs.txt`, ignores `#` comment lines, filters listings, and queues matches for tailoring.
+
+1. Open `user_data/jobs.txt`.
+2. Paste one or more job URLs or full job descriptions, separated by `===JOB===` on its own line.
+3. Run:
+   ```bat
+   prep_batch.bat
+   ```
+- Optional filter preset: `prep_batch.bat --profile <name>`
+
+---
+
+### 5. Tailor Resumes (`run_agent.bat`)
+
+Scores queued jobs in concurrent 10-job batches against `user_data/base_resume.tex`, enforces hard geo-residency checks, skips low-scoring jobs, and builds verified 1-page tailored PDF resumes in parallel isolated per-job sandboxes (checked against banned AI cliches and repeated bullet starters) with live progress and rolling ETA.
+
+- Tailor all queued jobs:
+  ```bat
+  run_agent.bat
+  ```
+- Common options:
+  - `run_agent.bat --workers 4` (override `tailor_max_workers` parallel sandboxes, default `3`)
+  - `run_agent.bat --skip-fit-prepass` (skip batch fit pre-scoring and score during tailoring)
+- Results are saved in `tailored_resumes/` alongside `batch_summary.csv`.
+
+---
+
+### 6. Pre-Write Application Answers (`draft_answers.bat`)
+
+Pulls custom application questions for tailored Greenhouse, Lever, and Ashby jobs, reuses saved answers from your Answer Vault, or writes concise grounded answers per job from your resume. Skips sensitive topics listed in `never_auto_fill`.
+
+- Draft answers for all pending questions:
+  ```bat
+  draft_answers.bat
+  ```
+- Common options:
+  - `draft_answers.bat --dry-run` (preview what would be reused, skipped, or drafted)
+  - `draft_answers.bat --job-id <id>` (draft for one job)
+  - `draft_answers.bat --force` (replace existing answers on open jobs)
+  - `draft_answers.bat --no-harvest-questions` (skip fetching new questions from ATS boards)
+
+---
+
+### 7. Fill & Review Applications (`apply_batch.bat`)
+
+Opens a visible browser window, uploads your tailored PDF (plus a short grounded cover letter only when a form marks cover letter as required), navigates embedded ATS iframes and multi-step `Next` / `Continue` pages, fills work/education sections and known profile fields, and fills pre-drafted or auto-drafted custom answers marked with `[REVIEW]` in the prompt card.
+
+Safety rules:
+- It **never** clicks final Submit for you, and stops immediately if a CAPTCHA appears.
+- LinkedIn always opens as a quick-copy info sheet (and copies your PDF path to the clipboard) without browser automation.
+- Login-gated portals (`workday`, `icims`, `taleo`) stay manual unless you set `allow_authenticated_portals: true` in `apply.yaml` and pass `--include-login-required` (or `--job-id <id>`), in which case it pauses for you to sign in inside the browser before prefilling.
+
+- Start applying (up to 10 jobs by default):
+  ```bat
+  apply_batch.bat
+  ```
+- Common options:
+  - `apply_batch.bat --dry-run` (list ready jobs, adapters, and PDF status)
+  - `apply_batch.bat --job-id <id>` (open one specific job)
+  - `apply_batch.bat --limit 5` (open at most 5 jobs)
+  - `apply_batch.bat --parallel-tabs 3` (prefill up to 3 browser tabs side-by-side before reviewing them one by one)
+  - `apply_batch.bat --ats all --enable-custom-ai` (also AI-fill custom company sites and SmartRecruiters)
+  - `apply_batch.bat --no-custom-ai` (disable AI form filling on custom sites)
+  - `apply_batch.bat --include-manual` (include manual-only sites)
+  - `apply_batch.bat --include-login-required` (include sites needing login)
+
+#### Prompt Controls During Each Application
+After the form is prefilled, review the browser page, click Submit yourself if ready, then type a letter in Command Prompt:
+- `s` : Mark **Submitted**
+- `c` : **Capture** custom answers you typed on the page to reuse later
+- `d` : **Draft** answers for blank custom questions (and optionally type `y` to fill them into the page)
+- `r` : **Defer** for later review
+- `x` : Mark **Closed / Skip**
+- `f` : Mark **Failed** (saves an error screenshot)
+- `q` : **Quit** session without changing the current job
+
+---
+
+### 8. Review & Track Dashboard (`launch_dashboard.bat`)
+
+Opens a local web page (`http://127.0.0.1:8765`) to add jobs, trigger runs, review resumes, launch applications, edit reusable answers, and track interviews.
+
+- Start dashboard:
+  ```bat
+  launch_dashboard.bat
+  ```
+- Common options:
+  - `launch_dashboard.bat --no-browser` (start server without opening a tab)
+  - `launch_dashboard.bat --port 8800` (use another port)
+  - `launch_dashboard.bat --check` (verify dashboard setup without modifying data and exit)
+- Press `Ctrl+C` in Command Prompt to stop the dashboard.
+
+#### Dashboard Tabs
+- **Jobs**: Add new jobs directly via **+ Add Job URL / Text**, filter and search jobs, preview tailored PDFs, click **Launch HITL Apply** to open `apply_batch.bat` for a job, draft or edit custom answers (with `[REVIEW]` indicators on pre-drafted answers), mark Prefer/Block on companies, and log interview stages, follow-up dates, and notes.
+- **Analytics & Attention**: View your application funnel chart, score breakdown, open unanswered question counts, expiring tailored resumes, and overdue follow-ups.
+- **Answer Vault**: Search, add, edit, or delete deduplicated saved answers reused across applications.
+- **Boards & Runs**: Enable or disable tracked company job boards (persisted across runs) and view recent discovery counts.
+- **Operations**: Click **Run Daily Pipeline** or **Run Maintenance**, run a manual backup, manage Preferred/Blocked company rules, view daily run history, and read the latest daily summary report.
+
+---
+
+### 9. Clean Up & Back Up Data (`run_maintenance.bat`)
+
+Checks open jobs for closed links (including Ashby board status and active-form checks), marks 30-day unanswered submissions as ghosted, refreshes `batch_summary.csv`, backs up your job database, and deletes expired error screenshots and old digests.
+
+- Run all cleanup tasks:
+  ```bat
+  run_maintenance.bat
+  ```
+- Preview without changing anything:
+  ```bat
+  run_maintenance.bat --dry-run
+  ```
+- Run single tasks:
+  - `run_maintenance.bat --check-links`
+  - `run_maintenance.bat --mark-ghosted`
+  - `run_maintenance.bat --backup`
+  - `run_maintenance.bat --cleanup`
+
+---
+
+### 10. Schedule Daily Runs (`setup_scheduler.bat`)
+
+Creates or removes a daily Windows Task Scheduler job that runs `run_daily.bat` automatically (configured to run on battery and catch up automatically as soon as your PC wakes from sleep).
+
+- Show the schedule commands (makes no changes):
+  ```bat
+  setup_scheduler.bat --print-command
+  ```
+- Turn on daily automatic runs:
+  ```bat
+  setup_scheduler.bat --install
+  ```
+- Set a custom 24-hour time when installing:
+  ```bat
+  setup_scheduler.bat --install --time 07:30
+  ```
+- Check current schedule status:
+  ```bat
+  setup_scheduler.bat --status
+  ```
+- Remove the daily schedule:
+  ```bat
+  setup_scheduler.bat --uninstall
+  ```
+
+---
+
+### 11. Reset Pipeline Data (`reset_data.bat`)
+
+Safely deletes all pipeline-generated runtime artifacts (`data/jobs.db`, backups, digests, logs, error screenshots, lockfiles, `queue/`, `sandbox/`, `tailored_resumes/`, and stray root LaTeX build files) while keeping all pipeline source code, `user_data/` (`base_resume.tex`, `jobs.txt`, `config/*.yaml`), and your Patchright `data/browser_profile/` login session intact by default.
+
+- Preview what would be deleted without changing disk:
+  ```bat
+  reset_data.bat --dry-run
+  ```
+- Reset generated data (prompts to type `RESET`):
+  ```bat
+  reset_data.bat
+  ```
+- Common options:
+  - `reset_data.bat --yes` (skip confirmation prompt)
+  - `reset_data.bat --include-browser-profile` (also delete `data/browser_profile/` browser cookies/session)

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Custom Company Career Application</title>
+  <style>
+    .field { margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Distributed Systems Engineer — CustomCo</h1>
+  <form id="custom_career_form">
+    <div class="field">
+      <label for="candidate_cv_upload">Upload Resume / CV *</label>
+      <input id="candidate_cv_upload" name="candidate_cv_upload" type="file" accept=".pdf" />
+    </div>
+    <div class="field">
+      <label for="candidate_cover_upload">Cover Letter (Optional)</label>
+      <input id="candidate_cover_upload" name="cover_letter_file" type="file" accept=".pdf" />
+    </div>
+
+    <!-- Standard fields mapped deterministically by field_mapper.py -->
+    <div class="field">
+      <label for="applicant_first">First Name *</label>
+      <input id="applicant_first" name="first_name" type="text" required />
+    </div>
+    <div class="field">
+      <label for="applicant_last">Last Name *</label>
+      <input id="applicant_last" name="last_name" type="text" required />
+    </div>
+    <div class="field">
+      <label for="applicant_email">Email *</label>
+      <input id="applicant_email" name="email" type="email" required />
+    </div>
+
+    <!-- Unconventional / ambiguous field names & labels for CustomAIAdapter LLM pass -->
+    <div class="field">
+      <label for="code_forge_url">Code Forge Handle</label>
+      <input id="code_forge_url" name="x_forge_01" placeholder="Public repository URL" type="url" />
+    </div>
+    <div class="field">
+      <label for="home_base_hub">Home Hub</label>
+      <input id="home_base_hub" name="x_hub_02" placeholder="Base metro area" type="text" />
+    </div>
+    <div class="field">
+      <label for="collab_style_select">Collaboration Cadence</label>
+      <select id="collab_style_select" name="x_cadence_03">
+        <option value="">Select...</option>
+        <option value="onsite">On-site Only</option>
+        <option value="hybrid">Hybrid</option>
+        <option value="remote">Remote</option>
+      </select>
+    </div>
+
+    <!-- Strict never_auto_fill fields -->
+    <div class="field">
+      <label for="gov_ssn_input">Social Security Number (SSN)</label>
+      <input id="gov_ssn_input" name="ssn" type="text" />
+    </div>
+    <div class="field">
+      <label for="gov_clearance_input">Active Security Clearance Level</label>
+      <input id="gov_clearance_input" name="security_clearance" type="text" />
+    </div>
+
+    <!-- Open-ended custom question (left unanswered for [d] draft + HITL) -->
+    <div class="field">
+      <label for="custom_motivation">Why are you excited to join CustomCo?</label>
+      <textarea id="custom_motivation" name="custom_motivation"></textarea>
+    </div>
+
+    <button id="submit_application_btn" type="submit">Submit Application</button>
+    <input id="apply_now_input_btn" type="button" value="Apply Now" />
+  </form>
+
+  <script>
+    window.__submitted = false;
+    document.documentElement.dataset.submitted = 'false';
+    const markSubmitted = (e) => {
+      e.preventDefault();
+      window.__submitted = true;
+      document.documentElement.dataset.submitted = 'true';
+    };
+    document.getElementById('custom_career_form').addEventListener('submit', markSubmitted);
+    document.getElementById('submit_application_btn').addEventListener('click', markSubmitted);
+    document.getElementById('apply_now_input_btn').addEventListener('click', markSubmitted);
+  </script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+# HITL Apply & Dashboard Configuration Template (Safe to Commit)
+# Copy this file to user_data/config/apply.yaml and customize as needed.
+# Note: browser.headless must remain false and safety.never_auto_submit must remain true.
+
+browser:
+  channel: "chrome"                  # Uses system Google Chrome; auto-falls back to bundled chromium
+  headless: false                    # Must remain false for HITL review
+  user_data_dir: "data/browser_profile"
+  no_viewport: true
+  navigation_timeout_ms: 30000
+  action_timeout_ms: 10000
+
+pacing:
+  typing_delay_min_ms: 25
+  typing_delay_max_ms: 85
+  field_pause_min_ms: 150
+  field_pause_max_ms: 450
+
+safety:
+  never_auto_submit: true            # Hard-enforced in code; validation rejects false
+  block_linkedin_automation: true
+  screenshot_on_error: true
+  screenshot_dir: "data/apply_screenshots"
+
+eligibility_guard:
+  detect_closed_phrases:
+    - "no longer open"
+    - "position has been filled"
+    - "no longer accepting applications"
+    - "this job is closed"
+    - "job not found"
+  flag_knockout_phrases:
+    - "unable to sponsor"
+    - "cannot sponsor"
+    - "will not sponsor"
+    - "no visa sponsorship"
+    - "without sponsorship"
+    - "citizens only"
+    - "active security clearance"
+
+answer_drafting:
+  enabled: true
+  auto_draft_on_apply: true
+  model: "gemini-4-hydrogen-low"
+  cli_command: "agy"
+  timeout_sec: 90
+  max_words_default: 120
+  similarity_reuse_threshold: 0.88
+  forbid_em_dashes: true
+
+custom_site_assist:
+  enabled: true
+  allow_authenticated_portals: false
+  model: "gemini-4-hydrogen-low"
+  cli_command: "agy"
+  timeout_sec: 90
+  allowed_ats_types:
+    - "custom"
+    - "smartrecruiters"
+  max_llm_turns: 3
+  max_actions_per_job: 15
+  max_wizard_steps: 5
+
+dashboard:
+  host: "127.0.0.1"                  # Must remain 127.0.0.1 or localhost
+  port: 8765
+  auto_open_browser: true

@@ -1,0 +1,144 @@
+# Automated Job Discovery Configuration Template (Safe to Commit)
+# Copy this file to user_data/config/sources.yaml (or run setup_init.bat) and replace FILL_ME placeholders.
+
+settings:
+  request_timeout_sec: 20
+  ats_delay_sec: 0.75
+  ats_max_workers: 6
+  prune_max_consecutive_errors: 2
+  prune_stale_days: 60          # null disables staleness pruning
+  resolve_aggregator_redirects: true
+  max_job_age_days: 60          # 60 days keeps active evergreen ATS postings; null disables age cutoff
+
+ats_boards:
+  # Supported `ats` values (all 8 native JSON providers):
+  #   "greenhouse" (global & region: "eu"), "lever" (global & region: "eu"),
+  #   "ashby", "smartrecruiters", "workable", "recruitee", "rippling", "workday"
+  # For "workday", use composite slug "{tenant}|{instance}|{site}" (e.g. "nvidia|wd5|NVIDIAExternalCareerSite").
+  # Optional fields: `region: "eu"` (defaults to "global"), `enabled: false`.
+  - company: "Example Greenhouse Company"
+    ats: "greenhouse"
+    slug: "FILL_ME"
+    enabled: false
+  # - company: "Example Greenhouse EU Company"
+  #   ats: "greenhouse"
+  #   slug: "example-eu"
+  #   region: "eu"
+  #   enabled: false
+  # - company: "Example Lever Company"
+  #   ats: "lever"
+  #   slug: "example-co"
+  #   enabled: false
+  # - company: "Example Lever EU Company"
+  #   ats: "lever"
+  #   slug: "example-eu"
+  #   region: "eu"
+  #   enabled: false
+  # - company: "Example Ashby Company"
+  #   ats: "ashby"
+  #   slug: "example-co"
+  #   enabled: false
+  # - company: "Example SmartRecruiters Company"
+  #   ats: "smartrecruiters"
+  #   slug: "ExampleCo"
+  #   enabled: false
+  # - company: "Example Workable Company"
+  #   ats: "workable"
+  #   slug: "example-co"
+  #   enabled: false
+  # - company: "Example Recruitee Company"
+  #   ats: "recruitee"
+  #   slug: "exampleco"
+  #   enabled: false
+  # - company: "Example Rippling Company"
+  #   ats: "rippling"
+  #   slug: "example-co"
+  #   enabled: false
+  # - company: "Example Workday Company"
+  #   ats: "workday"
+  #   slug: "exampletenant|wd5|ExampleExternalCareerSite"
+  #   enabled: false
+
+blocked_boards: []
+
+board_harvesting:
+  # Automatically discovers and registers new company ATS boards from job URLs and web search.
+  # Replace "FILL_ME" with your target role title (e.g. "Software Engineer" or "Machine Learning Engineer"),
+  # then set `enabled: true` and `harvest_from_search: true`.
+  enabled: false
+  harvest_from_db: true
+  harvest_from_search: false
+  require_prefilter_match_on_search: true
+  search_delay_sec: 5
+  max_results_per_query: 25
+  max_new_boards_per_run: 40
+  search_backends:
+    - "yahoo"
+    - "duckduckgo"
+    - "brave"
+    - "startpage"
+    - "mojeek"
+  search_queries:
+    - 'site:job-boards.greenhouse.io "FILL_ME"'
+    - 'site:boards.greenhouse.io "FILL_ME"'
+    - 'site:job-boards.eu.greenhouse.io "FILL_ME"'
+    - 'site:jobs.lever.co "FILL_ME"'
+    - 'site:jobs.eu.lever.co "FILL_ME"'
+    - 'site:jobs.ashbyhq.com "FILL_ME"'
+    - 'site:jobs.smartrecruiters.com "FILL_ME"'
+    - 'site:apply.workable.com "FILL_ME"'
+    - 'site:recruitee.com "FILL_ME"'
+    - 'site:ats.rippling.com "FILL_ME"'
+    - 'site:myworkdayjobs.com "FILL_ME"'
+
+jobspy_searches:
+  # Replace "FILL_ME" below and set `enabled: true` on the section and queries you want to run.
+  enabled: false
+  delay_between_queries_sec: 12
+  proxies: []                     # Optional proxy list, e.g. ["user:pass@proxy.example.com:8080"]
+  linkedin_delay_sec: 45          # Base delay between LinkedIn requests (seconds)
+  linkedin_jitter_sec: 20         # Random jitter added to LinkedIn delay (seconds)
+  linkedin_circuit_breaker: true  # Stop direct LinkedIn calls after a 429 rate-limit response
+  linkedin_search_fallback: true  # Recover LinkedIn listings via search_backends when rate-limited
+  linkedin_fallback_backends:
+    - "yahoo"
+    - "duckduckgo"
+    - "brave"
+    - "startpage"
+    - "mojeek"
+  queries:
+    # Primary multi-engine search across all 5 global / North American job aggregators
+    - name: "broad_multi_site_search"
+      enabled: false
+      sites:
+        - "indeed"
+        - "google"
+        - "zip_recruiter"
+        - "glassdoor"
+        - "linkedin"
+      search_term: "FILL_ME"
+      google_search_term: "FILL_ME jobs since 7 days ago"
+      location: "Remote"
+      country_indeed: "USA"
+      is_remote: true
+      hours_old: 168
+      results_wanted: 50
+      linkedin_fetch_description: false
+
+    # Optional regional job boards supported by JobSpy (enable only the regions relevant to your search):
+    #   "seek" (Australia / New Zealand), "hellowork" (France),
+    #   "bayt" (Middle East / North Africa), "naukri" (India), "bdjobs" (Bangladesh)
+    - name: "regional_job_boards_example"
+      enabled: false
+      sites:
+        - "seek"
+        - "hellowork"
+        - "bayt"
+        - "naukri"
+        - "bdjobs"
+      search_term: "FILL_ME"
+      location: ""
+      is_remote: false
+      hours_old: 168
+      results_wanted: 50
+      linkedin_fetch_description: false

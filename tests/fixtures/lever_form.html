@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Lever Application Form</title>
+</head>
+<body>
+  <h1>Backend Engineer — Lever Co</h1>
+  <form id="lever_form">
+    <div class="application-question">
+      <label class="application-label" for="resume_input">Resume/CV *</label>
+      <input id="resume_input" name="resume" type="file" accept=".pdf" />
+      <span id="resume_status"></span>
+    </div>
+
+    <div class="application-question">
+      <label class="application-label" for="lever_name">Full name *</label>
+      <input id="lever_name" name="name" type="text" required />
+    </div>
+    <div class="application-question">
+      <label class="application-label" for="lever_email">Email *</label>
+      <input id="lever_email" name="email" type="email" required />
+    </div>
+    <div class="application-question">
+      <label class="application-label" for="lever_phone">Phone *</label>
+      <input id="lever_phone" name="phone" type="tel" required />
+    </div>
+
+    <div class="application-question">
+      <label class="application-label" for="lever_linkedin">LinkedIn URL</label>
+      <input id="lever_linkedin" name="urls[LinkedIn]" type="url" />
+    </div>
+    <div class="application-question">
+      <label class="application-label" for="lever_github">GitHub URL</label>
+      <input id="lever_github" name="urls[GitHub]" type="url" />
+    </div>
+    <div class="application-question">
+      <label class="application-label" for="lever_portfolio">Portfolio URL</label>
+      <input id="lever_portfolio" name="urls[Portfolio]" type="url" />
+    </div>
+
+    <div class="application-question">
+      <label class="application-label" for="lever_gender">Gender</label>
+      <select id="lever_gender" name="eeo[gender]">
+        <option value="">Select</option>
+        <option value="female">Female</option>
+        <option value="male">Male</option>
+        <option value="decline">Decline to self-identify</option>
+      </select>
+    </div>
+
+    <!-- Strict never_auto_fill fields -->
+    <div class="application-question">
+      <label class="application-label" for="lever_clearance">Security Clearance Level</label>
+      <input id="lever_clearance" name="cards[0][field0]" type="text" />
+    </div>
+    <div class="application-question">
+      <label class="application-label" for="lever_ssn">SSN</label>
+      <input id="lever_ssn" name="cards[0][field1]" type="text" />
+    </div>
+
+    <!-- Custom unanswered question -->
+    <div class="application-question">
+      <label class="application-label" for="lever_why">Why do you want to join our team? *</label>
+      <textarea id="lever_why" name="cards[1][field0]" required></textarea>
+    </div>
+
+    <button id="lever_submit" type="submit">Submit application</button>
+  </form>
+
+  <script>
+    window.__submitted = false;
+    document.documentElement.dataset.submitted = 'false';
+    document.getElementById('lever_form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      window.__submitted = true;
+      document.documentElement.dataset.submitted = 'true';
+    });
+    document.getElementById('lever_submit').addEventListener('click', function (e) {
+      e.preventDefault();
+      window.__submitted = true;
+      document.documentElement.dataset.submitted = 'true';
+    });
+
+    // Simulate Lever's auto-parser overwriting contact fields with garbled text after resume upload
+    document.getElementById('resume_input').addEventListener('change', function () {
+      setTimeout(function () {
+        document.getElementById('lever_name').value = 'GARBLED PARSE NAME';
+        document.getElementById('lever_email').value = 'garbled@invalid.local';
+        document.getElementById('lever_phone').value = '000-000-0000';
+        const status = document.getElementById('resume_status');
+        status.className = 'resume-upload-success';
+        status.textContent = 'Parsed';
+      }, 30);
+    });
+  </script>
+</body>
+</html>

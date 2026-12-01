@@ -1,0 +1,751 @@
+import json
+import logging
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import yaml
+
+from resume_agent.core import db
+from resume_agent.discovery import discover_ats
+
+
+class _FakeResponse:
+    def __init__(self, payload, status_code: int = 200, *, json_error: Exception | None = None):
+        self._payload = payload
+        self.status_code = status_code
+        self._json_error = json_error
+
+    def json(self):
+        if self._json_error is not None:
+            raise self._json_error
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+def _write_sources(
+    path: Path,
+    *,
+    boards: list[dict],
+    request_timeout_sec: float = 15,
+    ats_delay_sec: float = 0,
+    max_job_age_days: int | None = 30,
+) -> Path:
+    data = {
+        "settings": {
+            "request_timeout_sec": request_timeout_sec,
+            "ats_delay_sec": ats_delay_sec,
+            "resolve_aggregator_redirects": True,
+            "max_job_age_days": max_job_age_days,
+        },
+        "ats_boards": boards,
+        "jobspy_searches": {
+            "enabled": False,
+            "delay_between_queries_sec": 1,
+            "queries": [],
+        },
+    }
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _recent_iso(days_ago: int = 2) -> str:
+    dt = datetime.now(timezone.utc) - timedelta(days=days_ago)
+    return dt.replace(microsecond=0).isoformat()
+
+
+def _recent_epoch_ms(days_ago: int = 2) -> int:
+    dt = datetime.now(timezone.utc) - timedelta(days=days_ago)
+    return int(dt.timestamp() * 1000)
+
+
+def test_greenhouse_html_unescape_script_style_removal_and_formatting(tmp_path: Path):
+    sources = _write_sources(
+        tmp_path / "sources.yaml",
+        boards=[
+            {"company": "Anthropic", "ats": "greenhouse", "slug": "anthropic", "enabled": True},
+        ],
+    )
+    db_file = tmp_path / "jobs.db"
+
+    long_tail = "X" * 7500
+    escaped_html = (
+        "&lt;style&gt;.hidden { display: none; }&lt;/style&gt;"
+        "&lt;script&gt;window.secretTracker = 'bad_js';&lt;/script&gt;"
+        "&lt;h2&gt;Role &amp;amp; Mission&lt;/h2&gt;"
+        "&lt;p&gt;Build &lt;strong&gt;Python &amp;amp; PyTorch&lt;/strong&gt; systems.&lt;/p&gt;"
+        f"&lt;p&gt;{long_tail}&lt;/p&gt;"
+    )
+    payload = {
+        "jobs": [
+            {
+                "id": 400123,
+                "title": "ML Engineer",
+                "location": {"name": "Toronto, ON (Hybrid)"},
+                "absolute_url": "https://boards.greenhouse.io/anthropic/jobs/400123/?utm_source=x&gh_src=y",
+                "updated_at": _recent_iso(1),
+                "content": escaped_html,
+            }
+        ]
+    }
+
+    captured_calls = []
+
+    def fake_get(url, **kwargs):
+        captured_calls.append((url, kwargs))
+        return _FakeResponse(payload)
+
+    with patch("resume_agent.discovery.discover_ats.requests.get", side_effect=fake_get):
+        stats = discover_ats.run_ats_discovery(sources_path=sources, db_path=db_file)
+
+    assert stats == {"fetched": 1, "inserted": 1, "duplicates": 0, "skipped_stale": 0, "errors": 0}
+    assert len(captured_calls) == 1
+    assert captured_calls[0][0] == "https://boards-api.greenhouse.io/v1/boards/anthropic/jobs?content=true"
+    assert captured_calls[0][1]["impersonate"] == "chrome"
+    assert captured_calls[0][1]["timeout"] == 15.0
+
+    jobs = db.fetch_all_jobs(db_file)
+    assert len(jobs) == 1
+    job = jobs[0]
+    assert job["company"] == "Anthropic"
+    assert job["role"] == "ML Engineer"
+    assert job["job_id"] == "400123"
+    assert job["location"] == "Toronto, ON (Hybrid)"
+    assert job["workplace_type"] == "hybrid"
+    assert job["ats_type"] == "greenhouse"
+    assert job["requires_login"] == 0
+    assert job["source"] == "ats:greenhouse:anthropic"
+    assert job["canonical_url"] == "https://boards.greenhouse.io/anthropic/jobs/400123"
+    assert job["apply_url"] is None
+
+    raw = job["raw_text"]
+    assert raw.startswith(
+        "Company: Anthropic\n"
+        "Role: ML Engineer\n"
+        "Job ID: 400123\n"
+        "Location: Toronto, ON (Hybrid)\n"
+        "Workplace: hybrid\n"
+        "Source URL: https://boards.greenhouse.io/anthropic/jobs/400123\n\n"
+    )
+    assert "secretTracker" not in raw
+    assert "display: none" not in raw
+    assert "Role & Mission" in raw
+    assert "Python & PyTorch" in raw
+
+    body_after_header = raw.split("\n\n", 1)[1]
+    assert len(body_after_header) == discover_ats.MAX_DESCRIPTION_CHARS
+
+    runs = db.fetch_recent_discovery_runs(limit=5, db_path=db_file)
+    assert len(runs) == 1
+    assert runs[0]["source"] == "ats_poller"
+    assert runs[0]["fetched_count"] == 1
+    assert runs[0]["inserted_count"] == 1
+    assert runs[0]["finished_at"] is not None
+
+
+def test_lever_global_and_eu_endpoints_and_field_mapping(tmp_path: Path):
+    sources = _write_sources(
+        tmp_path / "sources.yaml",
+        boards=[
+            {"company": "Waabi", "ats": "lever", "slug": "waabi", "enabled": True},
+            {"company": "Mistral", "ats": "lever", "slug": "mistral", "region": "eu", "enabled": True},
+        ],
+    )
+    db_file = tmp_path / "jobs.db"
+
+    created_ms = _recent_epoch_ms(3)
+    global_payload = [
+        {
+            "id": "lev-1",
+            "text": "Research Engineer",
+            "categories": {"location": "Toronto, ON"},
+            "workplaceType": "on-site",
+            "hostedUrl": "https://jobs.lever.co/waabi/lev-1/?lever-source=board",
+            "applyUrl": "https://jobs.lever.co/waabi/lev-1/apply?utm_source=x",
+            "createdAt": created_ms,
+            "descriptionPlain": "Join Waabi autonomous driving research.",
+            "lists": [
+                {"text": "Qualifications", "content": "<li>Python</li><li>PyTorch</li>"},
+            ],
+            "additionalPlain": "Competitive benefits.",
+        }
+    ]
+    eu_payload = [
+        {
+            "id": "lev-eu-1",
+            "text": "Applied Scientist",
+            "categories": {"location": "Paris, France"},
+            "workplaceType": "remote",
+            "hostedUrl": "https://jobs.eu.lever.co/mistral/lev-eu-1",
+            "applyUrl": "https://jobs.eu.lever.co/mistral/lev-eu-1/",
+            "createdAt": created_ms,
+            "description": "<p>HTML fallback description</p><script>bad()</script>",
+            "lists": [],
+            "additional": "<p>Additional HTML details</p>",
+        }
+    ]
+
+    requested_urls = []
+
+    def fake_get(url, **kwargs):
+        requested_urls.append(url)
+        if "api.eu.lever.co" in url:
+            return _FakeResponse(eu_payload)
+        return _FakeResponse(global_payload)
+
+    with patch("resume_agent.discovery.discover_ats.requests.get", side_effect=fake_get):
+        stats = discover_ats.run_ats_discovery(sources_path=sources, db_path=db_file)
+
+    assert sorted(requested_urls) == sorted(
+        [
+            "https://api.lever.co/v0/postings/waabi?mode=json",
+            "https://api.eu.lever.co/v0/postings/mistral?mode=json",
+        ]
+    )
+    assert stats == {"fetched": 2, "inserted": 2, "duplicates": 0, "skipped_stale": 0, "errors": 0}
+
+    jobs = db.fetch_all_jobs(db_file)
+    by_slug = {j["source"]: j for j in jobs}
+
+    waabi = by_slug["ats:lever:waabi"]
+    assert waabi["workplace_type"] == "onsite"
+    assert waabi["canonical_url"] == "https://jobs.lever.co/waabi/lev-1"
+    assert waabi["apply_url"] == "https://jobs.lever.co/waabi/lev-1/apply"
+    assert waabi["posted_at"] is not None and waabi["posted_at"].endswith("+00:00")
+    assert "Join Waabi autonomous driving research." in waabi["raw_text"]
+    assert "Qualifications" in waabi["raw_text"]
+    assert "Python" in waabi["raw_text"]
+    assert "Competitive benefits." in waabi["raw_text"]
+
+    mistral = by_slug["ats:lever:mistral"]
+    assert mistral["workplace_type"] == "remote"
+    assert mistral["canonical_url"] == "https://jobs.eu.lever.co/mistral/lev-eu-1"
+    assert mistral["apply_url"] is None  # same as canonical after normalization
+    assert "HTML fallback description" in mistral["raw_text"]
+    assert "Additional HTML details" in mistral["raw_text"]
+    assert "bad()" not in mistral["raw_text"]
+
+
+def test_ashby_filters_unlisted_and_uses_html_fallback(tmp_path: Path):
+    sources = _write_sources(
+        tmp_path / "sources.yaml",
+        boards=[
+            {"company": "Cohere", "ats": "ashby", "slug": "cohere", "enabled": True},
+        ],
+    )
+    db_file = tmp_path / "jobs.db"
+
+    payload = {
+        "jobs": [
+            {
+                "id": "ash-hidden",
+                "title": "Internal Stealth Role",
+                "isListed": False,
+                "location": "Toronto",
+                "workplaceType": "Hybrid",
+                "jobUrl": "https://jobs.ashbyhq.com/cohere/ash-hidden",
+                "publishedAt": _recent_iso(1),
+                "descriptionPlain": "Should never be ingested",
+            },
+            {
+                "id": "ash-live",
+                "title": "AI Platform Engineer",
+                "isListed": True,
+                "location": "Toronto, Canada",
+                "workplaceType": "Hybrid",
+                "jobUrl": "https://jobs.ashbyhq.com/cohere/ash-live?ashby_jid=ash-live",
+                "applyUrl": "https://jobs.ashbyhq.com/cohere/ash-live/application",
+                "publishedAt": _recent_iso(2),
+                "descriptionPlain": "",
+                "descriptionHtml": "<style>p{}</style><p>Build Cohere inference &amp; tooling.</p>",
+            },
+        ]
+    }
+
+    def fake_get(url, **kwargs):
+        assert url == "https://api.ashbyhq.com/posting-api/job-board/cohere?includeCompensation=true"
+        return _FakeResponse(payload)
+
+    with patch("resume_agent.discovery.discover_ats.requests.get", side_effect=fake_get):
+        stats = discover_ats.run_ats_discovery(sources_path=sources, db_path=db_file)
+
+    assert stats == {"fetched": 1, "inserted": 1, "duplicates": 0, "skipped_stale": 0, "errors": 0}
+    jobs = db.fetch_all_jobs(db_file)
+    assert len(jobs) == 1
+    job = jobs[0]
+    assert job["job_id"] == "ash-live"
+    assert job["ats_type"] == "ashby"
+    assert job["workplace_type"] == "hybrid"
+    assert job["canonical_url"] == "https://jobs.ashbyhq.com/cohere/ash-live"
+    assert job["apply_url"] == "https://jobs.ashbyhq.com/cohere/ash-live/application"
+    assert "Build Cohere inference & tooling." in job["raw_text"]
+    assert "p{}" not in job["raw_text"]
+
+
+def test_max_job_age_days_skips_stale_jobs(tmp_path: Path):
+    sources = _write_sources(
+        tmp_path / "sources.yaml",
+        boards=[
+            {"company": "Cohere", "ats": "ashby", "slug": "cohere", "enabled": True},
+        ],
+        max_job_age_days=30,
+    )
+    db_file = tmp_path / "jobs.db"
+
+    payload = {
+        "jobs": [
+            {
+                "id": "stale-1",
+                "title": "Old ML Role",
+                "isListed": True,
+                "location": "Remote",
+                "workplaceType": "Remote",
+                "jobUrl": "https://jobs.ashbyhq.com/cohere/stale-1",
+                "publishedAt": _recent_iso(45),
+                "descriptionPlain": "Too old.",
+            },
+            {
+                "id": "fresh-1",
+                "title": "Fresh ML Role",
+                "isListed": True,
+                "location": "Toronto",
+                "workplaceType": "Hybrid",
+                "jobUrl": "https://jobs.ashbyhq.com/cohere/fresh-1",
+                "publishedAt": _recent_iso(5),
+                "descriptionPlain": "Fresh role.",
+            },
+            {
+                "id": "nodate-1",
+                "title": "Undated ML Role",
+                "isListed": True,
+                "location": "Toronto",
+                "workplaceType": "Onsite",
+                "jobUrl": "https://jobs.ashbyhq.com/cohere/nodate-1",
+                "publishedAt": None,
+                "descriptionPlain": "No date provided, should still insert.",
+            },
+        ]
+    }
+
+    with patch("resume_agent.discovery.discover_ats.requests.get", return_value=_FakeResponse(payload)):
+        stats = discover_ats.run_ats_discovery(sources_path=sources, db_path=db_file)
+
+    assert stats == {"fetched": 3, "inserted": 2, "duplicates": 0, "skipped_stale": 1, "errors": 0}
+    jobs = db.fetch_all_jobs(db_file)
+    assert [j["job_id"] for j in jobs] == ["fresh-1", "nodate-1"]
+
+
+def test_per_board_error_isolation_and_rate_delay(tmp_path: Path, caplog):
+    sources = _write_sources(
+        tmp_path / "sources.yaml",
+        boards=[
+            {"company": "MissingCo", "ats": "greenhouse", "slug": "missing", "enabled": True},
+            {"company": "ThrottledCo", "ats": "lever", "slug": "throttled", "enabled": True},
+            {"company": "TimeoutCo", "ats": "ashby", "slug": "timeoutco", "enabled": True},
+            {"company": "BadJsonCo", "ats": "greenhouse", "slug": "badjson", "enabled": True},
+            {"company": "GoodCo", "ats": "ashby", "slug": "goodco", "enabled": True},
+        ],
+        ats_delay_sec=0.5,
+    )
+    db_file = tmp_path / "jobs.db"
+
+    def fake_get(url, **kwargs):
+        if "missing" in url:
+            return _FakeResponse({}, status_code=404)
+        if "throttled" in url:
+            return _FakeResponse({}, status_code=429)
+        if "timeoutco" in url:
+            raise TimeoutError("Read timed out")
+        if "badjson" in url:
+            return _FakeResponse(None, status_code=200, json_error=json.JSONDecodeError("bad", "x", 0))
+        return _FakeResponse(
+            {
+                "jobs": [
+                    {
+                        "id": "good-1",
+                        "title": "ML Engineer",
+                        "location": "Remote",
+                        "workplaceType": "Remote",
+                        "jobUrl": "https://jobs.ashbyhq.com/goodco/good-1",
+                        "publishedAt": _recent_iso(1),
+                        "descriptionPlain": "Healthy board.",
+                    }
+                ]
+            }
+        )
+
+    with caplog.at_level(logging.WARNING, logger="discover_ats"):
+        with patch("resume_agent.discovery.discover_ats.requests.get", side_effect=fake_get):
+            with patch("resume_agent.discovery.discover_ats.time.sleep") as mock_sleep:
+                stats = discover_ats.run_ats_discovery(sources_path=sources, db_path=db_file)
+
+    assert stats == {"fetched": 1, "inserted": 1, "duplicates": 0, "skipped_stale": 0, "errors": 4}
+    assert mock_sleep.call_count == 2
+    assert all(0 < c.args[0] <= 0.5 for c in mock_sleep.call_args_list)
+    assert len(caplog.records) == 4
+    assert len(db.fetch_all_jobs(db_file)) == 1
+
+
+def test_filters_and_disabled_boards(tmp_path: Path):
+    sources = _write_sources(
+        tmp_path / "sources.yaml",
+        boards=[
+            {"company": "Scale AI", "ats": "greenhouse", "slug": "scaleai", "enabled": True},
+            {"company": "Anthropic", "ats": "greenhouse", "slug": "anthropic", "enabled": False},
+            {"company": "Cohere", "ats": "ashby", "slug": "cohere", "enabled": True},
+        ],
+    )
+    db_file = tmp_path / "jobs.db"
+
+    called_urls = []
+
+    def fake_get(url, **kwargs):
+        called_urls.append(url)
+        if "greenhouse" in url:
+            return _FakeResponse(
+                {
+                    "jobs": [
+                        {
+                            "id": "s1",
+                            "title": "AI Engineer",
+                            "location": {"name": "Remote"},
+                            "absolute_url": "https://boards.greenhouse.io/scaleai/jobs/s1",
+                            "updated_at": _recent_iso(1),
+                            "content": "<p>Scale</p>",
+                        }
+                    ]
+                }
+            )
+        return _FakeResponse({"jobs": []})
+
+    with patch("resume_agent.discovery.discover_ats.requests.get", side_effect=fake_get):
+        stats_comp = discover_ats.run_ats_discovery(
+            sources_path=sources,
+            db_path=db_file,
+            company_filter="SCALEAI",
+            record_run=False,
+        )
+    assert stats_comp["fetched"] == 1
+    assert called_urls == ["https://boards-api.greenhouse.io/v1/boards/scaleai/jobs?content=true"]
+
+    called_urls.clear()
+    with patch("resume_agent.discovery.discover_ats.requests.get", side_effect=fake_get):
+        discover_ats.run_ats_discovery(
+            sources_path=sources,
+            db_path=db_file,
+            ats_filter="greenhouse",
+            record_run=False,
+        )
+    # Disabled Anthropic board must remain skipped
+    assert called_urls == ["https://boards-api.greenhouse.io/v1/boards/scaleai/jobs?content=true"]
+
+
+def test_cli_dry_run_leaves_db_untouched(tmp_path: Path, capsys):
+    sources = _write_sources(
+        tmp_path / "sources.yaml",
+        boards=[
+            {"company": "Cohere", "ats": "ashby", "slug": "cohere", "enabled": True},
+        ],
+    )
+    missing_db = tmp_path / "never_created.db"
+
+    payload = {
+        "jobs": [
+            {
+                "id": "dry-1",
+                "title": "ML Engineer",
+                "location": "Toronto",
+                "workplaceType": "Hybrid",
+                "jobUrl": "https://jobs.ashbyhq.com/cohere/dry-1",
+                "publishedAt": _recent_iso(1),
+                "descriptionPlain": "Dry run job.",
+            }
+        ]
+    }
+
+    with patch("resume_agent.discovery.discover_ats.requests.get", return_value=_FakeResponse(payload)):
+        discover_ats.main(
+            [
+                "--sources-path",
+                str(sources),
+                "--db-path",
+                str(missing_db),
+                "--ats",
+                "ashby",
+                "--company",
+                "cohere",
+                "--dry-run",
+            ]
+        )
+
+    assert not missing_db.exists()
+    out = capsys.readouterr().out
+    assert "[DRY RUN]" in out
+    assert "Fetched: 1" in out
+    assert "Inserted: 0" in out
+
+
+def test_repeat_run_dedupe_preserves_tailored_row_and_updates_last_seen_at(tmp_path: Path):
+    sources = _write_sources(
+        tmp_path / "sources.yaml",
+        boards=[
+            {"company": "Anthropic", "ats": "greenhouse", "slug": "anthropic", "enabled": True},
+        ],
+    )
+    db_file = tmp_path / "jobs.db"
+
+    payload = {
+        "jobs": [
+            {
+                "id": "9001",
+                "title": "Applied ML Engineer",
+                "location": {"name": "San Francisco, CA"},
+                "absolute_url": "https://boards.greenhouse.io/anthropic/jobs/9001",
+                "updated_at": _recent_iso(2),
+                "content": "<p>Build safe AI systems.</p>",
+            }
+        ]
+    }
+
+    with patch("resume_agent.discovery.discover_ats.requests.get", return_value=_FakeResponse(payload)):
+        first = discover_ats.run_ats_discovery(sources_path=sources, db_path=db_file)
+    assert first == {"fetched": 1, "inserted": 1, "duplicates": 0, "skipped_stale": 0, "errors": 0}
+
+    row_id = db.fetch_all_jobs(db_file)[0]["id"]
+    db.update_tailoring_result(
+        row_id,
+        status="TAILORED",
+        fit_score=9,
+        fit_reason="Strong match",
+        tailored_tex_path="tailored_resumes/anthropic.tex",
+        tailored_pdf_path="tailored_resumes/anthropic.pdf",
+        db_path=db_file,
+    )
+
+    old_seen = "2020-01-01T00:00:00+00:00"
+    conn = sqlite3.connect(str(db_file))
+    try:
+        with conn:
+            conn.execute("UPDATE jobs SET last_seen_at = ? WHERE id = ?", (old_seen, row_id))
+    finally:
+        conn.close()
+
+    with patch("resume_agent.discovery.discover_ats.requests.get", return_value=_FakeResponse(payload)):
+        second = discover_ats.run_ats_discovery(sources_path=sources, db_path=db_file)
+
+    assert second == {"fetched": 1, "inserted": 0, "duplicates": 1, "skipped_stale": 0, "errors": 0}
+
+    refreshed = db.get_job(row_id, db_path=db_file)
+    assert refreshed is not None
+    assert refreshed["status"] == "TAILORED"
+    assert refreshed["fit_score"] == 9
+    assert refreshed["fit_reason"] == "Strong match"
+    assert refreshed["tailored_tex_path"] == "tailored_resumes/anthropic.tex"
+    assert refreshed["tailored_pdf_path"] == "tailored_resumes/anthropic.pdf"
+    assert refreshed["last_seen_at"] != old_seen
+
+
+def test_greenhouse_eu_board_url_and_cli_enforces_company_overrides(tmp_path: Path):
+    assert (
+        discover_ats._build_board_url({"ats": "greenhouse", "slug": "euroco", "region": "eu"})
+        == "https://boards-api.eu.greenhouse.io/v1/boards/euroco/jobs?content=true"
+    )
+    assert (
+        discover_ats._build_board_url({"ats": "greenhouse", "slug": "usco", "region": "global"})
+        == "https://boards-api.greenhouse.io/v1/boards/usco/jobs?content=true"
+    )
+
+    db_file = tmp_path / "ats_cli.db"
+    sources_file = tmp_path / "sources.yaml"
+    filters_file = tmp_path / "filters.yaml"
+    sources_file.write_text(
+        "settings:\n"
+        "  request_timeout_sec: 10\n"
+        "  ats_delay_sec: 0\n"
+        "  ats_max_workers: 2\n"
+        "  resolve_aggregator_redirects: true\n"
+        "  max_job_age_days: 30\n"
+        "ats_boards:\n"
+        "  - ats: greenhouse\n"
+        "    slug: blockedco\n"
+        "    company: BlockedCo\n"
+        "    region: eu\n"
+        "jobspy_searches:\n"
+        "  enabled: false\n"
+        "  delay_between_queries_sec: 0\n"
+        "  queries: []\n",
+        encoding="utf-8",
+    )
+    filters_file.write_text(
+        "active_profile: default\n"
+        "profiles:\n"
+        "  default:\n"
+        "    target_role_summary: 'Software Engineer'\n"
+        "    title_include: ['Engineer']\n"
+        "    title_exclude: []\n"
+        "    keywords_any: ['Python']\n"
+        "    min_keyword_matches: 1\n"
+        "    keywords_exclude: []\n"
+        "    max_years_experience: 5\n"
+        "    allowed_locations: []\n"
+        "    blocked_companies: []\n"
+        "    preferred_companies: []\n"
+        "    min_llm_fit_score: 6\n"
+        "    custom_llm_notes: 'test'\n",
+        encoding="utf-8",
+    )
+    db.upsert_company_override("BlockedCo", "blocked", reason="test", db_path=db_file)
+
+    with patch("resume_agent.discovery.discover_ats.requests.get") as mock_get:
+        discover_ats.main(
+            [
+                "--sources-path",
+                str(sources_file),
+                "--filters-path",
+                str(filters_file),
+                "--db-path",
+                str(db_file),
+            ]
+        )
+    mock_get.assert_not_called()
+
+
+def test_poll_new_ats_providers_and_detail_enrichment(tmp_path: Path):
+    db_file = tmp_path / "jobs.db"
+    sources_file = _write_sources(
+        tmp_path / "sources.yaml",
+        boards=[
+            {"company": "Visa", "ats": "smartrecruiters", "slug": "visa", "enabled": True},
+            {"company": "WorkCo", "ats": "workable", "slug": "workco", "enabled": True},
+            {"company": "RecCo", "ats": "recruitee", "slug": "recco", "enabled": True},
+            {"company": "RipCo", "ats": "rippling", "slug": "ripco", "enabled": True},
+            {
+                "company": "Nvidia",
+                "ats": "workday",
+                "slug": "nvidia|wd5|NVIDIAExternalCareerSite",
+                "enabled": True,
+            },
+        ],
+    )
+
+    def fake_get(url, **kwargs):
+        if url == "https://api.smartrecruiters.com/v1/companies/visa/postings":
+            return _FakeResponse(
+                {
+                    "content": [
+                        {
+                            "id": "sr-100",
+                            "name": "ML Engineer",
+                            "releasedDate": _recent_iso(1),
+                            "location": {"city": "Austin", "region": "TX", "country": "US", "remote": False},
+                        }
+                    ]
+                }
+            )
+        if url == "https://api.smartrecruiters.com/v1/companies/visa/postings/sr-100":
+            return _FakeResponse(
+                {"jobAd": {"sections": {"jobDescription": {"title": "Role", "text": "<p>Python and PyTorch</p>"}}}}
+            )
+        if url == "https://apply.workable.com/api/v3/accounts/workco/jobs/WK1":
+            return _FakeResponse({"description": "<p>Build distributed systems.</p>"})
+        if url == "https://recco.recruitee.com/api/offers/":
+            return _FakeResponse(
+                {
+                    "offers": [
+                        {
+                            "id": 99,
+                            "slug": "ai-eng",
+                            "title": "AI Engineer",
+                            "location": "Remote",
+                            "remote": True,
+                            "published_at": _recent_iso(1),
+                            "description": "<p>LLM systems</p>",
+                        }
+                    ]
+                }
+            )
+        if url == "https://ats.rippling.com/api/board/ripco/jobs":
+            return _FakeResponse(
+                [
+                    {
+                        "uuid": "rip-9",
+                        "name": "Data Engineer",
+                        "workLocation": {"label": "Toronto, ON"},
+                        "createdOn": _recent_iso(1),
+                        "description": {"role": "<p>SQL pipelines</p>"},
+                    }
+                ]
+            )
+        if (
+            url
+            == "https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/job/Santa-Clara/AI_JR1"
+        ):
+            return _FakeResponse(
+                {
+                    "jobPostingInfo": {
+                        "jobReqId": "JR1",
+                        "jobDescription": "<p>CUDA and Deep Learning</p>",
+                        "location": "Santa Clara, CA",
+                        "startDate": _recent_iso(1),
+                    }
+                }
+            )
+        raise AssertionError(f"Unexpected GET URL: {url}")
+
+    def fake_post(url, **kwargs):
+        if url == "https://apply.workable.com/api/v3/accounts/workco/jobs":
+            return _FakeResponse(
+                {
+                    "results": [
+                        {
+                            "shortcode": "WK1",
+                            "title": "Backend Engineer",
+                            "remote": True,
+                            "published": _recent_iso(1),
+                            "location": {"city": "Remote", "country": "US"},
+                        }
+                    ]
+                }
+            )
+        if url == "https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs":
+            return _FakeResponse(
+                {
+                    "jobPostings": [
+                        {
+                            "title": "AI Researcher",
+                            "externalPath": "/job/Santa-Clara/AI_JR1",
+                            "locationsText": "US, CA, Santa Clara",
+                            "bulletFields": ["JR1"],
+                        }
+                    ]
+                }
+            )
+        raise AssertionError(f"Unexpected POST URL: {url}")
+
+    with (
+        patch("resume_agent.discovery.discover_ats.requests.get", side_effect=fake_get),
+        patch("resume_agent.discovery.discover_ats.requests.post", side_effect=fake_post),
+    ):
+        stats = discover_ats.run_ats_discovery(
+            sources_path=sources_file,
+            db_path=db_file,
+            record_run=False,
+        )
+
+    assert stats["fetched"] == 5
+    assert stats["inserted"] == 5
+    assert stats["errors"] == 0
+
+    by_ats = {j["ats_type"]: j for j in db.fetch_all_jobs(db_file)}
+    assert set(by_ats.keys()) == {"smartrecruiters", "workable", "recruitee", "rippling", "workday"}
+    assert "Python and PyTorch" in by_ats["smartrecruiters"]["raw_text"]
+    assert "Build distributed systems." in by_ats["workable"]["raw_text"]
+    assert "LLM systems" in by_ats["recruitee"]["raw_text"]
+    assert "SQL pipelines" in by_ats["rippling"]["raw_text"]
+    assert "CUDA and Deep Learning" in by_ats["workday"]["raw_text"]
+    assert by_ats["workday"]["requires_login"] == 1
+    assert by_ats["workable"]["requires_login"] == 0

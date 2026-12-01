@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Greenhouse Job Application</title>
+  <style>
+    .field { margin-bottom: 12px; }
+    .combobox-wrapper { position: relative; width: 260px; }
+    .combobox-menu { border: 1px solid #ccc; background: #fff; display: none; }
+    .combobox-menu.open { display: block; }
+    .combobox-option { padding: 4px 8px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>Software Engineer — Example Corp</h1>
+  <form id="application_form">
+    <div class="field">
+      <label for="resume">Resume/CV *</label>
+      <input id="resume" name="resume" type="file" accept=".pdf" />
+    </div>
+    <div class="field">
+      <label for="cover_letter">Cover Letter</label>
+      <input id="cover_letter" name="cover_letter" type="file" accept=".pdf" />
+    </div>
+
+    <div class="field">
+      <label for="first_name">First Name *</label>
+      <input id="first_name" name="first_name" type="text" required />
+    </div>
+    <div class="field">
+      <label for="last_name">Last Name *</label>
+      <input id="last_name" name="last_name" type="text" required />
+    </div>
+    <div class="field">
+      <label for="email">Email *</label>
+      <input id="email" name="email" type="email" required />
+    </div>
+    <div class="field">
+      <label for="phone">Phone</label>
+      <input id="phone" name="phone" type="tel" />
+    </div>
+    <div class="field">
+      <label for="location_city">Location (City)</label>
+      <input id="location_city" name="location" type="text" />
+    </div>
+
+    <div class="field">
+      <label for="linkedin_url">LinkedIn Profile</label>
+      <input id="linkedin_url" name="job_application[answers_attributes][0][text_value]" type="url" />
+    </div>
+    <div class="field">
+      <label for="github_url">GitHub URL</label>
+      <input id="github_url" name="job_application[answers_attributes][1][text_value]" type="url" />
+    </div>
+    <div class="field">
+      <label for="portfolio_url">Portfolio / Website</label>
+      <input id="portfolio_url" name="job_application[answers_attributes][2][text_value]" type="url" />
+    </div>
+
+    <div class="field">
+      <label for="school_name">School</label>
+      <input id="school_name" name="education[school]" type="text" />
+    </div>
+    <div class="field">
+      <label for="degree_name">Degree</label>
+      <input id="degree_name" name="education[degree]" type="text" />
+    </div>
+    <div class="field">
+      <label for="discipline_name">Discipline</label>
+      <input id="discipline_name" name="education[discipline]" type="text" />
+    </div>
+    <div class="field">
+      <label for="grad_year">Graduation Year</label>
+      <input id="grad_year" name="education[end_year]" type="text" />
+    </div>
+
+    <div class="field">
+      <label for="gender_select">Gender</label>
+      <select id="gender_select" name="gender">
+        <option value="">Select...</option>
+        <option value="female">Female</option>
+        <option value="male">Male</option>
+        <option value="decline">Prefer not to say</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label id="race_label" for="race_combobox">Race / Ethnicity</label>
+      <div class="combobox-wrapper">
+        <div
+          id="race_combobox"
+          role="combobox"
+          aria-labelledby="race_label"
+          aria-expanded="false"
+          aria-controls="race_listbox"
+          tabindex="0"
+        >Select...</div>
+        <div id="race_listbox" role="listbox" class="combobox-menu">
+          <div role="option" class="combobox-option" data-value="asian">Asian</div>
+          <div role="option" class="combobox-option" data-value="white">White</div>
+          <div role="option" class="combobox-option" data-value="decline">I do not wish to disclose</div>
+        </div>
+      </div>
+    </div>
+
+    <fieldset class="field">
+      <legend>Willing to relocate</legend>
+      <label><input type="radio" name="willing_to_relocate" value="yes" /> Yes</label>
+      <label><input type="radio" name="willing_to_relocate" value="no" /> No</label>
+    </fieldset>
+
+    <!-- Strict never_auto_fill fields -->
+    <div class="field">
+      <label for="ssn_field">Social Security Number (SSN)</label>
+      <input id="ssn_field" name="ssn" type="text" />
+    </div>
+    <div class="field">
+      <label for="clearance_field">Do you hold an active security clearance?</label>
+      <input id="clearance_field" name="security_clearance" type="text" />
+    </div>
+    <div class="field">
+      <label for="sponsorship_field">Will you require visa sponsorship?</label>
+      <input id="sponsorship_field" name="sponsorship" type="text" />
+    </div>
+
+    <!-- Custom unanswered question -->
+    <div class="field">
+      <label for="custom_project">Describe a challenging distributed systems project you built *</label>
+      <textarea id="custom_project" name="custom_project" required></textarea>
+    </div>
+
+    <button id="submit_app" type="submit">Submit Application</button>
+  </form>
+
+  <script>
+    window.__submitted = false;
+    document.documentElement.dataset.submitted = 'false';
+    document.getElementById('application_form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      window.__submitted = true;
+      document.documentElement.dataset.submitted = 'true';
+    });
+    document.getElementById('submit_app').addEventListener('click', function (e) {
+      e.preventDefault();
+      window.__submitted = true;
+      document.documentElement.dataset.submitted = 'true';
+    });
+
+    const cb = document.getElementById('race_combobox');
+    const menu = document.getElementById('race_listbox');
+    cb.addEventListener('click', function () {
+      const open = menu.classList.toggle('open');
+      cb.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    menu.querySelectorAll('[role="option"]').forEach(function (opt) {
+      opt.addEventListener('click', function () {
+        cb.textContent = opt.textContent.trim();
+        cb.dataset.selectedValue = opt.dataset.value || '';
+        menu.classList.remove('open');
+        cb.setAttribute('aria-expanded', 'false');
+      });
+    });
+  </script>
+</body>
+</html>

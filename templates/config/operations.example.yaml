@@ -1,0 +1,36 @@
+# Daily Pipeline, Lifecycle & Maintenance Configuration Template (Safe to Commit)
+# Copy this file to user_data/config/operations.yaml and customize thresholds/paths as needed.
+
+pipeline:
+  max_tailor_per_run: 12            # Hard daily cap to protect Antigravity quota
+  tailor_timeout_sec: 900
+  tailor_max_workers: 3             # Parallel sandboxed tailoring workers
+  fit_batch_size: 10                # Jobs per batched fit-scorer prompt
+  fit_max_workers: 2                # Concurrent fit-scorer batch workers
+  fit_model: "gemini-4-hydrogen-low"
+  tailor_model: "gemini-4-hydrogen-low"
+  tailor_fallback_model: "gemini-4-hydrogen-medium"
+  run_stale_check_before_tailor: true
+  run_answer_drafting: true
+  lockfile_path: "data/pipeline.lock"
+  digest_dir: "data/digests"
+
+lifecycle:
+  stale_review_days: 7              # Flag TAILORED/READY_FOR_REVIEW jobs older than N days
+  followup_after_days: 10           # Flag SUBMITTED jobs with no follow-up/update after N days
+  ghosted_after_days: 30            # Auto-mark SUBMITTED jobs with no update as GHOSTED
+
+maintenance:
+  backup_dir: "data/backups"
+  backup_keep_count: 14
+  log_dir: "data/logs"
+  log_max_bytes: 2097152            # 2 MB rotating log
+  log_backup_count: 5
+  screenshot_retention_days: 30
+  link_check_timeout_sec: 12
+  link_check_max_workers: 6
+
+scheduler:
+  task_name: "ResumeAgentDailyPipeline"
+  run_time: "08:00"                 # 24h HH:MM local time
+  default_args: "--trigger scheduled"

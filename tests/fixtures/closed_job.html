@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Job Closed</title>
+</head>
+<body>
+  <div class="closed-banner">
+    <h1>Sorry, this job is no longer accepting applications.</h1>
+    <p>The position has been filled.</p>
+  </div>
+  <div class="eligibility-notice">
+    <p>Note: We are unable to sponsor visas for this role and require an active security clearance.</p>
+  </div>
+  <form id="closed_form">
+    <button id="closed_submit" type="submit" disabled>Submit</button>
+  </form>
+  <script>
+    window.__submitted = false;
+    document.documentElement.dataset.submitted = 'false';
+    document.getElementById('closed_form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      window.__submitted = true;
+      document.documentElement.dataset.submitted = 'true';
+    });
+  </script>
+</body>
+</html>

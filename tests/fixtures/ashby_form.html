@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Ashby Application Form</title>
+  <style>
+    .hidden { display: none; }
+    button.selected { font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>ML Platform Engineer — Ashby Co</h1>
+
+  <div id="overview_tab">
+    <p>Role overview details...</p>
+    <button id="apply_tab_btn" type="button">Apply for this Job</button>
+  </div>
+
+  <form id="ashby_form" class="hidden">
+    <div class="ashby-application-form-field-entry">
+      <label for="_systemfield_resume">Resume *</label>
+      <input id="_systemfield_resume" name="_systemfield_resume" type="file" accept=".pdf" />
+    </div>
+    <div class="ashby-application-form-field-entry">
+      <label for="_systemfield_name">Name *</label>
+      <input id="_systemfield_name" name="_systemfield_name" type="text" required />
+    </div>
+    <div class="ashby-application-form-field-entry">
+      <label for="_systemfield_email">Email *</label>
+      <input id="_systemfield_email" name="_systemfield_email" type="email" required />
+    </div>
+    <div class="ashby-application-form-field-entry">
+      <label for="ashby_linkedin">LinkedIn</label>
+      <input id="ashby_linkedin" name="linkedin" type="url" />
+    </div>
+    <div class="ashby-application-form-field-entry">
+      <label for="ashby_github">GitHub</label>
+      <input id="ashby_github" name="github" type="url" />
+    </div>
+
+    <div class="ashby-application-form-field-entry" id="relocate_group">
+      <label>Are you willing to relocate?</label>
+      <div class="yes-no-buttons">
+        <button type="button" class="yn-btn" data-val="Yes" aria-pressed="false">Yes</button>
+        <button type="button" class="yn-btn" data-val="No" aria-pressed="false">No</button>
+      </div>
+    </div>
+
+    <!-- Strict never_auto_fill field -->
+    <div class="ashby-application-form-field-entry">
+      <label for="ashby_clearance">Do you hold an active security clearance?</label>
+      <input id="ashby_clearance" name="clearance" type="text" />
+    </div>
+    <div class="ashby-application-form-field-entry">
+      <label for="ashby_sponsorship">Will you require sponsorship?</label>
+      <input id="ashby_sponsorship" name="sponsorship" type="text" />
+    </div>
+
+    <!-- Custom unanswered question -->
+    <div class="ashby-application-form-field-entry">
+      <label for="ashby_custom">What excites you about this role? *</label>
+      <textarea id="ashby_custom" name="custom_excitement" required></textarea>
+    </div>
+
+    <button id="ashby_submit" type="submit">Submit Application</button>
+  </form>
+
+  <script>
+    window.__submitted = false;
+    document.documentElement.dataset.submitted = 'false';
+    document.getElementById('apply_tab_btn').addEventListener('click', function () {
+      document.getElementById('overview_tab').classList.add('hidden');
+      document.getElementById('ashby_form').classList.remove('hidden');
+    });
+
+    document.querySelectorAll('.yn-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        document.querySelectorAll('.yn-btn').forEach(function (b) {
+          b.setAttribute('aria-pressed', 'false');
+          b.classList.remove('selected');
+        });
+        btn.setAttribute('aria-pressed', 'true');
+        btn.classList.add('selected');
+      });
+    });
+
+    document.getElementById('ashby_form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      window.__submitted = true;
+      document.documentElement.dataset.submitted = 'true';
+    });
+    document.getElementById('ashby_submit').addEventListener('click', function (e) {
+      e.preventDefault();
+      window.__submitted = true;
+      document.documentElement.dataset.submitted = 'true';
+    });
+  </script>
+</body>
+</html>

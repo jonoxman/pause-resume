@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Resume &amp; Apply Review Dashboard</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1>Resume &amp; Apply Review</h1>
+        <span class="subtitle">Localhost Operations Dashboard</span>
+      </div>
+      <nav class="tabs" aria-label="Dashboard sections">
+        <button type="button" class="tab-btn active" data-tab="jobs">Jobs</button>
+        <button type="button" class="tab-btn" data-tab="analytics">Analytics &amp; Attention</button>
+        <button type="button" class="tab-btn" data-tab="vault">Answer Vault</button>
+        <button type="button" class="tab-btn" data-tab="boards">Boards &amp; Runs</button>
+        <button type="button" class="tab-btn" data-tab="ops">Operations</button>
+      </nav>
+      <div class="topbar-actions">
+        <button type="button" id="refresh-btn" class="btn btn-secondary">Refresh</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <section class="summary-strip" aria-label="Pipeline Summary">
+      <article class="kpi-card" data-filter-status="TAILORED">
+        <span class="kpi-label">Tailored</span>
+        <strong class="kpi-value" id="kpi-tailored">0</strong>
+      </article>
+      <article class="kpi-card" data-filter-status="READY_FOR_REVIEW">
+        <span class="kpi-label">Ready for Review</span>
+        <strong class="kpi-value" id="kpi-ready">0</strong>
+      </article>
+      <article class="kpi-card" data-filter-status="SUBMITTED">
+        <span class="kpi-label">Submitted</span>
+        <strong class="kpi-value" id="kpi-submitted">0</strong>
+      </article>
+      <article class="kpi-card" data-filter-status="PREFILTER_PASSED">
+        <span class="kpi-label">Prefilter Passed</span>
+        <strong class="kpi-value" id="kpi-prefilter">0</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Active Boards</span>
+        <strong class="kpi-value" id="kpi-boards">0 / 0</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Unanswered Qs</span>
+        <strong class="kpi-value" id="kpi-unanswered">0</strong>
+        <span class="kpi-meta" id="kpi-unanswered-jobs">0 jobs</span>
+      </article>
+    </section>
+
+    <section id="tab-jobs" class="tab-panel active">
+      <div class="card filter-bar">
+        <div class="filter-group">
+          <label for="filter-status">Status</label>
+          <select id="filter-status">
+            <option value="">All Statuses</option>
+            <option value="TAILORED">TAILORED</option>
+            <option value="READY_FOR_REVIEW">READY_FOR_REVIEW</option>
+            <option value="SUBMITTED">SUBMITTED</option>
+            <option value="SCREENING">SCREENING</option>
+            <option value="INTERVIEWING">INTERVIEWING</option>
+            <option value="OFFER">OFFER</option>
+            <option value="REJECTED">REJECTED</option>
+            <option value="GHOSTED">GHOSTED</option>
+            <option value="PREFILTER_PASSED">PREFILTER_PASSED</option>
+            <option value="FAILED">FAILED</option>
+            <option value="CLOSED_OR_SKIPPED">CLOSED_OR_SKIPPED</option>
+            <option value="REJECTED_LLM">REJECTED_LLM</option>
+            <option value="REJECTED_RULES">REJECTED_RULES</option>
+            <option value="DISCOVERED">DISCOVERED</option>
+          </select>
+        </div>
+
+        <div class="filter-group">
+          <label for="filter-ats">ATS Type</label>
+          <select id="filter-ats">
+            <option value="">All ATS</option>
+            <option value="greenhouse">greenhouse</option>
+            <option value="lever">lever</option>
+            <option value="ashby">ashby</option>
+            <option value="smartrecruiters">smartrecruiters</option>
+            <option value="custom">custom</option>
+            <option value="workday">workday</option>
+            <option value="icims">icims</option>
+            <option value="taleo">taleo</option>
+            <option value="linkedin_easy_apply">linkedin_easy_apply</option>
+            <option value="linkedin_external">linkedin_external</option>
+            <option value="linkedin">linkedin</option>
+            <option value="unknown">unknown</option>
+          </select>
+        </div>
+
+        <div class="filter-group filter-group-sm">
+          <label for="filter-min-fit">Min Fit</label>
+          <input type="number" id="filter-min-fit" min="1" max="10" placeholder="1-10">
+        </div>
+
+        <div class="filter-group">
+          <label for="filter-login">Login</label>
+          <select id="filter-login">
+            <option value="">Any</option>
+            <option value="false">No Login Required</option>
+            <option value="true">Requires Login</option>
+          </select>
+        </div>
+
+        <div class="filter-group filter-group-grow">
+          <label for="filter-search">Search</label>
+          <input type="search" id="filter-search" placeholder="Company, role, location, job ID, reason...">
+        </div>
+
+        <div class="filter-group">
+          <label for="filter-sort">Sort</label>
+          <select id="filter-sort">
+            <option value="fit_desc">Fit Score (High-Low)</option>
+            <option value="fit_asc">Fit Score (Low-High)</option>
+            <option value="updated_desc">Updated (Newest)</option>
+            <option value="updated_asc">Updated (Oldest)</option>
+            <option value="created_desc">Created (Newest)</option>
+            <option value="company_asc">Company (A-Z)</option>
+            <option value="id_desc">ID (Desc)</option>
+            <option value="id_asc">ID (Asc)</option>
+          </select>
+        </div>
+
+        <div class="filter-actions">
+          <button type="button" id="clear-filters-btn" class="btn btn-secondary">Clear</button>
+          <button type="button" id="jobs-intake-toggle-btn" class="btn btn-primary">+ Add Job URL / Text</button>
+        </div>
+      </div>
+
+      <div id="jobs-intake-panel" class="card vault-form-card hidden">
+        <div class="card-header">
+          <h2>Add Job URL or Description</h2>
+        </div>
+        <div class="vault-form-body">
+          <div class="filter-group">
+            <label for="jobs-intake-input">Job URL or ===JOB===-Separated Text</label>
+            <textarea id="jobs-intake-input" rows="4" placeholder="Paste one job URL or multiple job descriptions separated by ===JOB===..."></textarea>
+          </div>
+          <div class="filter-group">
+            <label for="jobs-intake-profile">Profile Override (Optional)</label>
+            <input type="text" id="jobs-intake-profile" placeholder="Leave blank for active default profile">
+          </div>
+          <div class="action-buttons">
+            <button type="button" id="jobs-intake-submit-btn" class="btn btn-primary btn-sm">Ingest &amp; Prefilter</button>
+            <button type="button" id="jobs-intake-cancel-btn" class="btn btn-secondary btn-sm">Cancel</button>
+          </div>
+          <p id="jobs-intake-status" class="muted mono"></p>
+        </div>
+      </div>
+
+      <div class="workspace-grid">
+        <div class="card table-card">
+          <div class="card-header">
+            <h2>Jobs</h2>
+            <span class="muted" id="jobs-count-label">0 matching</span>
+          </div>
+          <div class="table-wrap">
+            <table id="jobs-table">
+              <thead>
+                <tr>
+                  <th class="sortable" data-sort-asc="id_asc" data-sort-desc="id_desc">ID</th>
+                  <th class="sortable" data-sort-asc="company_asc" data-sort-desc="company_asc">Company</th>
+                  <th>Role</th>
+                  <th class="sortable" data-sort-asc="fit_asc" data-sort-desc="fit_desc">Fit</th>
+                  <th>ATS</th>
+                  <th>Location</th>
+                  <th>Status</th>
+                  <th class="sortable" data-sort-asc="updated_asc" data-sort-desc="updated_desc">Updated</th>
+                </tr>
+              </thead>
+              <tbody id="jobs-tbody">
+                <tr>
+                  <td colspan="8" class="empty-cell">Loading jobs...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <aside class="card detail-card" id="job-detail-pane">
+          <div id="detail-empty" class="detail-empty">
+            <p>Select a job row to inspect its tailored resume PDF, custom answers, status controls, and event history.</p>
+          </div>
+
+          <div id="detail-content" class="hidden">
+            <div class="detail-header">
+              <div>
+                <div class="detail-meta-row">
+                  <span class="mono muted" id="detail-id">#0</span>
+                  <span class="badge" id="detail-status-badge">STATUS</span>
+                  <span class="badge badge-neutral" id="detail-ats-badge">ats</span>
+                  <span class="badge badge-warn hidden" id="detail-login-badge">Login Required</span>
+                </div>
+                <h2 id="detail-title">Company — Role</h2>
+                <p class="muted" id="detail-subtitle"></p>
+              </div>
+              <div class="fit-pill" id="detail-fit-pill">-</div>
+            </div>
+
+            <div class="detail-links" id="detail-links"></div>
+
+            <div class="detail-section" id="detail-fit-reason-wrap">
+              <h3>Fit Assessment</h3>
+              <p id="detail-fit-reason" class="fit-reason"></p>
+            </div>
+
+            <div class="detail-section">
+              <h3>Review Actions</h3>
+              <div class="note-row">
+                <input type="text" id="status-note-input" placeholder="Optional note for status change...">
+              </div>
+              <div class="action-buttons">
+                <button type="button" class="btn btn-success" data-status-action="SUBMITTED">Submitted</button>
+                <button type="button" class="btn btn-secondary" data-status-action="READY_FOR_REVIEW">Defer</button>
+                <button type="button" class="btn btn-warn" data-status-action="CLOSED_OR_SKIPPED">Closed/Skip</button>
+                <button type="button" class="btn btn-danger" data-status-action="FAILED">Failed</button>
+                <button type="button" class="btn btn-primary" id="launch-apply-btn">Launch HITL Apply</button>
+              </div>
+              <div id="launch-command-box" class="command-box hidden"></div>
+            </div>
+
+            <div class="detail-section" id="lifecycle-section">
+              <div class="section-row">
+                <h3>Application Outcome &amp; Follow-Up</h3>
+                <span class="badge badge-neutral hidden" id="detail-company-override-badge"></span>
+              </div>
+              <div class="lifecycle-grid">
+                <div class="filter-group">
+                  <label for="lifecycle-status">Lifecycle Status</label>
+                  <select id="lifecycle-status">
+                    <option value="TAILORED">TAILORED</option>
+                    <option value="READY_FOR_REVIEW">READY_FOR_REVIEW</option>
+                    <option value="SUBMITTED">SUBMITTED</option>
+                    <option value="SCREENING">SCREENING</option>
+                    <option value="INTERVIEWING">INTERVIEWING</option>
+                    <option value="OFFER">OFFER</option>
+                    <option value="REJECTED">REJECTED</option>
+                    <option value="GHOSTED">GHOSTED</option>
+                    <option value="CLOSED_OR_SKIPPED">CLOSED_OR_SKIPPED</option>
+                    <option value="FAILED">FAILED</option>
+                  </select>
+                </div>
+                <div class="filter-group">
+                  <label for="lifecycle-follow-up">Follow-Up Date</label>
+                  <input type="date" id="lifecycle-follow-up">
+                </div>
+                <div class="filter-group">
+                  <label for="lifecycle-stage">Interview Stage</label>
+                  <input type="text" id="lifecycle-stage" placeholder="Recruiter Screen, Tech Round 1...">
+                </div>
+              </div>
+              <div class="filter-group">
+                <label for="lifecycle-notes">Outcome Notes</label>
+                <textarea id="lifecycle-notes" rows="2" placeholder="Interview notes, recruiter contact, outcome details..."></textarea>
+              </div>
+              <div class="action-buttons">
+                <button type="button" class="btn btn-primary btn-sm" id="save-lifecycle-btn">Save Outcome</button>
+                <button type="button" class="btn btn-success btn-sm" id="prefer-company-btn">Prefer Company</button>
+                <button type="button" class="btn btn-danger btn-sm" id="block-company-btn">Block Company</button>
+              </div>
+            </div>
+
+            <div class="detail-section">
+              <div class="section-row">
+                <h3>Tailored Resume PDF</h3>
+                <a id="open-pdf-link" class="btn btn-secondary btn-sm hidden" target="_blank" rel="noopener">Open PDF in New Tab</a>
+              </div>
+              <div id="pdf-preview-wrap" class="pdf-preview-wrap hidden">
+                <iframe id="pdf-iframe" title="Tailored Resume PDF"></iframe>
+              </div>
+              <p id="pdf-missing-msg" class="muted">No tailored PDF available on disk.</p>
+            </div>
+
+            <div class="detail-section">
+              <div class="section-row">
+                <h3>Custom Application Answers</h3>
+                <button type="button" class="btn btn-primary btn-sm" id="draft-answers-btn">Draft Unanswered</button>
+              </div>
+              <div id="answers-list" class="answers-list"></div>
+            </div>
+
+            <details class="detail-section events-details">
+              <summary>Event Timeline (<span id="events-count">0</span>)</summary>
+              <ul id="events-list" class="events-list"></ul>
+            </details>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="tab-boards" class="tab-panel">
+      <div class="card filter-bar">
+        <div class="filter-group">
+          <label for="board-filter-ats">ATS</label>
+          <select id="board-filter-ats">
+            <option value="">All</option>
+            <option value="greenhouse">greenhouse</option>
+            <option value="lever">lever</option>
+            <option value="ashby">ashby</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="board-filter-source">Source</label>
+          <select id="board-filter-source">
+            <option value="">All</option>
+            <option value="manual">manual</option>
+            <option value="jobspy_harvest">jobspy_harvest</option>
+            <option value="search_harvest">search_harvest</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="board-filter-state">State</label>
+          <select id="board-filter-state">
+            <option value="">All</option>
+            <option value="enabled">Enabled</option>
+            <option value="disabled">Disabled</option>
+          </select>
+        </div>
+        <div class="filter-group filter-group-grow">
+          <label for="board-filter-search">Search</label>
+          <input type="search" id="board-filter-search" placeholder="Company or slug...">
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div class="card-header">
+          <h2>ATS Boards</h2>
+          <span class="muted" id="boards-count-label">0 boards</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Company</th>
+                <th>ATS</th>
+                <th>Slug</th>
+                <th>Region</th>
+                <th>Source</th>
+                <th>Pinned</th>
+                <th>Errors</th>
+                <th>Last Match</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="boards-tbody">
+              <tr>
+                <td colspan="11" class="empty-cell">Loading boards...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div class="card-header">
+          <h2>Recent Discovery Runs</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Source</th>
+                <th>Started</th>
+                <th>Finished</th>
+                <th>Fetched</th>
+                <th>Inserted</th>
+                <th>Duplicates</th>
+                <th>Errors</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody id="runs-tbody">
+              <tr>
+                <td colspan="9" class="empty-cell">No discovery runs recorded.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-analytics" class="tab-panel">
+      <div class="summary-strip" id="analytics-kpi-strip">
+        <article class="kpi-card">
+          <span class="kpi-label">Total Tracked</span>
+          <strong class="kpi-value" id="an-total-jobs">0</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Submitted -&gt; Interview</span>
+          <strong class="kpi-value" id="an-sub-interview">0%</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Submitted -&gt; Offer</span>
+          <strong class="kpi-value" id="an-sub-offer">0%</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Pending Attention</span>
+          <strong class="kpi-value" id="an-attention-total">0</strong>
+          <span class="kpi-meta" id="an-attention-meta">0 expiring / 0 follow-ups</span>
+        </article>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Pipeline Conversion Funnel</h2>
+          <span class="muted">Cumulative stage progression &amp; stage-to-stage conversion</span>
+        </div>
+        <div id="funnel-chart-wrap" class="funnel-chart-wrap">
+          <p class="muted">Loading funnel analytics...</p>
+        </div>
+      </div>
+
+      <div class="analytics-grid">
+        <div class="card">
+          <div class="card-header">
+            <h2>Fit Score Tiers</h2>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Fit Bucket</th>
+                  <th>Total</th>
+                  <th>Submitted</th>
+                  <th>Interviewing</th>
+                  <th>Offer</th>
+                  <th>Interview %</th>
+                </tr>
+              </thead>
+              <tbody id="fit-buckets-tbody">
+                <tr><td colspan="6" class="empty-cell">No fit score data.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Source &amp; ATS Breakdown</h2>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Source / ATS</th>
+                  <th>Total</th>
+                  <th>Tailored</th>
+                  <th>Submitted</th>
+                  <th>Interviewing</th>
+                  <th>Offer</th>
+                </tr>
+              </thead>
+              <tbody id="source-ats-tbody">
+                <tr><td colspan="6" class="empty-cell">No source/ATS data.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="attention-grid">
+        <div class="card">
+          <div class="card-header">
+            <h2>Expiring Tailored Jobs</h2>
+            <span class="muted" id="expiring-count-label">0 items</span>
+          </div>
+          <div id="attention-expiring-list" class="attention-list">
+            <p class="muted empty-cell">No expiring tailored jobs.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Follow-Ups Due</h2>
+            <span class="muted" id="followups-count-label">0 items</span>
+          </div>
+          <div id="attention-followups-list" class="attention-list">
+            <p class="muted empty-cell">No follow-ups due.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-vault" class="tab-panel">
+      <div class="card filter-bar">
+        <div class="filter-group filter-group-grow">
+          <label for="vault-search">Search Vault</label>
+          <input type="search" id="vault-search" placeholder="Search question or answer text...">
+        </div>
+        <div class="filter-group">
+          <label for="vault-source-filter">Source</label>
+          <select id="vault-source-filter">
+            <option value="">All (Human &amp; Vault)</option>
+            <option value="human">human</option>
+            <option value="vault">vault</option>
+          </select>
+        </div>
+        <div class="filter-actions">
+          <button type="button" id="vault-add-toggle-btn" class="btn btn-primary">+ Add Reusable Answer</button>
+        </div>
+      </div>
+
+      <div id="vault-add-form" class="card vault-form-card hidden">
+        <div class="card-header">
+          <h2>New Reusable Answer</h2>
+        </div>
+        <div class="vault-form-body">
+          <div class="filter-group">
+            <label for="vault-new-question">Question Text</label>
+            <input type="text" id="vault-new-question" placeholder="e.g. Why do you want to work here?">
+          </div>
+          <div class="filter-group">
+            <label for="vault-new-answer">Reusable Answer</label>
+            <textarea id="vault-new-answer" rows="3" placeholder="Enter your crisp, factual reusable answer..."></textarea>
+          </div>
+          <div class="action-buttons">
+            <button type="button" id="vault-save-new-btn" class="btn btn-primary btn-sm">Save to Vault</button>
+            <button type="button" id="vault-cancel-new-btn" class="btn btn-secondary btn-sm">Cancel</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Answer Vault</h2>
+          <span class="muted" id="vault-count-label">0 answers</span>
+        </div>
+        <div id="vault-list" class="vault-list">
+          <p class="empty-cell">Loading reusable answers...</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-ops" class="tab-panel">
+      <div class="ops-top-grid">
+        <div class="card ops-card">
+          <div class="card-header">
+            <h2>Pipeline, Backup &amp; Maintenance</h2>
+          </div>
+          <div class="ops-card-body">
+            <p class="muted">Trigger the daily pipeline, run stale-link/ghosting maintenance, or create an atomic SQLite backup into <span class="mono">data/backups/</span>.</p>
+            <div class="action-buttons">
+              <button type="button" id="run-daily-btn" class="btn btn-primary">Run Daily Pipeline</button>
+              <button type="button" id="run-maintenance-btn" class="btn btn-secondary">Run Maintenance</button>
+              <button type="button" id="run-backup-btn" class="btn btn-secondary">Run SQLite Backup Now</button>
+            </div>
+            <p id="ops-action-status-msg" class="muted mono"></p>
+            <p id="backup-status-msg" class="muted mono"></p>
+          </div>
+        </div>
+
+        <div class="card ops-card">
+          <div class="card-header">
+            <h2>Company Overrides</h2>
+            <span class="muted" id="overrides-count-label">0 rules</span>
+          </div>
+          <div class="ops-card-body">
+            <div class="override-add-row">
+              <input type="text" id="override-company-input" placeholder="Company name...">
+              <select id="override-rule-select">
+                <option value="preferred">preferred</option>
+                <option value="blocked">blocked</option>
+              </select>
+              <input type="text" id="override-reason-input" placeholder="Reason (optional)...">
+              <button type="button" id="override-add-btn" class="btn btn-secondary btn-sm">Save Rule</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Company</th>
+                    <th>Rule</th>
+                    <th>Reason</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="overrides-tbody">
+                  <tr><td colspan="4" class="empty-cell">No company overrides set.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div class="card-header">
+          <h2>Daily Pipeline Runs</h2>
+          <span class="muted" id="pipeline-runs-count-label">0 runs</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Trigger</th>
+                <th>Profile</th>
+                <th>Status</th>
+                <th>Started</th>
+                <th>Finished</th>
+                <th>Discovered</th>
+                <th>Passed</th>
+                <th>Tailored</th>
+                <th>Drafted</th>
+                <th>Stale Closed</th>
+                <th>Errors</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody id="pipeline-runs-tbody">
+              <tr><td colspan="13" class="empty-cell">No daily pipeline runs recorded.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Latest Daily Digest</h2>
+          <span class="muted mono" id="digest-meta">No digest loaded</span>
+        </div>
+        <div id="digest-viewer" class="digest-viewer">
+          <p class="muted">No daily Markdown digest found yet.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

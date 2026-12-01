@@ -1,0 +1,11 @@
+pyyaml>=6.0
+curl_cffi>=0.7.0
+beautifulsoup4>=4.12.0
+markdownify>=0.13.0
+python-jobspy>=1.1.0
+pytest>=8.0.0
+ddgs
+patchright
+fastapi>=0.110.0
+uvicorn>=0.29.0
+httpx2>=2.0.0

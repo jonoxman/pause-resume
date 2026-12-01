@@ -1,0 +1,30 @@
+# Customizable Job Filtering Rules Template (Safe to Commit)
+# Copy this file to user_data/config/filters.yaml and fill in your target role preferences.
+# Switch active_profile or pass `--profile <name>` to prefilter.py / prep_queue.py.
+
+active_profile: "default"
+
+profiles:
+  default:
+    target_role_summary: "FILL_ME: Describe your target roles and seniority level."
+    title_include:
+      - "FILL_ME"
+    title_exclude:
+      - "manager"
+      - "director"
+      - "vp"
+    keywords_any:
+      - "FILL_ME"
+    min_keyword_matches: 1
+    keywords_exclude:
+      - "security clearance"
+    max_years_experience: 5
+    allowed_locations:
+      - "Remote"
+    disallowed_locations: []
+    blocked_companies: []
+    preferred_companies: []
+    min_resume_match_score: 0.15
+    enforce_degree_match: true
+    min_llm_fit_score: 7
+    custom_llm_notes: ""
