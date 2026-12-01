@@ -39,6 +39,25 @@ ALLOWED_STATUSES = (
     "CLOSED_OR_SKIPPED",
 )
 
+RESETTABLE_JOB_STATUSES = (
+    "PREFILTER_PASSED",
+    "REJECTED_RULES",
+    "REJECTED_LLM",
+    "TAILORED",
+    "READY_FOR_REVIEW",
+    "FAILED",
+)
+
+PROTECTED_JOB_STATUSES = (
+    "SUBMITTED",
+    "SCREENING",
+    "INTERVIEWING",
+    "OFFER",
+    "REJECTED",
+    "GHOSTED",
+    "CLOSED_OR_SKIPPED",
+)
+
 ALLOWED_OVERRIDE_RULES = (
     "blocked",
     "preferred",
@@ -2978,6 +2997,185 @@ def update_job_lifecycle(
     detail = get_job_detail(int(job_db_id), db_path=db_path)
     assert detail is not None
     return detail
+
+
+def _resolve_jailed_tailored_path(
+    raw_path: Optional[str],
+    project_root: Path,
+    tailored_dir_resolved: Path,
+) -> Optional[Path]:
+    cleaned = (raw_path or "").strip()
+    if not cleaned:
+        return None
+    p = Path(cleaned)
+    resolved = (project_root / p).resolve() if not p.is_absolute() else p.resolve()
+    if not resolved.is_relative_to(tailored_dir_resolved) or resolved == tailored_dir_resolved:
+        return None
+    return resolved
+
+
+def reset_unsubmitted_jobs_for_reprocessing(
+    *,
+    db_path: Path | str = DEFAULT_DB_PATH,
+    queue_dir: Optional[Path | str] = None,
+    tailored_dir: Optional[Path | str] = None,
+    project_root: Path | str = PROJECT_ROOT,
+    csv_path: Optional[Path | str] = None,
+    note: str = "Resume bank updated; reset for reprocessing",
+) -> dict[str, int]:
+    """
+    Resets unsubmitted/in-flight jobs back to DISCOVERED so they get reprocessed
+    against an updated Resume Bank, leaving all protected lifecycle jobs untouched.
+    """
+    resolved_root = Path(project_root).resolve()
+    resolved_tailored_dir = (
+        Path(tailored_dir).resolve()
+        if tailored_dir is not None
+        else (resolved_root / "tailored_resumes").resolve()
+    )
+    resolved_queue_dir = (
+        Path(queue_dir).resolve()
+        if queue_dir is not None
+        else (resolved_root / "queue").resolve()
+    )
+    now = utc_now_iso()
+
+    reset_placeholders = ", ".join("?" for _ in RESETTABLE_JOB_STATUSES)
+    protected_placeholders = ", ".join("?" for _ in PROTECTED_JOB_STATUSES)
+
+    def _tx(conn: sqlite3.Connection) -> dict[str, Any]:
+        reset_rows = conn.execute(
+            f"""
+            SELECT id, status, tailored_pdf_path, tailored_tex_path
+              FROM jobs
+             WHERE status IN ({reset_placeholders})
+             ORDER BY id ASC
+            """,
+            RESETTABLE_JOB_STATUSES,
+        ).fetchall()
+
+        preserved_row = conn.execute(
+            f"SELECT COUNT(*) AS cnt FROM jobs WHERE status IN ({protected_placeholders})",
+            PROTECTED_JOB_STATUSES,
+        ).fetchone()
+        preserved_count = int(preserved_row["cnt"]) if preserved_row is not None else 0
+
+        keep_rows = conn.execute(
+            f"""
+            SELECT tailored_pdf_path, tailored_tex_path
+              FROM jobs
+             WHERE status NOT IN ({reset_placeholders})
+            """,
+            RESETTABLE_JOB_STATUSES,
+        ).fetchall()
+
+        reset_ids: list[int] = []
+        candidate_files: list[str] = []
+        for row in reset_rows:
+            jid = int(row["id"])
+            old_status = row["status"]
+            reset_ids.append(jid)
+            if row["tailored_pdf_path"]:
+                candidate_files.append(str(row["tailored_pdf_path"]))
+            if row["tailored_tex_path"]:
+                candidate_files.append(str(row["tailored_tex_path"]))
+
+            conn.execute(
+                """
+                UPDATE jobs
+                   SET status = 'DISCOVERED',
+                       fit_score = NULL,
+                       fit_reason = NULL,
+                       tailored_pdf_path = NULL,
+                       tailored_tex_path = NULL,
+                       attempt_error = NULL,
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (now, jid),
+            )
+            conn.execute(
+                """
+                INSERT INTO job_events (job_db_id, old_status, new_status, note, created_at)
+                VALUES (?, ?, 'DISCOVERED', ?, ?)
+                """,
+                (jid, old_status, note, now),
+            )
+
+        keep_files: list[str] = []
+        for row in keep_rows:
+            if row["tailored_pdf_path"]:
+                keep_files.append(str(row["tailored_pdf_path"]))
+            if row["tailored_tex_path"]:
+                keep_files.append(str(row["tailored_tex_path"]))
+
+        prefilter_rows = conn.execute(
+            "SELECT id FROM jobs WHERE status = 'PREFILTER_PASSED'"
+        ).fetchall()
+        prefilter_ids = {int(r["id"]) for r in prefilter_rows}
+
+        return {
+            "reset_ids": reset_ids,
+            "preserved_count": preserved_count,
+            "candidate_files": candidate_files,
+            "keep_files": keep_files,
+            "prefilter_ids": prefilter_ids,
+        }
+
+    tx_res = _run_write_transaction(db_path, _tx)
+
+    keep_resolved: set[Path] = set()
+    for raw in tx_res["keep_files"]:
+        resolved = _resolve_jailed_tailored_path(raw, resolved_root, resolved_tailored_dir)
+        if resolved is not None:
+            keep_resolved.add(resolved)
+
+    deleted_files = 0
+    seen_candidates: set[Path] = set()
+    for raw in tx_res["candidate_files"]:
+        resolved = _resolve_jailed_tailored_path(raw, resolved_root, resolved_tailored_dir)
+        if resolved is None or resolved in seen_candidates or resolved in keep_resolved:
+            continue
+        seen_candidates.add(resolved)
+        if resolved.is_file():
+            try:
+                resolved.unlink()
+                deleted_files += 1
+            except OSError:
+                pass
+
+    reset_id_set = set(tx_res["reset_ids"])
+    prefilter_ids = tx_res["prefilter_ids"]
+    if resolved_queue_dir.is_dir():
+        for jid in reset_id_set:
+            q_file = (resolved_queue_dir / f"job_{jid}.txt").resolve()
+            if q_file.is_relative_to(resolved_queue_dir) and q_file.is_file():
+                try:
+                    q_file.unlink()
+                except OSError:
+                    pass
+        for q_file in sorted(resolved_queue_dir.glob("job_*.txt")):
+            resolved_q = q_file.resolve()
+            if not resolved_q.is_relative_to(resolved_queue_dir):
+                continue
+            m = re.match(r"^job_(\d+)\.txt$", q_file.name, re.IGNORECASE)
+            if not m:
+                continue
+            qid = int(m.group(1))
+            if qid in reset_id_set or qid not in prefilter_ids:
+                try:
+                    resolved_q.unlink()
+                except OSError:
+                    pass
+
+    target_csv = _resolve_summary_csv_path(db_path, csv_path)
+    export_summary_csv(csv_path=target_csv, db_path=db_path)
+
+    return {
+        "reset_count": len(tx_res["reset_ids"]),
+        "preserved_count": tx_res["preserved_count"],
+        "deleted_files": deleted_files,
+    }
 
 
 def get_funnel_analytics(db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, Any]:

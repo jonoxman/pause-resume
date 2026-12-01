@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
 import re
+import shutil
+import tempfile
+import time
 from typing import Any, Iterable, Mapping, Optional, Sequence
 import yaml
 
@@ -1374,3 +1378,653 @@ def bank_to_structured_experience_and_education(bank: ResumeBank) -> dict[str, l
         for ed in bank.educations
     ]
     return {"experience": experiences, "education": educations}
+
+
+def build_all_selection(bank: ResumeBank) -> ResolvedSelection:
+    """Builds a selection containing every entry, bullet, coursework item, and skill in YAML order."""
+    selected_bullets: dict[str, list[str]] = {}
+    for exp in bank.experiences:
+        selected_bullets[exp.id] = [b.id for b in exp.bullets]
+    for proj in bank.projects:
+        selected_bullets[proj.id] = [b.id for b in proj.bullets]
+
+    selected_coursework: dict[str, list[str]] = {
+        ed.id: [cw.id for cw in ed.coursework] for ed in bank.educations
+    }
+
+    selected_skills_by_cat: dict[str, list[str]] = {c.id: [] for c in bank.skill_categories}
+    for sk in bank.skills:
+        selected_skills_by_cat.setdefault(sk.category, []).append(sk.id)
+
+    return ResolvedSelection(
+        experience_ids=[e.id for e in bank.experiences],
+        education_ids=[e.id for e in bank.educations],
+        project_ids=[p.id for p in bank.projects],
+        selected_bullets=selected_bullets,
+        selected_coursework=selected_coursework,
+        selected_skills_by_cat=selected_skills_by_cat,
+    )
+
+
+def validate_template_tex(template_text: str) -> None:
+    """Validates that custom template.tex is non-empty and contains required render markers."""
+    if not isinstance(template_text, str) or not template_text.strip():
+        raise ResumeBankValidationError("template.tex must be a non-empty LaTeX template.")
+    if "%%HEADER%%" not in template_text:
+        raise ResumeBankValidationError("template.tex must contain the '%%HEADER%%' placeholder.")
+    if "%%SECTIONS%%" not in template_text:
+        raise ResumeBankValidationError("template.tex must contain the '%%SECTIONS%%' placeholder.")
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent),
+        prefix=f".{path.stem}_",
+        suffix=".tmp",
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        for attempt in range(6):
+            try:
+                os.replace(tmp_path, path)
+                break
+            except PermissionError:
+                if attempt >= 5:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def _dump_yaml_str(data: Any) -> str:
+    return yaml.safe_dump(
+        data,
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+    )
+
+
+def _clean_opt_str_list(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        return raw  # let load_resume_bank raise schema error
+    return [str(item).strip() for item in raw if str(item).strip()]
+
+
+def _normalize_bullets_payload(raw_bullets: Any) -> Any:
+    if not isinstance(raw_bullets, list):
+        return raw_bullets
+    out: list[Any] = []
+    for item in raw_bullets:
+        if not isinstance(item, dict):
+            out.append(item)
+            continue
+        excl = item.get("exclusive_group")
+        if isinstance(excl, str) and not excl.strip():
+            excl = None
+        out.append(
+            {
+                "id": item.get("id"),
+                "text": item.get("text"),
+                "required": bool(item.get("required", False)) if isinstance(item.get("required", False), bool) else item.get("required"),
+                "exclusive_group": excl,
+                "skills": _clean_opt_str_list(item.get("skills")),
+                "tags": _clean_opt_str_list(item.get("tags")),
+            }
+        )
+    return out
+
+
+def _normalize_bank_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    raw_hdr = payload.get("header")
+    if isinstance(raw_hdr, Mapping):
+        raw_links = raw_hdr.get("links") or []
+        norm_links = [
+            {"label": ln.get("label"), "url": ln.get("url")} if isinstance(ln, Mapping) else ln
+            for ln in raw_links
+        ] if isinstance(raw_links, list) else raw_links
+        header_out: Any = {
+            "full_name": raw_hdr.get("full_name"),
+            "contact_items": _clean_opt_str_list(raw_hdr.get("contact_items")),
+            "links": norm_links,
+        }
+    else:
+        header_out = raw_hdr
+
+    out: dict[str, Any] = {
+        "schema_version": payload.get("schema_version", 1),
+        "text_format": payload.get("text_format", "latex"),
+        "header": header_out,
+        "section_order": payload.get("section_order"),
+        "section_titles": payload.get("section_titles"),
+        "selection_limits": payload.get("selection_limits"),
+    }
+    return out
+
+
+def _normalize_experience_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    raw_exps = payload.get("experiences")
+    if not isinstance(raw_exps, list):
+        return {"experiences": raw_exps}
+    exps_out: list[Any] = []
+    for item in raw_exps:
+        if not isinstance(item, Mapping):
+            exps_out.append(item)
+            continue
+        exps_out.append(
+            {
+                "id": item.get("id"),
+                "company": item.get("company"),
+                "title": item.get("title"),
+                "location": item.get("location", "") or "",
+                "start_date": item.get("start_date", "") or "",
+                "end_date": item.get("end_date", "") or "",
+                "dates": item.get("dates", "") or "",
+                "pinned": item.get("pinned", False),
+                "bullets": _normalize_bullets_payload(item.get("bullets")),
+            }
+        )
+    return {"experiences": exps_out}
+
+
+def _normalize_education_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    raw_edus = payload.get("educations")
+    if not isinstance(raw_edus, list):
+        return {"educations": raw_edus}
+    edus_out: list[Any] = []
+    for item in raw_edus:
+        if not isinstance(item, Mapping):
+            edus_out.append(item)
+            continue
+        raw_cw = item.get("coursework") or []
+        cw_out: Any
+        if isinstance(raw_cw, list):
+            cw_out = [
+                {
+                    "id": cw.get("id"),
+                    "name": cw.get("name"),
+                    "tags": _clean_opt_str_list(cw.get("tags")),
+                }
+                if isinstance(cw, Mapping)
+                else cw
+                for cw in raw_cw
+            ]
+        else:
+            cw_out = raw_cw
+        edus_out.append(
+            {
+                "id": item.get("id"),
+                "institution": item.get("institution"),
+                "degree": item.get("degree"),
+                "field": item.get("field", "") or "",
+                "graduation_date": item.get("graduation_date", "") or "",
+                "dates": item.get("dates", "") or "",
+                "location": item.get("location", "") or "",
+                "pinned": item.get("pinned", False),
+                "notes": _clean_opt_str_list(item.get("notes")),
+                "coursework": cw_out,
+            }
+        )
+    return {"educations": edus_out}
+
+
+def _normalize_skills_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    raw_rules = payload.get("rules")
+    rules_out: Any = (
+        {
+            "max_tier3_total": raw_rules.get("max_tier3_total", 2),
+            "prefer_substantiated": raw_rules.get("prefer_substantiated", True),
+        }
+        if isinstance(raw_rules, Mapping)
+        else raw_rules
+    )
+    raw_cats = payload.get("categories")
+    cats_out: Any = (
+        [
+            {"id": c.get("id"), "label": c.get("label")} if isinstance(c, Mapping) else c
+            for c in raw_cats
+        ]
+        if isinstance(raw_cats, list)
+        else raw_cats
+    )
+    raw_skills = payload.get("skills")
+    skills_out: Any
+    if isinstance(raw_skills, list):
+        skills_out = [
+            {
+                "id": sk.get("id"),
+                "name": sk.get("name"),
+                "category": sk.get("category"),
+                "tier": sk.get("tier", 2),
+                "always_include": sk.get("always_include", False),
+                "generic_fill": sk.get("generic_fill", False),
+                "aliases": _clean_opt_str_list(sk.get("aliases")),
+            }
+            if isinstance(sk, Mapping)
+            else sk
+            for sk in raw_skills
+        ]
+    else:
+        skills_out = raw_skills
+    return {"rules": rules_out, "categories": cats_out, "skills": skills_out}
+
+
+def _normalize_project_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    url_val = payload.get("url")
+    if isinstance(url_val, str) and not url_val.strip():
+        url_val = None
+    dates_val = payload.get("dates")
+    if isinstance(dates_val, str) and not dates_val.strip():
+        dates_val = None
+    return {
+        "id": payload.get("id"),
+        "name": payload.get("name"),
+        "url": url_val,
+        "dates": dates_val,
+        "pinned": payload.get("pinned", False),
+        "tags": _clean_opt_str_list(payload.get("tags")),
+        "skills": _clean_opt_str_list(payload.get("skills")),
+        "bullets": _normalize_bullets_payload(payload.get("bullets")),
+    }
+
+
+def sanitize_project_stem(raw_name: str) -> str:
+    """Validates and converts a project ID/name into a safe YAML filename stem."""
+    if not isinstance(raw_name, str) or not raw_name.strip():
+        raise ResumeBankValidationError("Project ID/name must be a non-empty string.")
+    cleaned = raw_name.strip()
+    if any(tok in cleaned for tok in ("/", "\\", "..", "\x00")) or cleaned.startswith("."):
+        raise ResumeBankValidationError(f"Invalid project identifier {raw_name!r}.")
+    stem = re.sub(r"[^a-z0-9_-]+", "_", cleaned.lower()).strip("_-")[:64]
+    if not stem:
+        raise ResumeBankValidationError(f"Project identifier {raw_name!r} produces empty filename.")
+    return stem
+
+
+def _find_project_file(bank_dir: Path, project_id: str) -> Path:
+    """Locates an existing project YAML inside `<bank_dir>/projects/` by ID or filename stem."""
+    if not isinstance(project_id, str) or not project_id.strip():
+        raise ResumeBankValidationError("Project identifier must not be empty.")
+    cleaned = project_id.strip()
+    if any(tok in cleaned for tok in ("/", "\\", "..", "\x00")) or cleaned.startswith("."):
+        raise ResumeBankValidationError(f"Invalid project identifier {project_id!r}.")
+
+    projects_dir = (bank_dir / "projects").resolve()
+    if not projects_dir.is_dir():
+        raise FileNotFoundError(f"Projects directory not found: {projects_dir}")
+
+    project_files = sorted(projects_dir.glob("*.yaml")) + sorted(projects_dir.glob("*.yml"))
+    for pfile in project_files:
+        resolved = pfile.resolve()
+        if not resolved.is_relative_to(projects_dir) or resolved == projects_dir:
+            continue
+        try:
+            raw = yaml.safe_load(resolved.read_text(encoding="utf-8"))
+        except yaml.YAMLError:
+            raw = None
+        if isinstance(raw, dict) and str(raw.get("id") or "").strip() == cleaned:
+            return resolved
+    for pfile in project_files:
+        resolved = pfile.resolve()
+        if not resolved.is_relative_to(projects_dir) or resolved == projects_dir:
+            continue
+        if resolved.stem == cleaned:
+            return resolved
+    raise FileNotFoundError(f"Project '{cleaned}' not found in {projects_dir}.")
+
+
+def _stage_and_validate_bank(
+    bank_dir: Path,
+    *,
+    overrides: Optional[Mapping[str, str]] = None,
+    deletions: Iterable[str] = (),
+) -> ResumeBank:
+    """Copies `bank_dir` to a temporary directory, applies pending edits, and validates the whole bank."""
+    resolved_bank = Path(bank_dir).resolve()
+    with tempfile.TemporaryDirectory(prefix="rb_stage_") as tmp_str:
+        stage_dir = Path(tmp_str) / "resume_bank"
+        if resolved_bank.is_dir():
+            shutil.copytree(resolved_bank, stage_dir)
+        else:
+            stage_dir.mkdir(parents=True, exist_ok=True)
+        (stage_dir / "projects").mkdir(parents=True, exist_ok=True)
+        stage_resolved = stage_dir.resolve()
+
+        for rel_del in deletions:
+            target = (stage_dir / rel_del).resolve()
+            if not target.is_relative_to(stage_resolved) or target == stage_resolved:
+                raise ResumeBankValidationError(f"Invalid staged deletion path: {rel_del!r}")
+            if target.is_file():
+                target.unlink()
+
+        for rel_path, content in (overrides or {}).items():
+            target = (stage_dir / rel_path).resolve()
+            if not target.is_relative_to(stage_resolved) or target == stage_resolved:
+                raise ResumeBankValidationError(f"Invalid staged override path: {rel_path!r}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+
+        return load_resume_bank(stage_dir, validate_latex=True)
+
+
+def serialize_bank_to_dict(bank: ResumeBank) -> dict[str, Any]:
+    """Converts a loaded `ResumeBank` into a JSON-serializable dictionary for dashboard APIs."""
+    projects_dir = bank.bank_dir / "projects"
+    id_to_filename: dict[str, str] = {}
+    if projects_dir.is_dir():
+        for pfile in sorted(projects_dir.glob("*.yaml")) + sorted(projects_dir.glob("*.yml")):
+            try:
+                raw = yaml.safe_load(pfile.read_text(encoding="utf-8"))
+            except yaml.YAMLError:
+                raw = None
+            if isinstance(raw, dict) and raw.get("id"):
+                id_to_filename[str(raw["id"]).strip()] = pfile.name
+
+    user_template = bank.bank_dir / "template.tex"
+    is_custom_template = user_template.is_file()
+    template_content = bank.template_path.read_text(encoding="utf-8") if bank.template_path.is_file() else ""
+
+    return {
+        "bank_dir": str(bank.bank_dir),
+        "bank": {
+            "schema_version": bank.schema_version,
+            "text_format": bank.text_format,
+            "header": {
+                "full_name": bank.header.full_name,
+                "contact_items": list(bank.header.contact_items),
+                "links": [{"label": ln.label, "url": ln.url} for ln in bank.header.links],
+            },
+            "section_order": list(bank.section_order),
+            "section_titles": dict(bank.section_titles),
+            "selection_limits": {
+                "max_experience_entries": bank.selection_limits.max_experience_entries,
+                "max_bullets_per_experience": bank.selection_limits.max_bullets_per_experience,
+                "max_projects": bank.selection_limits.max_projects,
+                "max_bullets_per_project": bank.selection_limits.max_bullets_per_project,
+                "max_skills_per_category": bank.selection_limits.max_skills_per_category,
+                "min_page_fill_ratio": bank.selection_limits.min_page_fill_ratio,
+            },
+        },
+        "experiences": [
+            {
+                "id": e.id,
+                "company": e.company,
+                "title": e.title,
+                "location": e.location,
+                "start_date": e.start_date,
+                "end_date": e.end_date,
+                "dates": e.dates,
+                "pinned": e.pinned,
+                "bullets": [
+                    {
+                        "id": b.id,
+                        "text": b.text,
+                        "required": b.required,
+                        "exclusive_group": b.exclusive_group,
+                        "skills": list(b.skills),
+                        "tags": list(b.tags),
+                    }
+                    for b in e.bullets
+                ],
+            }
+            for e in bank.experiences
+        ],
+        "educations": [
+            {
+                "id": ed.id,
+                "institution": ed.institution,
+                "degree": ed.degree,
+                "field": ed.field,
+                "graduation_date": ed.graduation_date,
+                "dates": ed.dates,
+                "location": ed.location,
+                "pinned": ed.pinned,
+                "notes": list(ed.notes),
+                "coursework": [
+                    {"id": cw.id, "name": cw.name, "tags": list(cw.tags)}
+                    for cw in ed.coursework
+                ],
+            }
+            for ed in bank.educations
+        ],
+        "skills": {
+            "rules": {
+                "max_tier3_total": bank.skills_rules.max_tier3_total,
+                "prefer_substantiated": bank.skills_rules.prefer_substantiated,
+            },
+            "categories": [
+                {"id": cat.id, "label": cat.label} for cat in bank.skill_categories
+            ],
+            "skills": [
+                {
+                    "id": sk.id,
+                    "name": sk.name,
+                    "category": sk.category,
+                    "tier": sk.tier,
+                    "always_include": sk.always_include,
+                    "generic_fill": sk.generic_fill,
+                    "aliases": list(sk.aliases),
+                }
+                for sk in bank.skills
+            ],
+        },
+        "projects": [
+            {
+                "id": p.id,
+                "name": p.name,
+                "url": p.url,
+                "dates": p.dates,
+                "pinned": p.pinned,
+                "tags": list(p.tags),
+                "skills": list(p.skills),
+                "filename": id_to_filename.get(p.id, f"{p.id}.yaml"),
+                "bullets": [
+                    {
+                        "id": b.id,
+                        "text": b.text,
+                        "required": b.required,
+                        "exclusive_group": b.exclusive_group,
+                        "skills": list(b.skills),
+                        "tags": list(b.tags),
+                    }
+                    for b in p.bullets
+                ],
+            }
+            for p in bank.projects
+        ],
+        "template": {
+            "is_custom": is_custom_template,
+            "content": template_content,
+        },
+    }
+
+
+def save_bank_yaml(bank_dir: Path, payload: Mapping[str, Any]) -> ResumeBank:
+    yaml_text = _dump_yaml_str(_normalize_bank_payload(payload))
+    _stage_and_validate_bank(bank_dir, overrides={"bank.yaml": yaml_text})
+    _atomic_write_text(Path(bank_dir) / "bank.yaml", yaml_text)
+    return load_resume_bank(bank_dir, validate_latex=True)
+
+
+def save_experience_yaml(bank_dir: Path, payload: Mapping[str, Any]) -> ResumeBank:
+    yaml_text = _dump_yaml_str(_normalize_experience_payload(payload))
+    _stage_and_validate_bank(bank_dir, overrides={"experience.yaml": yaml_text})
+    _atomic_write_text(Path(bank_dir) / "experience.yaml", yaml_text)
+    return load_resume_bank(bank_dir, validate_latex=True)
+
+
+def save_education_yaml(bank_dir: Path, payload: Mapping[str, Any]) -> ResumeBank:
+    yaml_text = _dump_yaml_str(_normalize_education_payload(payload))
+    _stage_and_validate_bank(bank_dir, overrides={"education.yaml": yaml_text})
+    _atomic_write_text(Path(bank_dir) / "education.yaml", yaml_text)
+    return load_resume_bank(bank_dir, validate_latex=True)
+
+
+def save_skills_yaml(bank_dir: Path, payload: Mapping[str, Any]) -> ResumeBank:
+    yaml_text = _dump_yaml_str(_normalize_skills_payload(payload))
+    _stage_and_validate_bank(bank_dir, overrides={"skills.yaml": yaml_text})
+    _atomic_write_text(Path(bank_dir) / "skills.yaml", yaml_text)
+    return load_resume_bank(bank_dir, validate_latex=True)
+
+
+def create_project_yaml(bank_dir: Path, payload: Mapping[str, Any]) -> tuple[ResumeBank, Path]:
+    resolved_bank = Path(bank_dir).resolve()
+    projects_dir = (resolved_bank / "projects").resolve()
+    projects_dir.mkdir(parents=True, exist_ok=True)
+
+    norm = _normalize_project_payload(payload)
+    raw_stem = str(norm.get("id") or norm.get("name") or "")
+    stem = sanitize_project_stem(raw_stem)
+    if stem.startswith("proj_") and len(stem) > 5:
+        stem = stem[5:]
+    candidate = (projects_dir / f"{stem}.yaml").resolve()
+    idx = 2
+    while candidate.exists():
+        candidate = (projects_dir / f"{stem}_{idx}.yaml").resolve()
+        idx += 1
+    if not candidate.is_relative_to(projects_dir) or candidate == projects_dir:
+        raise ResumeBankValidationError("Invalid project file destination.")
+
+    yaml_text = _dump_yaml_str(norm)
+    rel_path = f"projects/{candidate.name}"
+    _stage_and_validate_bank(resolved_bank, overrides={rel_path: yaml_text})
+    _atomic_write_text(candidate, yaml_text)
+    return load_resume_bank(resolved_bank, validate_latex=True), candidate
+
+
+def update_project_yaml(
+    bank_dir: Path,
+    project_id: str,
+    payload: Mapping[str, Any],
+) -> tuple[ResumeBank, Path]:
+    resolved_bank = Path(bank_dir).resolve()
+    existing_file = _find_project_file(resolved_bank, project_id)
+    norm = _normalize_project_payload(payload)
+    if not norm.get("id"):
+        norm["id"] = project_id
+    yaml_text = _dump_yaml_str(norm)
+    rel_path = f"projects/{existing_file.name}"
+    _stage_and_validate_bank(resolved_bank, overrides={rel_path: yaml_text})
+    _atomic_write_text(existing_file, yaml_text)
+    return load_resume_bank(resolved_bank, validate_latex=True), existing_file
+
+
+def delete_project_yaml(bank_dir: Path, project_id: str) -> ResumeBank:
+    resolved_bank = Path(bank_dir).resolve()
+    existing_file = _find_project_file(resolved_bank, project_id)
+    rel_path = f"projects/{existing_file.name}"
+    _stage_and_validate_bank(resolved_bank, deletions=(rel_path,))
+    existing_file.unlink()
+    return load_resume_bank(resolved_bank, validate_latex=True)
+
+
+def save_template_tex(bank_dir: Path, template_text: str) -> ResumeBank:
+    validate_template_tex(template_text)
+    resolved_bank = Path(bank_dir).resolve()
+    _stage_and_validate_bank(resolved_bank, overrides={"template.tex": template_text})
+    _atomic_write_text(resolved_bank / "template.tex", template_text)
+    return load_resume_bank(resolved_bank, validate_latex=True)
+
+
+def reset_template_tex(bank_dir: Path) -> ResumeBank:
+    resolved_bank = Path(bank_dir).resolve()
+    _stage_and_validate_bank(resolved_bank, deletions=("template.tex",))
+    user_tpl = resolved_bank / "template.tex"
+    if user_tpl.is_file():
+        user_tpl.unlink()
+    return load_resume_bank(resolved_bank, validate_latex=True)
+
+
+def preview_staged_bank(
+    bank_dir: Path,
+    *,
+    bank_payload: Optional[Mapping[str, Any]] = None,
+    experience_payload: Optional[Sequence[Mapping[str, Any]]] = None,
+    education_payload: Optional[Sequence[Mapping[str, Any]]] = None,
+    skills_payload: Optional[Mapping[str, Any]] = None,
+    project_payload: Optional[Mapping[str, Any]] = None,
+    project_target_id: Optional[str] = None,
+    template_tex: Optional[str] = None,
+    mode: str = "default",
+) -> str:
+    """
+    Stages `bank_dir` in a temporary directory with optional unsaved overrides,
+    validates schema and LaTeX syntax without mutating `bank_dir`, and returns
+    rendered LaTeX source for the requested preview mode ('default' or 'all').
+    """
+    clean_mode = (mode or "default").strip().lower()
+    if clean_mode not in ("default", "all"):
+        raise ResumeBankValidationError(f"Invalid preview mode {mode!r}. Allowed: ('default', 'all').")
+
+    resolved_bank = Path(bank_dir).resolve()
+    if not resolved_bank.is_dir():
+        raise FileNotFoundError(f"Resume bank directory not found: {resolved_bank}")
+
+    with tempfile.TemporaryDirectory(prefix="rb_preview_stage_") as tmp_str:
+        stage_dir = Path(tmp_str) / "resume_bank"
+        shutil.copytree(resolved_bank, stage_dir)
+        (stage_dir / "projects").mkdir(parents=True, exist_ok=True)
+
+        if bank_payload is not None:
+            (stage_dir / "bank.yaml").write_text(
+                _dump_yaml_str(_normalize_bank_payload(bank_payload)),
+                encoding="utf-8",
+            )
+        if experience_payload is not None:
+            (stage_dir / "experience.yaml").write_text(
+                _dump_yaml_str(_normalize_experience_payload({"experiences": list(experience_payload)})),
+                encoding="utf-8",
+            )
+        if education_payload is not None:
+            (stage_dir / "education.yaml").write_text(
+                _dump_yaml_str(_normalize_education_payload({"educations": list(education_payload)})),
+                encoding="utf-8",
+            )
+        if skills_payload is not None:
+            (stage_dir / "skills.yaml").write_text(
+                _dump_yaml_str(_normalize_skills_payload(skills_payload)),
+                encoding="utf-8",
+            )
+        if project_payload is not None:
+            norm_proj = _normalize_project_payload(project_payload)
+            target_file: Optional[Path] = None
+            if project_target_id and project_target_id.strip():
+                try:
+                    target_file = _find_project_file(stage_dir, project_target_id.strip())
+                except FileNotFoundError:
+                    target_file = None
+            if target_file is None:
+                raw_stem = str(norm_proj.get("id") or norm_proj.get("name") or "")
+                stem = sanitize_project_stem(raw_stem)
+                if stem.startswith("proj_") and len(stem) > 5:
+                    stem = stem[5:]
+                projects_dir = (stage_dir / "projects").resolve()
+                target_file = (projects_dir / f"{stem}.yaml").resolve()
+                idx = 2
+                while target_file.exists():
+                    target_file = (projects_dir / f"{stem}_{idx}.yaml").resolve()
+                    idx += 1
+            if not norm_proj.get("id") and project_target_id:
+                norm_proj["id"] = project_target_id.strip()
+            target_file.write_text(_dump_yaml_str(norm_proj), encoding="utf-8")
+
+        if template_tex is not None:
+            validate_template_tex(template_tex)
+            (stage_dir / "template.tex").write_text(template_tex, encoding="utf-8")
+
+        bank = load_resume_bank(stage_dir, validate_latex=True)
+        selection = (
+            build_all_selection(bank)
+            if clean_mode == "all"
+            else resolve_selection(bank, {})
+        )
+        return render_resume_tex(bank, selection)

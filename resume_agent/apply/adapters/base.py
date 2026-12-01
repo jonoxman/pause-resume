@@ -11,7 +11,6 @@ from resume_agent.apply.browser import (
     human_fill,
     save_error_screenshot,
     select_option_best_match,
-    upload_resume,
 )
 from resume_agent.apply.field_mapper import FieldDecision, FieldSpec, map_field
 

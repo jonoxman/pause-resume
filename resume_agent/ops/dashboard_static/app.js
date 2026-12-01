@@ -13,6 +13,10 @@
     pipelineRuns: [],
     digest: null,
     sort: "fit_desc",
+    resumeBank: null,
+    rbSelectedProjectIdx: 0,
+    rbPreviewUrl: null,
+    rbPreviewActive: false,
   };
 
   function el(id) {
@@ -32,14 +36,101 @@
     return null;
   }
 
+  const THEME_STORAGE_KEY = "resume_agent_theme";
+
+  function getSystemTheme() {
+    if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      return "dark";
+    }
+    return "light";
+  }
+
+  function applyTheme(theme, persist = false) {
+    const clean = theme === "dark" ? "dark" : "light";
+    if (persist) {
+      document.documentElement.dataset.theme = clean;
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, clean);
+      } catch (_) {}
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+    const btn = el("theme-toggle-btn");
+    if (btn) {
+      const effective = document.documentElement.dataset.theme || getSystemTheme();
+      btn.textContent = effective === "dark" ? "Light Mode" : "Dark Mode";
+      btn.setAttribute("aria-pressed", effective === "dark" ? "true" : "false");
+    }
+  }
+
+  function initTheme() {
+    let saved = null;
+    try {
+      saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    } catch (_) {
+      saved = null;
+    }
+    if (saved === "dark" || saved === "light") {
+      applyTheme(saved, true);
+    } else {
+      applyTheme(getSystemTheme(), false);
+    }
+    if (window.matchMedia) {
+      const mq = window.matchMedia("(prefers-color-scheme: dark)");
+      if (typeof mq.addEventListener === "function") {
+        mq.addEventListener("change", () => {
+          if (!document.documentElement.dataset.theme) {
+            applyTheme(getSystemTheme(), false);
+          }
+        });
+      }
+    }
+  }
+
+  function toggleTheme() {
+    const current = document.documentElement.dataset.theme || getSystemTheme();
+    const next = current === "dark" ? "light" : "dark";
+    applyTheme(next, true);
+  }
+
+  function formatApiDetail(detail) {
+    if (Array.isArray(detail)) {
+      return detail
+        .map((item) => {
+          if (item && typeof item === "object") {
+            const loc = Array.isArray(item.loc) ? item.loc.slice(1).join(".") : "";
+            return loc ? `${loc}: ${item.msg || JSON.stringify(item)}` : (item.msg || JSON.stringify(item));
+          }
+          return String(item);
+        })
+        .join("; ");
+    }
+    if (detail && typeof detail === "object") {
+      return detail.message || JSON.stringify(detail);
+    }
+    return detail ? String(detail) : "";
+  }
+
+  function dismissToast() {
+    const toast = el("toast");
+    if (!toast) return;
+    window.clearTimeout(showToast._timer);
+    toast.classList.add("hidden");
+  }
+
   function showToast(message, kind = "info") {
     const toast = el("toast");
-    toast.textContent = message;
+    const msgEl = el("toast-message");
+    if (msgEl) {
+      msgEl.textContent = message;
+    } else {
+      toast.textContent = message;
+    }
     toast.className = `toast ${kind === "error" ? "error" : kind === "success" ? "success" : ""}`;
     window.clearTimeout(showToast._timer);
     showToast._timer = window.setTimeout(() => {
       toast.classList.add("hidden");
-    }, 4500);
+    }, 5500);
   }
 
   async function apiFetch(url, options = {}) {
@@ -59,7 +150,7 @@
       payload = { detail: text };
     }
     if (!resp.ok) {
-      const msg = (payload && payload.detail) || `HTTP ${resp.status}`;
+      const msg = formatApiDetail(payload && payload.detail) || `HTTP ${resp.status}`;
       throw new Error(msg);
     }
     return payload;
@@ -659,7 +750,7 @@
       label.setAttribute("y", String(y + 21));
       label.setAttribute("font-size", "12");
       label.setAttribute("font-weight", "600");
-      label.setAttribute("fill", "#1f2328");
+      label.setAttribute("fill", "var(--text)");
       label.textContent = st.stage;
       svg.appendChild(label);
 
@@ -669,7 +760,7 @@
       track.setAttribute("width", String(maxBarWidth));
       track.setAttribute("height", "22");
       track.setAttribute("rx", "4");
-      track.setAttribute("fill", "#eef1f5");
+      track.setAttribute("fill", "var(--badge-neutral-bg)");
       svg.appendChild(track);
 
       if (barWidth > 0) {
@@ -687,7 +778,7 @@
       metrics.setAttribute("x", String(barX + maxBarWidth + 14));
       metrics.setAttribute("y", String(y + 21));
       metrics.setAttribute("font-size", "12");
-      metrics.setAttribute("fill", "#1f2328");
+      metrics.setAttribute("fill", "var(--text)");
       const convText =
         idx === 0
           ? `${count} (100% of funnel)`
@@ -1342,6 +1433,1213 @@
     await Promise.all([loadOverrides(), loadPipelineRuns(), loadLatestDigest()]);
   }
 
+  function splitCsvList(raw) {
+    if (!raw || typeof raw !== "string") return [];
+    return raw.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+
+  function joinCsvList(arr) {
+    return Array.isArray(arr) ? arr.join(", ") : "";
+  }
+
+  function activateResumeBankSubtab(subtab) {
+    document.querySelectorAll(".rb-subtab-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.rbSubtab === subtab);
+    });
+    document.querySelectorAll(".rb-subpanel").forEach((p) => {
+      p.classList.toggle("active", p.id === `rb-panel-${subtab}`);
+    });
+  }
+
+  function showRbResetFeedback(actionLabel, data) {
+    const resetCount = Number(data?.reset_count ?? 0);
+    const preservedCount = Number(data?.preserved_count ?? 0);
+    const msg = `${actionLabel} Reset ${resetCount} unsubmitted job(s) to DISCOVERED (${preservedCount} protected job(s) preserved).`;
+    const banner = el("rb-status-banner");
+    const bannerText = el("rb-status-banner-text");
+    if (bannerText) {
+      bannerText.textContent = msg;
+    } else {
+      banner.textContent = msg;
+    }
+    banner.classList.remove("hidden");
+    showToast(msg, "success");
+  }
+
+  function syncRbHeaderFromDom() {
+    if (!state.resumeBank) return null;
+    const bank = state.resumeBank.bank;
+    bank.header.full_name = el("rb-full-name").value;
+    bank.selection_limits = {
+      max_experience_entries: Number(el("rb-limit-exp").value),
+      max_bullets_per_experience: Number(el("rb-limit-exp-bullets").value),
+      max_projects: Number(el("rb-limit-proj").value),
+      max_bullets_per_project: Number(el("rb-limit-proj-bullets").value),
+      max_skills_per_category: Number(el("rb-limit-skills").value),
+      min_page_fill_ratio: Number(el("rb-limit-fill").value),
+    };
+    return bank;
+  }
+
+  function syncRbSkillsRulesFromDom() {
+    if (!state.resumeBank) return null;
+    state.resumeBank.skills.rules = {
+      max_tier3_total: Number(el("rb-skills-max-tier3").value),
+      prefer_substantiated: el("rb-skills-prefer-substantiated").checked,
+    };
+    return state.resumeBank.skills;
+  }
+
+  function renderRbBulletCards(container, bullets, onMutate) {
+    container.innerHTML = "";
+    bullets.forEach((b, idx) => {
+      const card = document.createElement("div");
+      card.className = "rb-bullet-card";
+
+      const rowTop = document.createElement("div");
+      rowTop.className = "rb-row";
+
+      const idIn = document.createElement("input");
+      idIn.type = "text";
+      idIn.placeholder = "Bullet ID (e.g. exp_role_b1)";
+      idIn.value = b.id || "";
+      idIn.className = "mono rb-row-grow";
+      idIn.addEventListener("input", () => {
+        b.id = idIn.value;
+      });
+      rowTop.appendChild(idIn);
+
+      const reqLbl = document.createElement("label");
+      reqLbl.className = "rb-checkbox-label";
+      const reqCb = document.createElement("input");
+      reqCb.type = "checkbox";
+      reqCb.checked = Boolean(b.required);
+      reqCb.addEventListener("change", () => {
+        b.required = reqCb.checked;
+      });
+      reqLbl.appendChild(reqCb);
+      const reqTxt = document.createElement("span");
+      reqTxt.textContent = "Required";
+      reqLbl.appendChild(reqTxt);
+      rowTop.appendChild(reqLbl);
+
+      const upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "btn btn-secondary btn-sm";
+      upBtn.textContent = "Up";
+      upBtn.disabled = idx === 0;
+      upBtn.addEventListener("click", () => {
+        const tmp = bullets[idx - 1];
+        bullets[idx - 1] = bullets[idx];
+        bullets[idx] = tmp;
+        onMutate();
+      });
+      rowTop.appendChild(upBtn);
+
+      const downBtn = document.createElement("button");
+      downBtn.type = "button";
+      downBtn.className = "btn btn-secondary btn-sm";
+      downBtn.textContent = "Down";
+      downBtn.disabled = idx === bullets.length - 1;
+      downBtn.addEventListener("click", () => {
+        const tmp = bullets[idx + 1];
+        bullets[idx + 1] = bullets[idx];
+        bullets[idx] = tmp;
+        onMutate();
+      });
+      rowTop.appendChild(downBtn);
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-danger btn-sm";
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", () => {
+        bullets.splice(idx, 1);
+        onMutate();
+      });
+      rowTop.appendChild(delBtn);
+      card.appendChild(rowTop);
+
+      const textIn = document.createElement("textarea");
+      textIn.rows = 2;
+      textIn.placeholder = "LaTeX bullet text (escape %, &, _, # as \\%, \\&, \\_, \\#)...";
+      textIn.value = b.text || "";
+      textIn.addEventListener("input", () => {
+        b.text = textIn.value;
+      });
+      card.appendChild(textIn);
+
+      const rowMeta = document.createElement("div");
+      rowMeta.className = "rb-row";
+
+      const exclIn = document.createElement("input");
+      exclIn.type = "text";
+      exclIn.placeholder = "exclusive_group (optional)";
+      exclIn.value = b.exclusive_group || "";
+      exclIn.className = "rb-row-grow";
+      exclIn.addEventListener("input", () => {
+        b.exclusive_group = exclIn.value.trim() || null;
+      });
+      rowMeta.appendChild(exclIn);
+
+      const skillsIn = document.createElement("input");
+      skillsIn.type = "text";
+      skillsIn.placeholder = "skills (comma-separated IDs)";
+      skillsIn.value = joinCsvList(b.skills);
+      skillsIn.className = "rb-row-grow";
+      skillsIn.addEventListener("input", () => {
+        b.skills = splitCsvList(skillsIn.value);
+      });
+      rowMeta.appendChild(skillsIn);
+
+      const tagsIn = document.createElement("input");
+      tagsIn.type = "text";
+      tagsIn.placeholder = "tags (comma-separated)";
+      tagsIn.value = joinCsvList(b.tags);
+      tagsIn.className = "rb-row-grow";
+      tagsIn.addEventListener("input", () => {
+        b.tags = splitCsvList(tagsIn.value);
+      });
+      rowMeta.appendChild(tagsIn);
+
+      card.appendChild(rowMeta);
+      container.appendChild(card);
+    });
+  }
+
+  function renderRbHeaderSection() {
+    const rb = state.resumeBank;
+    if (!rb) return;
+    const bank = rb.bank;
+    const hdr = bank.header;
+
+    el("rb-full-name").value = hdr.full_name || "";
+
+    const contactsWrap = el("rb-contact-items-list");
+    contactsWrap.innerHTML = "";
+    (hdr.contact_items || []).forEach((item, idx) => {
+      const row = document.createElement("div");
+      row.className = "rb-row";
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "rb-row-grow";
+      inp.value = item;
+      inp.addEventListener("input", () => {
+        hdr.contact_items[idx] = inp.value;
+      });
+      row.appendChild(inp);
+
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn btn-danger btn-sm";
+      del.textContent = "Remove";
+      del.addEventListener("click", () => {
+        hdr.contact_items.splice(idx, 1);
+        renderRbHeaderSection();
+      });
+      row.appendChild(del);
+      contactsWrap.appendChild(row);
+    });
+
+    const linksWrap = el("rb-links-list");
+    linksWrap.innerHTML = "";
+    (hdr.links || []).forEach((ln, idx) => {
+      const row = document.createElement("div");
+      row.className = "rb-row";
+
+      const lblIn = document.createElement("input");
+      lblIn.type = "text";
+      lblIn.placeholder = "Label (e.g. GitHub)";
+      lblIn.value = ln.label || "";
+      lblIn.addEventListener("input", () => {
+        ln.label = lblIn.value;
+      });
+      row.appendChild(lblIn);
+
+      const urlIn = document.createElement("input");
+      urlIn.type = "text";
+      urlIn.placeholder = "https://...";
+      urlIn.className = "rb-row-grow";
+      urlIn.value = ln.url || "";
+      urlIn.addEventListener("input", () => {
+        ln.url = urlIn.value;
+      });
+      row.appendChild(urlIn);
+
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn btn-danger btn-sm";
+      del.textContent = "Remove";
+      del.addEventListener("click", () => {
+        hdr.links.splice(idx, 1);
+        renderRbHeaderSection();
+      });
+      row.appendChild(del);
+      linksWrap.appendChild(row);
+    });
+
+    const secWrap = el("rb-section-order-list");
+    secWrap.innerHTML = "";
+    const order = bank.section_order || [];
+    const titles = bank.section_titles || {};
+    order.forEach((secKey, idx) => {
+      const row = document.createElement("div");
+      row.className = "rb-row";
+
+      const badge = document.createElement("span");
+      badge.className = "badge badge-neutral mono";
+      badge.textContent = secKey;
+      row.appendChild(badge);
+
+      const titleIn = document.createElement("input");
+      titleIn.type = "text";
+      titleIn.className = "rb-row-grow";
+      titleIn.value = titles[secKey] || secKey;
+      titleIn.addEventListener("input", () => {
+        titles[secKey] = titleIn.value;
+      });
+      row.appendChild(titleIn);
+
+      const upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "btn btn-secondary btn-sm";
+      upBtn.textContent = "Up";
+      upBtn.disabled = idx === 0;
+      upBtn.addEventListener("click", () => {
+        const tmp = order[idx - 1];
+        order[idx - 1] = order[idx];
+        order[idx] = tmp;
+        renderRbHeaderSection();
+      });
+      row.appendChild(upBtn);
+
+      const downBtn = document.createElement("button");
+      downBtn.type = "button";
+      downBtn.className = "btn btn-secondary btn-sm";
+      downBtn.textContent = "Down";
+      downBtn.disabled = idx === order.length - 1;
+      downBtn.addEventListener("click", () => {
+        const tmp = order[idx + 1];
+        order[idx + 1] = order[idx];
+        order[idx] = tmp;
+        renderRbHeaderSection();
+      });
+      row.appendChild(downBtn);
+      secWrap.appendChild(row);
+    });
+
+    const lim = bank.selection_limits || {};
+    el("rb-limit-exp").value = String(lim.max_experience_entries ?? 3);
+    el("rb-limit-exp-bullets").value = String(lim.max_bullets_per_experience ?? 4);
+    el("rb-limit-proj").value = String(lim.max_projects ?? 2);
+    el("rb-limit-proj-bullets").value = String(lim.max_bullets_per_project ?? 3);
+    el("rb-limit-skills").value = String(lim.max_skills_per_category ?? 10);
+    el("rb-limit-fill").value = String(lim.min_page_fill_ratio ?? 0.9);
+  }
+
+  function renderRbExperienceSection() {
+    const rb = state.resumeBank;
+    if (!rb) return;
+    const wrap = el("rb-experience-list");
+    wrap.innerHTML = "";
+    const exps = rb.experiences || [];
+    if (!exps.length) {
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.textContent = "No experience roles yet. Click '+ Add Role' to add one.";
+      wrap.appendChild(p);
+      return;
+    }
+
+    exps.forEach((exp, idx) => {
+      const card = document.createElement("div");
+      card.className = "rb-entry-card";
+
+      const head = document.createElement("div");
+      head.className = "rb-row";
+
+      const idIn = document.createElement("input");
+      idIn.type = "text";
+      idIn.placeholder = "Role ID";
+      idIn.className = "mono";
+      idIn.value = exp.id || "";
+      idIn.addEventListener("input", () => {
+        exp.id = idIn.value;
+      });
+      head.appendChild(idIn);
+
+      const compIn = document.createElement("input");
+      compIn.type = "text";
+      compIn.placeholder = "Company";
+      compIn.className = "rb-row-grow";
+      compIn.value = exp.company || "";
+      compIn.addEventListener("input", () => {
+        exp.company = compIn.value;
+      });
+      head.appendChild(compIn);
+
+      const pinLbl = document.createElement("label");
+      pinLbl.className = "rb-checkbox-label";
+      const pinCb = document.createElement("input");
+      pinCb.type = "checkbox";
+      pinCb.checked = Boolean(exp.pinned);
+      pinCb.addEventListener("change", () => {
+        exp.pinned = pinCb.checked;
+      });
+      pinLbl.appendChild(pinCb);
+      const pinTxt = document.createElement("span");
+      pinTxt.textContent = "Pinned";
+      pinLbl.appendChild(pinTxt);
+      head.appendChild(pinLbl);
+
+      const upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "btn btn-secondary btn-sm";
+      upBtn.textContent = "Up";
+      upBtn.disabled = idx === 0;
+      upBtn.addEventListener("click", () => {
+        const tmp = exps[idx - 1];
+        exps[idx - 1] = exps[idx];
+        exps[idx] = tmp;
+        renderRbExperienceSection();
+      });
+      head.appendChild(upBtn);
+
+      const downBtn = document.createElement("button");
+      downBtn.type = "button";
+      downBtn.className = "btn btn-secondary btn-sm";
+      downBtn.textContent = "Down";
+      downBtn.disabled = idx === exps.length - 1;
+      downBtn.addEventListener("click", () => {
+        const tmp = exps[idx + 1];
+        exps[idx + 1] = exps[idx];
+        exps[idx] = tmp;
+        renderRbExperienceSection();
+      });
+      head.appendChild(downBtn);
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-danger btn-sm";
+      delBtn.textContent = "Remove Role";
+      delBtn.addEventListener("click", () => {
+        exps.splice(idx, 1);
+        renderRbExperienceSection();
+      });
+      head.appendChild(delBtn);
+      card.appendChild(head);
+
+      const row2 = document.createElement("div");
+      row2.className = "rb-row";
+      const fields = [
+        ["title", "Job Title", "rb-row-grow"],
+        ["location", "Location", ""],
+        ["dates", "Display Dates (e.g. May 2025 -- Aug 2025)", "rb-row-grow"],
+        ["start_date", "Start (YYYY-MM)", ""],
+        ["end_date", "End (YYYY-MM)", ""],
+      ];
+      for (const [key, ph, cls] of fields) {
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.placeholder = ph;
+        if (cls) inp.className = cls;
+        inp.value = exp[key] || "";
+        inp.addEventListener("input", () => {
+          exp[key] = inp.value;
+        });
+        row2.appendChild(inp);
+      }
+      card.appendChild(row2);
+
+      const bHead = document.createElement("div");
+      bHead.className = "section-row";
+      const bTitle = document.createElement("strong");
+      bTitle.textContent = `Bullets (${(exp.bullets || []).length})`;
+      bHead.appendChild(bTitle);
+      const addB = document.createElement("button");
+      addB.type = "button";
+      addB.className = "btn btn-secondary btn-sm";
+      addB.textContent = "+ Add Bullet";
+      addB.addEventListener("click", () => {
+        exp.bullets = exp.bullets || [];
+        const n = exp.bullets.length + 1;
+        exp.bullets.push({
+          id: `${exp.id || "exp"}_b${n}_${Date.now().toString().slice(-4)}`,
+          text: "",
+          required: false,
+          exclusive_group: null,
+          skills: [],
+          tags: [],
+        });
+        renderRbExperienceSection();
+      });
+      bHead.appendChild(addB);
+      card.appendChild(bHead);
+
+      const bulletsWrap = document.createElement("div");
+      bulletsWrap.className = "rb-stack";
+      exp.bullets = exp.bullets || [];
+      renderRbBulletCards(bulletsWrap, exp.bullets, renderRbExperienceSection);
+      card.appendChild(bulletsWrap);
+
+      wrap.appendChild(card);
+    });
+  }
+
+  function renderRbEducationSection() {
+    const rb = state.resumeBank;
+    if (!rb) return;
+    const wrap = el("rb-education-list");
+    wrap.innerHTML = "";
+    const edus = rb.educations || [];
+    if (!edus.length) {
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.textContent = "No education entries yet.";
+      wrap.appendChild(p);
+      return;
+    }
+
+    edus.forEach((ed, idx) => {
+      const card = document.createElement("div");
+      card.className = "rb-entry-card";
+
+      const head = document.createElement("div");
+      head.className = "rb-row";
+      const idIn = document.createElement("input");
+      idIn.type = "text";
+      idIn.placeholder = "Education ID";
+      idIn.className = "mono";
+      idIn.value = ed.id || "";
+      idIn.addEventListener("input", () => {
+        ed.id = idIn.value;
+      });
+      head.appendChild(idIn);
+
+      const instIn = document.createElement("input");
+      instIn.type = "text";
+      instIn.placeholder = "Institution";
+      instIn.className = "rb-row-grow";
+      instIn.value = ed.institution || "";
+      instIn.addEventListener("input", () => {
+        ed.institution = instIn.value;
+      });
+      head.appendChild(instIn);
+
+      const pinLbl = document.createElement("label");
+      pinLbl.className = "rb-checkbox-label";
+      const pinCb = document.createElement("input");
+      pinCb.type = "checkbox";
+      pinCb.checked = Boolean(ed.pinned);
+      pinCb.addEventListener("change", () => {
+        ed.pinned = pinCb.checked;
+      });
+      pinLbl.appendChild(pinCb);
+      const pinTxt = document.createElement("span");
+      pinTxt.textContent = "Pinned";
+      pinLbl.appendChild(pinTxt);
+      head.appendChild(pinLbl);
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-danger btn-sm";
+      delBtn.textContent = "Remove";
+      delBtn.addEventListener("click", () => {
+        edus.splice(idx, 1);
+        renderRbEducationSection();
+      });
+      head.appendChild(delBtn);
+      card.appendChild(head);
+
+      const row2 = document.createElement("div");
+      row2.className = "rb-row";
+      for (const [key, ph, cls] of [
+        ["degree", "Degree", "rb-row-grow"],
+        ["field", "Field of Study", "rb-row-grow"],
+        ["dates", "Display Dates", ""],
+        ["graduation_date", "Graduation (YYYY-MM)", ""],
+        ["location", "Location", ""],
+      ]) {
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.placeholder = ph;
+        if (cls) inp.className = cls;
+        inp.value = ed[key] || "";
+        inp.addEventListener("input", () => {
+          ed[key] = inp.value;
+        });
+        row2.appendChild(inp);
+      }
+      card.appendChild(row2);
+
+      const notesGroup = document.createElement("div");
+      notesGroup.className = "filter-group";
+      const notesLbl = document.createElement("label");
+      notesLbl.textContent = "Notes (one per line, e.g. GPA: 3.85/4.00)";
+      const notesArea = document.createElement("textarea");
+      notesArea.rows = 2;
+      notesArea.value = (ed.notes || []).join("\n");
+      notesArea.addEventListener("input", () => {
+        ed.notes = notesArea.value.split("\n").map((s) => s.trim()).filter(Boolean);
+      });
+      notesGroup.appendChild(notesLbl);
+      notesGroup.appendChild(notesArea);
+      card.appendChild(notesGroup);
+
+      const cwHead = document.createElement("div");
+      cwHead.className = "section-row";
+      const cwTitle = document.createElement("strong");
+      cwTitle.textContent = `Coursework (${(ed.coursework || []).length})`;
+      cwHead.appendChild(cwTitle);
+      const addCw = document.createElement("button");
+      addCw.type = "button";
+      addCw.className = "btn btn-secondary btn-sm";
+      addCw.textContent = "+ Add Coursework";
+      addCw.addEventListener("click", () => {
+        ed.coursework = ed.coursework || [];
+        ed.coursework.push({
+          id: `cw_${ed.coursework.length + 1}_${Date.now().toString().slice(-4)}`,
+          name: "",
+          tags: [],
+        });
+        renderRbEducationSection();
+      });
+      cwHead.appendChild(addCw);
+      card.appendChild(cwHead);
+
+      const cwWrap = document.createElement("div");
+      cwWrap.className = "rb-stack";
+      (ed.coursework || []).forEach((cw, cwIdx) => {
+        const crow = document.createElement("div");
+        crow.className = "rb-row";
+
+        const cidIn = document.createElement("input");
+        cidIn.type = "text";
+        cidIn.placeholder = "ID";
+        cidIn.className = "mono";
+        cidIn.value = cw.id || "";
+        cidIn.addEventListener("input", () => {
+          cw.id = cidIn.value;
+        });
+        crow.appendChild(cidIn);
+
+        const cnameIn = document.createElement("input");
+        cnameIn.type = "text";
+        cnameIn.placeholder = "Course Name";
+        cnameIn.className = "rb-row-grow";
+        cnameIn.value = cw.name || "";
+        cnameIn.addEventListener("input", () => {
+          cw.name = cnameIn.value;
+        });
+        crow.appendChild(cnameIn);
+
+        const ctagsIn = document.createElement("input");
+        ctagsIn.type = "text";
+        ctagsIn.placeholder = "tags (comma-separated)";
+        ctagsIn.value = joinCsvList(cw.tags);
+        ctagsIn.addEventListener("input", () => {
+          cw.tags = splitCsvList(ctagsIn.value);
+        });
+        crow.appendChild(ctagsIn);
+
+        const cdel = document.createElement("button");
+        cdel.type = "button";
+        cdel.className = "btn btn-danger btn-sm";
+        cdel.textContent = "Remove";
+        cdel.addEventListener("click", () => {
+          ed.coursework.splice(cwIdx, 1);
+          renderRbEducationSection();
+        });
+        crow.appendChild(cdel);
+        cwWrap.appendChild(crow);
+      });
+      card.appendChild(cwWrap);
+
+      wrap.appendChild(card);
+    });
+  }
+
+  function renderRbSkillsSection() {
+    const rb = state.resumeBank;
+    if (!rb) return;
+    const skData = rb.skills;
+    el("rb-skills-max-tier3").value = String(skData.rules?.max_tier3_total ?? 2);
+    el("rb-skills-prefer-substantiated").checked = Boolean(skData.rules?.prefer_substantiated ?? true);
+
+    const catWrap = el("rb-skill-categories-list");
+    catWrap.innerHTML = "";
+    (skData.categories || []).forEach((cat, idx) => {
+      const row = document.createElement("div");
+      row.className = "rb-row";
+
+      const idIn = document.createElement("input");
+      idIn.type = "text";
+      idIn.placeholder = "Category ID";
+      idIn.className = "mono";
+      idIn.value = cat.id || "";
+      idIn.addEventListener("input", () => {
+        cat.id = idIn.value;
+      });
+      row.appendChild(idIn);
+
+      const lblIn = document.createElement("input");
+      lblIn.type = "text";
+      lblIn.placeholder = "Display Label (e.g. AI \\& ML)";
+      lblIn.className = "rb-row-grow";
+      lblIn.value = cat.label || "";
+      lblIn.addEventListener("input", () => {
+        cat.label = lblIn.value;
+      });
+      row.appendChild(lblIn);
+
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn btn-danger btn-sm";
+      del.textContent = "Remove";
+      del.addEventListener("click", () => {
+        skData.categories.splice(idx, 1);
+        renderRbSkillsSection();
+      });
+      row.appendChild(del);
+      catWrap.appendChild(row);
+    });
+
+    const skillsWrap = el("rb-skills-list");
+    skillsWrap.innerHTML = "";
+    const catIndexMap = new Map();
+    (skData.categories || []).forEach((cat, idx) => {
+      catIndexMap.set(cat.id, idx % 6);
+    });
+    const catLabelMap = new Map();
+    (skData.categories || []).forEach((cat) => {
+      catLabelMap.set(cat.id, cat.label || cat.id);
+    });
+
+    (skData.skills || []).forEach((sk, idx) => {
+      const row = document.createElement("div");
+      const tierVal = Number(sk.tier ?? 2);
+      const catIdx = catIndexMap.get(sk.category) ?? 0;
+      row.className = "rb-bullet-card rb-skill-card";
+      row.dataset.tier = String(tierVal);
+      row.dataset.catIdx = String(catIdx);
+
+      const r1 = document.createElement("div");
+      r1.className = "rb-row";
+
+      const catPill = document.createElement("span");
+      catPill.className = "rb-cat-pill";
+      catPill.dataset.catIdx = String(catIdx);
+      catPill.textContent = catLabelMap.get(sk.category) || sk.category || "Category";
+      r1.appendChild(catPill);
+
+      const idIn = document.createElement("input");
+      idIn.type = "text";
+      idIn.placeholder = "Skill ID";
+      idIn.className = "mono";
+      idIn.value = sk.id || "";
+      idIn.addEventListener("input", () => {
+        sk.id = idIn.value;
+      });
+      r1.appendChild(idIn);
+
+      const nameIn = document.createElement("input");
+      nameIn.type = "text";
+      nameIn.placeholder = "Skill Name";
+      nameIn.className = "rb-row-grow";
+      nameIn.value = sk.name || "";
+      nameIn.addEventListener("input", () => {
+        sk.name = nameIn.value;
+      });
+      r1.appendChild(nameIn);
+
+      const catSel = document.createElement("select");
+      for (const cat of skData.categories || []) {
+        const opt = document.createElement("option");
+        opt.value = cat.id;
+        opt.textContent = cat.id;
+        catSel.appendChild(opt);
+      }
+      catSel.value = sk.category || (skData.categories?.[0]?.id ?? "");
+      catSel.addEventListener("change", () => {
+        sk.category = catSel.value;
+        const nextCatIdx = catIndexMap.get(sk.category) ?? 0;
+        row.dataset.catIdx = String(nextCatIdx);
+        catPill.dataset.catIdx = String(nextCatIdx);
+        catPill.textContent = catLabelMap.get(sk.category) || sk.category;
+      });
+      r1.appendChild(catSel);
+
+      const tierSel = document.createElement("select");
+      for (const t of [1, 2, 3]) {
+        const opt = document.createElement("option");
+        opt.value = String(t);
+        opt.textContent = `Tier ${t}`;
+        tierSel.appendChild(opt);
+      }
+      tierSel.value = String(tierVal);
+      tierSel.addEventListener("change", () => {
+        sk.tier = Number(tierSel.value);
+        row.dataset.tier = String(sk.tier);
+      });
+      r1.appendChild(tierSel);
+
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn btn-danger btn-sm";
+      del.textContent = "Delete";
+      del.addEventListener("click", () => {
+        skData.skills.splice(idx, 1);
+        renderRbSkillsSection();
+      });
+      r1.appendChild(del);
+      row.appendChild(r1);
+
+      const r2 = document.createElement("div");
+      r2.className = "rb-row";
+
+      const alwLbl = document.createElement("label");
+      alwLbl.className = "rb-checkbox-label";
+      const alwCb = document.createElement("input");
+      alwCb.type = "checkbox";
+      alwCb.checked = Boolean(sk.always_include);
+      alwCb.addEventListener("change", () => {
+        sk.always_include = alwCb.checked;
+      });
+      alwLbl.appendChild(alwCb);
+      const alwTxt = document.createElement("span");
+      alwTxt.textContent = "always_include";
+      alwLbl.appendChild(alwTxt);
+      r2.appendChild(alwLbl);
+
+      const genLbl = document.createElement("label");
+      genLbl.className = "rb-checkbox-label";
+      const genCb = document.createElement("input");
+      genCb.type = "checkbox";
+      genCb.checked = Boolean(sk.generic_fill);
+      genCb.addEventListener("change", () => {
+        sk.generic_fill = genCb.checked;
+      });
+      genLbl.appendChild(genCb);
+      const genTxt = document.createElement("span");
+      genTxt.textContent = "generic_fill";
+      genLbl.appendChild(genTxt);
+      r2.appendChild(genLbl);
+
+      const aliasIn = document.createElement("input");
+      aliasIn.type = "text";
+      aliasIn.placeholder = "aliases (comma-separated)";
+      aliasIn.className = "rb-row-grow";
+      aliasIn.value = joinCsvList(sk.aliases);
+      aliasIn.addEventListener("input", () => {
+        sk.aliases = splitCsvList(aliasIn.value);
+      });
+      r2.appendChild(aliasIn);
+
+      row.appendChild(r2);
+      skillsWrap.appendChild(row);
+    });
+  }
+
+  function renderRbProjectsSection() {
+    const rb = state.resumeBank;
+    if (!rb) return;
+    const sidebar = el("rb-projects-sidebar");
+    const editor = el("rb-project-editor");
+    sidebar.innerHTML = "";
+    editor.innerHTML = "";
+
+    const projects = rb.projects || [];
+    if (!projects.length) {
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.textContent = "No projects yet. Click '+ New Project' to create one.";
+      editor.appendChild(p);
+      return;
+    }
+
+    if (state.rbSelectedProjectIdx >= projects.length || state.rbSelectedProjectIdx < 0) {
+      state.rbSelectedProjectIdx = 0;
+    }
+
+    projects.forEach((proj, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `rb-project-tab${idx === state.rbSelectedProjectIdx ? " active" : ""}`;
+
+      const nameEl = document.createElement("strong");
+      nameEl.className = "rb-project-tab-title";
+      nameEl.textContent = proj.name || proj.id || "Untitled";
+      btn.appendChild(nameEl);
+
+      const statusBadge = document.createElement("span");
+      statusBadge.className = proj.pinned ? "badge badge-accent" : "badge badge-neutral";
+      statusBadge.textContent = proj.pinned ? "Pinned" : "Pool";
+      btn.appendChild(statusBadge);
+
+      btn.addEventListener("click", () => {
+        state.rbSelectedProjectIdx = idx;
+        renderRbProjectsSection();
+      });
+      sidebar.appendChild(btn);
+    });
+
+    const proj = projects[state.rbSelectedProjectIdx];
+    const isNew = Boolean(proj._isNew);
+
+    const actions = document.createElement("div");
+    actions.className = "rb-project-top-actions";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.id = "rb-save-project-btn";
+    saveBtn.className = "btn btn-primary btn-sm";
+    saveBtn.textContent = isNew ? "Create Project File" : "Save Project";
+    saveBtn.addEventListener("click", async () => {
+      saveBtn.disabled = true;
+      try {
+        const bodyPayload = {
+          id: proj.id,
+          name: proj.name,
+          url: proj.url || null,
+          dates: proj.dates || null,
+          pinned: Boolean(proj.pinned),
+          tags: proj.tags || [],
+          skills: proj.skills || [],
+          bullets: proj.bullets || [],
+        };
+        let res;
+        if (isNew) {
+          res = await apiFetch("/api/resume-bank/projects", {
+            method: "POST",
+            body: JSON.stringify(bodyPayload),
+          });
+        } else {
+          const targetId = encodeURIComponent(proj._savedId || proj.id);
+          res = await apiFetch(`/api/resume-bank/projects/${targetId}`, {
+            method: "PUT",
+            body: JSON.stringify(bodyPayload),
+          });
+        }
+        applyLoadedResumeBank(res);
+        const newIdx = (state.resumeBank.projects || []).findIndex((p) => p.id === proj.id);
+        if (newIdx >= 0) state.rbSelectedProjectIdx = newIdx;
+        renderRbProjectsSection();
+        showRbResetFeedback(`Saved project '${proj.name}'.`, res);
+        await afterResumeBankMutation();
+      } catch (err) {
+        showToast(`Save project failed: ${err.message}`, "error");
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+    actions.appendChild(saveBtn);
+
+    const previewProjBtn = document.createElement("button");
+    previewProjBtn.type = "button";
+    previewProjBtn.id = "rb-preview-unsaved-project-btn";
+    previewProjBtn.className = "btn btn-secondary btn-sm";
+    previewProjBtn.textContent = "Preview Unsaved";
+    previewProjBtn.addEventListener("click", async () => {
+      previewProjBtn.disabled = true;
+      try {
+        await fetchResumeBankPreview({
+          project: {
+            id: proj.id,
+            name: proj.name,
+            url: proj.url || null,
+            dates: proj.dates || null,
+            pinned: Boolean(proj.pinned),
+            tags: proj.tags || [],
+            skills: proj.skills || [],
+            bullets: proj.bullets || [],
+          },
+          project_target_id: isNew ? null : (proj._savedId || proj.id),
+        });
+        showToast("Compiled unsaved project preview.", "success");
+      } catch (err) {
+        showToast(`Project preview failed: ${err.message}`, "error");
+      } finally {
+        previewProjBtn.disabled = false;
+      }
+    });
+    actions.appendChild(previewProjBtn);
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.id = "rb-delete-project-btn";
+    delBtn.className = "btn btn-danger btn-sm";
+    delBtn.textContent = isNew ? "Discard Draft" : "Delete Project";
+    delBtn.addEventListener("click", async () => {
+      if (isNew) {
+        projects.splice(state.rbSelectedProjectIdx, 1);
+        state.rbSelectedProjectIdx = Math.max(0, state.rbSelectedProjectIdx - 1);
+        renderRbProjectsSection();
+        showToast("Discarded unsaved project draft.", "info");
+        return;
+      }
+      delBtn.disabled = true;
+      try {
+        const targetId = encodeURIComponent(proj._savedId || proj.id);
+        const res = await apiFetch(`/api/resume-bank/projects/${targetId}`, {
+          method: "DELETE",
+        });
+        applyLoadedResumeBank(res);
+        state.rbSelectedProjectIdx = Math.max(0, state.rbSelectedProjectIdx - 1);
+        renderRbProjectsSection();
+        showRbResetFeedback(`Deleted project '${proj.id}'.`, res);
+        await afterResumeBankMutation();
+      } catch (err) {
+        showToast(`Delete project failed: ${err.message}`, "error");
+      } finally {
+        delBtn.disabled = false;
+      }
+    });
+    actions.appendChild(delBtn);
+
+    editor.appendChild(actions);
+
+    const headRow = document.createElement("div");
+    headRow.className = "rb-row";
+    const idIn = document.createElement("input");
+    idIn.type = "text";
+    idIn.placeholder = "Project ID (e.g. proj_my_tool)";
+    idIn.className = "mono";
+    idIn.value = proj.id || "";
+    idIn.addEventListener("input", () => {
+      proj.id = idIn.value;
+    });
+    headRow.appendChild(idIn);
+
+    const nameIn = document.createElement("input");
+    nameIn.type = "text";
+    nameIn.placeholder = "Project Name";
+    nameIn.className = "rb-row-grow";
+    nameIn.value = proj.name || "";
+    nameIn.addEventListener("input", () => {
+      proj.name = nameIn.value;
+    });
+    headRow.appendChild(nameIn);
+
+    const pinLbl = document.createElement("label");
+    pinLbl.className = "rb-checkbox-label";
+    const pinCb = document.createElement("input");
+    pinCb.type = "checkbox";
+    pinCb.checked = Boolean(proj.pinned);
+    pinCb.addEventListener("change", () => {
+      proj.pinned = pinCb.checked;
+    });
+    pinLbl.appendChild(pinCb);
+    const pinTxt = document.createElement("span");
+    pinTxt.textContent = "Pinned";
+    pinLbl.appendChild(pinTxt);
+    headRow.appendChild(pinLbl);
+    editor.appendChild(headRow);
+
+    const metaRow = document.createElement("div");
+    metaRow.className = "rb-row";
+
+    const urlIn = document.createElement("input");
+    urlIn.type = "text";
+    urlIn.placeholder = "Project URL (optional)";
+    urlIn.className = "rb-row-grow";
+    urlIn.value = proj.url || "";
+    urlIn.addEventListener("input", () => {
+      proj.url = urlIn.value.trim() || null;
+    });
+    metaRow.appendChild(urlIn);
+
+    const datesIn = document.createElement("input");
+    datesIn.type = "text";
+    datesIn.placeholder = "Dates (optional)";
+    datesIn.value = proj.dates || "";
+    datesIn.addEventListener("input", () => {
+      proj.dates = datesIn.value.trim() || null;
+    });
+    metaRow.appendChild(datesIn);
+    editor.appendChild(metaRow);
+
+    const tagsRow = document.createElement("div");
+    tagsRow.className = "rb-row";
+
+    const pSkillsIn = document.createElement("input");
+    pSkillsIn.type = "text";
+    pSkillsIn.placeholder = "Project skills (comma-separated IDs)";
+    pSkillsIn.className = "rb-row-grow";
+    pSkillsIn.value = joinCsvList(proj.skills);
+    pSkillsIn.addEventListener("input", () => {
+      proj.skills = splitCsvList(pSkillsIn.value);
+    });
+    tagsRow.appendChild(pSkillsIn);
+
+    const pTagsIn = document.createElement("input");
+    pTagsIn.type = "text";
+    pTagsIn.placeholder = "Project tags (comma-separated)";
+    pTagsIn.className = "rb-row-grow";
+    pTagsIn.value = joinCsvList(proj.tags);
+    pTagsIn.addEventListener("input", () => {
+      proj.tags = splitCsvList(pTagsIn.value);
+    });
+    tagsRow.appendChild(pTagsIn);
+    editor.appendChild(tagsRow);
+
+    const bHead = document.createElement("div");
+    bHead.className = "section-row";
+    const bLbl = document.createElement("strong");
+    bLbl.textContent = `Bullets (${(proj.bullets || []).length})`;
+    bHead.appendChild(bLbl);
+    const addB = document.createElement("button");
+    addB.type = "button";
+    addB.className = "btn btn-secondary btn-sm";
+    addB.textContent = "+ Add Bullet";
+    addB.addEventListener("click", () => {
+      proj.bullets = proj.bullets || [];
+      proj.bullets.push({
+        id: `${proj.id || "proj"}_b${proj.bullets.length + 1}_${Date.now().toString().slice(-4)}`,
+        text: "",
+        required: false,
+        exclusive_group: null,
+        skills: [],
+        tags: [],
+      });
+      renderRbProjectsSection();
+    });
+    bHead.appendChild(addB);
+    editor.appendChild(bHead);
+
+    const bulletsWrap = document.createElement("div");
+    bulletsWrap.className = "rb-stack";
+    proj.bullets = proj.bullets || [];
+    renderRbBulletCards(bulletsWrap, proj.bullets, renderRbProjectsSection);
+    editor.appendChild(bulletsWrap);
+  }
+
+  function renderRbTemplateSection() {
+    const rb = state.resumeBank;
+    if (!rb) return;
+    const tpl = rb.template || {};
+    const badge = el("rb-template-badge");
+    badge.textContent = tpl.is_custom ? "Custom template.tex" : "Default template";
+    badge.className = tpl.is_custom ? "badge badge-accent" : "badge badge-neutral";
+    el("rb-template-editor").value = tpl.content || "";
+  }
+
+  function applyLoadedResumeBank(data) {
+    state.resumeBank = data;
+    for (const p of state.resumeBank.projects || []) {
+      p._savedId = p.id;
+      p._isNew = false;
+    }
+    const warnings = data.latex_warnings || [];
+    const warnBox = el("rb-latex-warnings");
+    const warnText = el("rb-latex-warnings-text");
+    if (warnings.length) {
+      const msg = `LaTeX validation notice: ${warnings.join(" | ")}`;
+      if (warnText) {
+        warnText.textContent = msg;
+      } else {
+        warnBox.textContent = msg;
+      }
+      warnBox.classList.remove("hidden");
+    } else {
+      if (warnText) {
+        warnText.textContent = "";
+      } else {
+        warnBox.textContent = "";
+      }
+      warnBox.classList.add("hidden");
+    }
+    renderRbHeaderSection();
+    renderRbExperienceSection();
+    renderRbEducationSection();
+    renderRbSkillsSection();
+    renderRbProjectsSection();
+    renderRbTemplateSection();
+  }
+
+  async function loadResumeBank() {
+    const data = await apiFetch("/api/resume-bank");
+    applyLoadedResumeBank(data);
+  }
+
+  async function afterResumeBankMutation() {
+    await Promise.all([loadSummary(), loadJobs()]);
+    if (state.rbPreviewActive) {
+      await fetchResumeBankPreview(null).catch(() => {});
+    }
+  }
+
+  async function fetchResumeBankPreview(overrides) {
+    const mode = el("rb-preview-all-toggle").checked ? "all" : "default";
+    const errBox = el("rb-preview-error");
+    const errText = el("rb-preview-error-text");
+    const wrap = el("rb-preview-wrap");
+    const iframe = el("rb-preview-iframe");
+    const emptyMsg = el("rb-preview-empty");
+    const meta = el("rb-preview-meta");
+
+    errBox.classList.add("hidden");
+    if (errText) {
+      errText.textContent = "";
+    } else {
+      errBox.textContent = "";
+    }
+    meta.textContent = `Compiling (${mode})...`;
+
+    const payload =
+      typeof overrides === "string"
+        ? { mode, template_tex: overrides }
+        : { mode, ...(overrides || {}) };
+
+    const resp = await fetch("/api/resume-bank/preview", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Resume-Agent-CSRF": "1",
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!resp.ok) {
+      let detail = `HTTP ${resp.status}`;
+      try {
+        const errPayload = await resp.json();
+        detail = formatApiDetail(errPayload && errPayload.detail) || detail;
+      } catch (_) {
+        detail = (await resp.text()) || detail;
+      }
+      meta.textContent = "Preview failed";
+      if (errText) {
+        errText.textContent = detail;
+      } else {
+        errBox.textContent = detail;
+      }
+      errBox.classList.remove("hidden");
+      throw new Error(detail);
+    }
+
+    const blob = await resp.blob();
+    if (state.rbPreviewUrl) {
+      URL.revokeObjectURL(state.rbPreviewUrl);
+      state.rbPreviewUrl = null;
+    }
+    const blobUrl = URL.createObjectURL(blob);
+    state.rbPreviewUrl = blobUrl;
+    state.rbPreviewActive = true;
+
+    const pages = resp.headers.get("X-Resume-Preview-Pages") || "?";
+    const fill = resp.headers.get("X-Resume-Preview-Fill-Ratio");
+    const fillTxt = fill ? ` | Fill: ${Math.round(Number(fill) * 100)}%` : "";
+    meta.textContent = `${pages} page(s)${fillTxt} | Mode: ${mode}`;
+
+    emptyMsg.classList.add("hidden");
+    wrap.classList.remove("hidden");
+    window.setTimeout(() => {
+      if (state.rbPreviewUrl === blobUrl) {
+        iframe.src = blobUrl;
+      }
+    }, 0);
+  }
+
   function bindEvents() {
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1353,6 +2651,8 @@
           loadAnalytics().catch((e) => showToast(e.message, "error"));
         } else if (tab === "vault") {
           loadVault().catch((e) => showToast(e.message, "error"));
+        } else if (tab === "resume-bank") {
+          loadResumeBank().catch((e) => showToast(e.message, "error"));
         } else if (tab === "ops") {
           loadOperations().catch((e) => showToast(e.message, "error"));
         }
@@ -1555,14 +2855,20 @@
       el("vault-new-answer").value = "";
     });
     el("vault-save-new-btn").addEventListener("click", async () => {
+      const qVal = el("vault-new-question").value;
+      const aVal = el("vault-new-answer").value;
+      if (!qVal.trim() || !aVal.trim()) {
+        showToast("Please enter both a question and a reusable answer before saving.", "error");
+        return;
+      }
       const btn = el("vault-save-new-btn");
       btn.disabled = true;
       try {
         await apiFetch("/api/answer-vault", {
           method: "POST",
           body: JSON.stringify({
-            question_text: el("vault-new-question").value,
-            answer_text: el("vault-new-answer").value,
+            question_text: qVal,
+            answer_text: aVal,
             source: "human",
           }),
         });
@@ -1590,13 +2896,18 @@
     });
 
     el("jobs-intake-submit-btn").addEventListener("click", async () => {
+      const rawInput = el("jobs-intake-input").value;
+      if (!rawInput.trim()) {
+        showToast("Please paste at least one job URL or job description.", "error");
+        return;
+      }
       const btn = el("jobs-intake-submit-btn");
       btn.disabled = true;
       try {
         const res = await apiFetch("/api/jobs/intake", {
           method: "POST",
           body: JSON.stringify({
-            input_text: el("jobs-intake-input").value,
+            input_text: rawInput,
             profile: el("jobs-intake-profile").value || null,
           }),
         });
@@ -1657,13 +2968,18 @@
     });
 
     el("override-add-btn").addEventListener("click", async () => {
+      const comp = el("override-company-input").value;
+      if (!comp.trim()) {
+        showToast("Please enter a company name before saving an override.", "error");
+        return;
+      }
       const btn = el("override-add-btn");
       btn.disabled = true;
       try {
         await apiFetch("/api/company-overrides", {
           method: "POST",
           body: JSON.stringify({
-            company: el("override-company-input").value,
+            company: comp,
             rule: el("override-rule-select").value,
             reason: el("override-reason-input").value,
           }),
@@ -1679,6 +2995,21 @@
       }
     });
 
+    el("theme-toggle-btn").addEventListener("click", toggleTheme);
+    el("toast-dismiss-btn").addEventListener("click", dismissToast);
+    el("rb-status-banner-dismiss").addEventListener("click", () => {
+      el("rb-status-banner").classList.add("hidden");
+    });
+    el("rb-latex-warnings-dismiss").addEventListener("click", () => {
+      el("rb-latex-warnings").classList.add("hidden");
+    });
+    el("rb-preview-error-dismiss").addEventListener("click", () => {
+      el("rb-preview-error").classList.add("hidden");
+    });
+    el("rb-import-error-dismiss").addEventListener("click", () => {
+      el("rb-import-error").classList.add("hidden");
+    });
+
     el("refresh-btn").addEventListener("click", async () => {
       try {
         await Promise.all([loadSummary(), loadJobs(), loadBoards(), loadOverrides()]);
@@ -1690,6 +3021,8 @@
           await loadAnalytics();
         } else if (activeTab === "vault") {
           await loadVault();
+        } else if (activeTab === "resume-bank") {
+          await loadResumeBank();
         } else if (activeTab === "ops") {
           await loadOperations();
         }
@@ -1698,9 +3031,383 @@
         showToast(`Refresh failed: ${err.message}`, "error");
       }
     });
+
+    document.querySelectorAll(".rb-subtab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activateResumeBankSubtab(btn.dataset.rbSubtab);
+      });
+    });
+
+    el("rb-add-contact-btn").addEventListener("click", () => {
+      if (!state.resumeBank) return;
+      state.resumeBank.bank.header.contact_items.push("");
+      renderRbHeaderSection();
+    });
+
+    el("rb-add-link-btn").addEventListener("click", () => {
+      if (!state.resumeBank) return;
+      state.resumeBank.bank.header.links.push({ label: "", url: "" });
+      renderRbHeaderSection();
+    });
+
+    el("rb-save-bank-btn").addEventListener("click", async () => {
+      const bank = syncRbHeaderFromDom();
+      if (!bank) return;
+      const btn = el("rb-save-bank-btn");
+      btn.disabled = true;
+      try {
+        const res = await apiFetch("/api/resume-bank/bank", {
+          method: "PUT",
+          body: JSON.stringify(bank),
+        });
+        applyLoadedResumeBank(res);
+        showRbResetFeedback("Saved bank.yaml.", res);
+        await afterResumeBankMutation();
+      } catch (err) {
+        showToast(`Save bank.yaml failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("rb-preview-unsaved-bank-btn").addEventListener("click", async () => {
+      const bank = syncRbHeaderFromDom();
+      if (!bank) return;
+      const btn = el("rb-preview-unsaved-bank-btn");
+      btn.disabled = true;
+      try {
+        await fetchResumeBankPreview({ bank });
+        showToast("Compiled unsaved Header & Limits preview.", "success");
+      } catch (err) {
+        showToast(`Preview failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("rb-add-exp-btn").addEventListener("click", () => {
+      if (!state.resumeBank) return;
+      const idx = state.resumeBank.experiences.length + 1;
+      state.resumeBank.experiences.push({
+        id: `exp_role_${idx}_${Date.now().toString().slice(-4)}`,
+        company: "",
+        title: "",
+        location: "",
+        start_date: "",
+        end_date: "",
+        dates: "",
+        pinned: false,
+        bullets: [
+          {
+            id: `exp_role_${idx}_b1_${Date.now().toString().slice(-4)}`,
+            text: "",
+            required: true,
+            exclusive_group: null,
+            skills: [],
+            tags: [],
+          },
+        ],
+      });
+      renderRbExperienceSection();
+      showToast("Added new experience role draft.", "info");
+    });
+
+    el("rb-save-exp-btn").addEventListener("click", async () => {
+      if (!state.resumeBank) return;
+      const btn = el("rb-save-exp-btn");
+      btn.disabled = true;
+      try {
+        const res = await apiFetch("/api/resume-bank/experience", {
+          method: "PUT",
+          body: JSON.stringify({ experiences: state.resumeBank.experiences }),
+        });
+        applyLoadedResumeBank(res);
+        showRbResetFeedback("Saved experience.yaml.", res);
+        await afterResumeBankMutation();
+      } catch (err) {
+        showToast(`Save experience.yaml failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("rb-preview-unsaved-exp-btn").addEventListener("click", async () => {
+      if (!state.resumeBank) return;
+      const btn = el("rb-preview-unsaved-exp-btn");
+      btn.disabled = true;
+      try {
+        await fetchResumeBankPreview({ experiences: state.resumeBank.experiences });
+        showToast("Compiled unsaved Experience preview.", "success");
+      } catch (err) {
+        showToast(`Preview failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("rb-add-edu-btn").addEventListener("click", () => {
+      if (!state.resumeBank) return;
+      const idx = state.resumeBank.educations.length + 1;
+      state.resumeBank.educations.push({
+        id: `edu_${idx}_${Date.now().toString().slice(-4)}`,
+        institution: "",
+        degree: "",
+        field: "",
+        graduation_date: "",
+        dates: "",
+        location: "",
+        pinned: false,
+        notes: [],
+        coursework: [],
+      });
+      renderRbEducationSection();
+      showToast("Added new education entry draft.", "info");
+    });
+
+    el("rb-save-edu-btn").addEventListener("click", async () => {
+      if (!state.resumeBank) return;
+      const btn = el("rb-save-edu-btn");
+      btn.disabled = true;
+      try {
+        const res = await apiFetch("/api/resume-bank/education", {
+          method: "PUT",
+          body: JSON.stringify({ educations: state.resumeBank.educations }),
+        });
+        applyLoadedResumeBank(res);
+        showRbResetFeedback("Saved education.yaml.", res);
+        await afterResumeBankMutation();
+      } catch (err) {
+        showToast(`Save education.yaml failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("rb-preview-unsaved-edu-btn").addEventListener("click", async () => {
+      if (!state.resumeBank) return;
+      const btn = el("rb-preview-unsaved-edu-btn");
+      btn.disabled = true;
+      try {
+        await fetchResumeBankPreview({ educations: state.resumeBank.educations });
+        showToast("Compiled unsaved Education preview.", "success");
+      } catch (err) {
+        showToast(`Preview failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("rb-add-cat-btn").addEventListener("click", () => {
+      if (!state.resumeBank) return;
+      const idx = state.resumeBank.skills.categories.length + 1;
+      state.resumeBank.skills.categories.push({ id: `cat_${idx}`, label: `Category ${idx}` });
+      renderRbSkillsSection();
+      showToast("Added new skill category.", "info");
+    });
+
+    el("rb-add-skill-btn").addEventListener("click", () => {
+      if (!state.resumeBank) return;
+      const cats = state.resumeBank.skills.categories || [];
+      const idx = state.resumeBank.skills.skills.length + 1;
+      state.resumeBank.skills.skills.push({
+        id: `skill_${idx}_${Date.now().toString().slice(-4)}`,
+        name: "",
+        category: cats[0]?.id || "general",
+        tier: 2,
+        always_include: false,
+        generic_fill: false,
+        aliases: [],
+      });
+      renderRbSkillsSection();
+      showToast("Added new skill draft.", "info");
+    });
+
+    el("rb-save-skills-btn").addEventListener("click", async () => {
+      const skillsPayload = syncRbSkillsRulesFromDom();
+      if (!skillsPayload) return;
+      const btn = el("rb-save-skills-btn");
+      btn.disabled = true;
+      try {
+        const res = await apiFetch("/api/resume-bank/skills", {
+          method: "PUT",
+          body: JSON.stringify(skillsPayload),
+        });
+        applyLoadedResumeBank(res);
+        showRbResetFeedback("Saved skills.yaml.", res);
+        await afterResumeBankMutation();
+      } catch (err) {
+        showToast(`Save skills.yaml failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("rb-preview-unsaved-skills-btn").addEventListener("click", async () => {
+      const skillsPayload = syncRbSkillsRulesFromDom();
+      if (!skillsPayload) return;
+      const btn = el("rb-preview-unsaved-skills-btn");
+      btn.disabled = true;
+      try {
+        await fetchResumeBankPreview({ skills: skillsPayload });
+        showToast("Compiled unsaved Skills preview.", "success");
+      } catch (err) {
+        showToast(`Preview failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("rb-new-project-btn").addEventListener("click", () => {
+      if (!state.resumeBank) return;
+      const idx = state.resumeBank.projects.length + 1;
+      state.resumeBank.projects.push({
+        id: `proj_new_${idx}_${Date.now().toString().slice(-4)}`,
+        name: "New Project",
+        url: null,
+        dates: null,
+        pinned: false,
+        tags: [],
+        skills: [],
+        bullets: [
+          {
+            id: `proj_new_${idx}_b1_${Date.now().toString().slice(-4)}`,
+            text: "",
+            required: true,
+            exclusive_group: null,
+            skills: [],
+            tags: [],
+          },
+        ],
+        _isNew: true,
+      });
+      state.rbSelectedProjectIdx = state.resumeBank.projects.length - 1;
+      renderRbProjectsSection();
+      showToast("Created new project draft.", "info");
+    });
+
+    el("rb-save-template-btn").addEventListener("click", async () => {
+      const tplText = el("rb-template-editor").value;
+      if (!tplText.trim()) {
+        showToast("template.tex cannot be empty.", "error");
+        return;
+      }
+      const btn = el("rb-save-template-btn");
+      btn.disabled = true;
+      try {
+        const res = await apiFetch("/api/resume-bank/template", {
+          method: "PUT",
+          body: JSON.stringify({ content: tplText }),
+        });
+        if (state.resumeBank) {
+          state.resumeBank.template = { is_custom: res.is_custom, content: res.content };
+          renderRbTemplateSection();
+        }
+        showRbResetFeedback("Saved custom template.tex.", res);
+        await afterResumeBankMutation();
+      } catch (err) {
+        showToast(`Save template failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("rb-reset-template-btn").addEventListener("click", async () => {
+      const btn = el("rb-reset-template-btn");
+      btn.disabled = true;
+      try {
+        const res = await apiFetch("/api/resume-bank/template", { method: "DELETE" });
+        if (state.resumeBank) {
+          state.resumeBank.template = { is_custom: res.is_custom, content: res.content };
+          renderRbTemplateSection();
+        }
+        showRbResetFeedback("Reset to default template.", res);
+        await afterResumeBankMutation();
+      } catch (err) {
+        showToast(`Reset template failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("rb-import-tex-btn").addEventListener("click", async () => {
+      const texRaw = el("rb-import-tex-input").value;
+      const errBox = el("rb-import-error");
+      const errText = el("rb-import-error-text");
+      if (!texRaw.trim()) {
+        const msg = "Please paste a LaTeX (.tex) resume before clicking Import .tex.";
+        if (errText) {
+          errText.textContent = msg;
+        } else {
+          errBox.textContent = msg;
+        }
+        errBox.classList.remove("hidden");
+        showToast(msg, "error");
+        return;
+      }
+      errBox.classList.add("hidden");
+      if (errText) errText.textContent = "";
+
+      const btn = el("rb-import-tex-btn");
+      btn.disabled = true;
+      try {
+        const res = await apiFetch("/api/resume-bank/import-tex", {
+          method: "POST",
+          body: JSON.stringify({
+            tex_content: texRaw,
+            smart_import: el("rb-import-smart-toggle").checked,
+          }),
+        });
+        applyLoadedResumeBank(res);
+        showRbResetFeedback("Imported .tex into Resume Bank.", res);
+        await afterResumeBankMutation();
+      } catch (err) {
+        const msg = `Import .tex failed: ${err.message}`;
+        if (errText) {
+          errText.textContent = msg;
+        } else {
+          errBox.textContent = msg;
+        }
+        errBox.classList.remove("hidden");
+        showToast(msg, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("rb-preview-btn").addEventListener("click", async () => {
+      const btn = el("rb-preview-btn");
+      btn.disabled = true;
+      try {
+        await fetchResumeBankPreview(null);
+        showToast("Compiled Base Resume Preview.", "success");
+      } catch (err) {
+        showToast(`Preview failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("rb-preview-unsaved-tpl-btn").addEventListener("click", async () => {
+      const tplText = el("rb-template-editor").value;
+      if (!tplText.trim()) {
+        showToast("template.tex cannot be empty.", "error");
+        return;
+      }
+      const btn = el("rb-preview-unsaved-tpl-btn");
+      btn.disabled = true;
+      try {
+        await fetchResumeBankPreview({ template_tex: tplText });
+        showToast("Compiled unsaved template preview.", "success");
+      } catch (err) {
+        showToast(`Template preview failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
   }
 
   async function init() {
+    initTheme();
     bindEvents();
     try {
       await Promise.all([loadSummary(), loadJobs(), loadBoards(), loadOverrides()]);

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import tempfile
 import threading
@@ -10,14 +11,16 @@ from typing import Any, Optional, Sequence
 from urllib.parse import urlsplit
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import uvicorn
 
 from resume_agent.core import config_loader
 from resume_agent.core import db
 from resume_agent.core import ops_utils
+from resume_agent.core import resume_bank
+from resume_agent.tailoring import build_resume
 
 from resume_agent import PROJECT_ROOT
 STATIC_DIR = Path(__file__).resolve().parent / "dashboard_static"
@@ -99,6 +102,60 @@ class BoardToggleRequest(BaseModel):
 class JobIntakeRequest(BaseModel):
     input_text: str
     profile: Optional[str] = None
+
+
+class ResumeBankConfigUpdateRequest(BaseModel):
+    schema_version: int = 1
+    text_format: str = "latex"
+    header: dict[str, Any]
+    section_order: list[str]
+    section_titles: dict[str, str] = Field(default_factory=dict)
+    selection_limits: dict[str, Any] = Field(default_factory=dict)
+
+
+class ResumeBankExperienceUpdateRequest(BaseModel):
+    experiences: list[dict[str, Any]]
+
+
+class ResumeBankEducationUpdateRequest(BaseModel):
+    educations: list[dict[str, Any]]
+
+
+class ResumeBankSkillsUpdateRequest(BaseModel):
+    rules: dict[str, Any] = Field(default_factory=dict)
+    categories: list[dict[str, Any]]
+    skills: list[dict[str, Any]]
+
+
+class ResumeBankProjectRequest(BaseModel):
+    id: str
+    name: str
+    url: Optional[str] = None
+    dates: Optional[str] = None
+    pinned: bool = False
+    tags: list[str] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+    bullets: list[dict[str, Any]]
+
+
+class ResumeBankTemplateUpdateRequest(BaseModel):
+    content: str
+
+
+class ResumeBankImportTexRequest(BaseModel):
+    tex_content: str
+    smart_import: bool = False
+
+
+class ResumeBankPreviewRequest(BaseModel):
+    template_tex: Optional[str] = None
+    mode: str = "default"
+    bank: Optional[dict[str, Any]] = None
+    experiences: Optional[list[dict[str, Any]]] = None
+    educations: Optional[list[dict[str, Any]]] = None
+    skills: Optional[dict[str, Any]] = None
+    project: Optional[dict[str, Any]] = None
+    project_target_id: Optional[str] = None
 
 
 def validate_loopback_host(host: str) -> str:
@@ -254,12 +311,135 @@ def _extract_origin_hostname(raw_origin: str) -> Optional[str]:
         return None
 
 
+def _compile_preview_pdf(
+    tex_source: str,
+    *,
+    pdflatex_exe: Optional[str] = None,
+) -> tuple[bytes, int, Optional[float]]:
+    """
+    Compiles `tex_source` in a temporary directory using `pdflatex -no-shell-escape`
+    with `cwd=tmp_dir` and a bare relative filename (Windows 8.3 short-path safe),
+    cleans LaTeX auxiliary files, and returns `(pdf_bytes, pages, fill_ratio)`.
+    """
+    exe = pdflatex_exe if pdflatex_exe is not None else build_resume.find_pdflatex()
+    if exe is None:
+        raise HTTPException(
+            status_code=422,
+            detail="LATEX_ERROR: pdflatex executable not found in PATH or MiKTeX install paths.",
+        )
+
+    probe_source = build_resume._inject_fill_measurement(tex_source)
+    with tempfile.TemporaryDirectory(prefix="rb_preview_") as tmp_dir_str:
+        tmp_dir = Path(tmp_dir_str)
+        work_tex = tmp_dir / "preview.tex"
+        work_pdf = tmp_dir / "preview.pdf"
+        work_log = tmp_dir / "preview.log"
+        work_tex.write_text(probe_source, encoding="utf-8")
+
+        cmd = [
+            exe,
+            "-no-shell-escape",
+            "-interaction=nonstopmode",
+            "-halt-on-error",
+            work_tex.name,
+        ]
+
+        def _invoke() -> subprocess.CompletedProcess[bytes]:
+            return subprocess.run(
+                cmd,
+                cwd=str(tmp_dir),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=build_resume.PDFLATEX_TIMEOUT_SECONDS,
+                shell=False,
+            )
+
+        try:
+            try:
+                proc = _invoke()
+            except FileNotFoundError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail="LATEX_ERROR: pdflatex executable not found in PATH.",
+                ) from exc
+            except subprocess.TimeoutExpired as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"LATEX_ERROR: pdflatex timed out after {build_resume.PDFLATEX_TIMEOUT_SECONDS}s.",
+                ) from exc
+
+            stdout_raw = (
+                proc.stdout
+                if isinstance(proc.stdout, (bytes, bytearray))
+                else (proc.stdout or "").encode("utf-8", errors="replace")
+            )
+            stderr_raw = (
+                proc.stderr
+                if isinstance(proc.stderr, (bytes, bytearray))
+                else (proc.stderr or "").encode("utf-8", errors="replace")
+            )
+            stdout_text = stdout_raw.decode("utf-8", errors="replace")
+            stderr_text = stderr_raw.decode("utf-8", errors="replace")
+            log_text = work_log.read_text(encoding="utf-8", errors="replace") if work_log.exists() else ""
+
+            if build_resume._PDFLATEX_RERUN_RE.search(log_text):
+                try:
+                    proc = _invoke()
+                    stdout_raw = (
+                        proc.stdout
+                        if isinstance(proc.stdout, (bytes, bytearray))
+                        else (proc.stdout or "").encode("utf-8", errors="replace")
+                    )
+                    stderr_raw = (
+                        proc.stderr
+                        if isinstance(proc.stderr, (bytes, bytearray))
+                        else (proc.stderr or "").encode("utf-8", errors="replace")
+                    )
+                    stdout_text = stdout_raw.decode("utf-8", errors="replace")
+                    stderr_text = stderr_raw.decode("utf-8", errors="replace")
+                    log_text = (
+                        work_log.read_text(encoding="utf-8", errors="replace")
+                        if work_log.exists()
+                        else ""
+                    )
+                except (FileNotFoundError, subprocess.TimeoutExpired):
+                    pass
+
+            if not work_log.exists() and not work_pdf.exists():
+                snippet = build_resume._extract_latex_error_snippet(
+                    "", stdout_text, stderr_text, proc.returncode
+                )
+                detail_msg = f" ({snippet[:200]})" if snippet else ""
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"LATEX_ERROR: pdflatex produced no log file{detail_msg}",
+                )
+
+            if proc.returncode != 0 or not work_pdf.exists():
+                snippet = build_resume._extract_latex_error_snippet(
+                    log_text, stdout_text, stderr_text, proc.returncode
+                )
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"LATEX_ERROR: {snippet}",
+                )
+
+            pdf_bytes = work_pdf.read_bytes()
+            pages = build_resume.count_pdf_pages(log_text, stdout_text, pdf_bytes)
+            last_page_fill = build_resume._parse_fill_ratio(log_text, stdout_text)
+            fill_ratio = build_resume.compute_total_fill_ratio(pages, last_page_fill)
+            return pdf_bytes, pages, fill_ratio
+        finally:
+            build_resume.cleanup_latex_artifacts(tmp_dir, stem="preview")
+
+
 def create_app(
     *,
     db_path: Path | str = db.DEFAULT_DB_PATH,
     apply_config_path: Optional[Path | str] = None,
     profile_path: Optional[Path | str] = None,
     filters_path: Optional[Path | str] = None,
+    resume_bank_dir: Optional[Path | str] = None,
     tailored_dir: Path | str = PROJECT_ROOT / "tailored_resumes",
     queue_dir: Path | str | None = None,
     csv_path: Path | str | None = None,
@@ -268,6 +448,7 @@ def create_app(
     digest_dir: Path | str | None = None,
     backup_dir: Path | str | None = None,
     llm_client: Any = None,
+    pdflatex_exe: Optional[str] = None,
     popen_fn: Any = subprocess.Popen,
 ) -> FastAPI:
     """Creates the FastAPI dashboard application bound to isolated paths/dependencies."""
@@ -286,6 +467,11 @@ def create_app(
         Path(filters_path)
         if filters_path is not None
         else config_loader.get_default_filters_path()
+    )
+    resolved_bank_dir = (
+        Path(resume_bank_dir).resolve()
+        if resume_bank_dir is not None
+        else config_loader.get_default_resume_bank_dir().resolve()
     )
     resolved_tailored_dir = Path(tailored_dir).resolve()
     resolved_project_root = Path(project_root).resolve()
@@ -845,6 +1031,302 @@ def create_app(
         if updated is None:
             raise HTTPException(status_code=404, detail=f"Board {board_id} not found.")
         return updated
+
+    def _reset_jobs_for_bank_change(note: str) -> dict[str, int]:
+        return db.reset_unsubmitted_jobs_for_reprocessing(
+            db_path=resolved_db,
+            queue_dir=resolved_queue_dir,
+            tailored_dir=resolved_tailored_dir,
+            project_root=resolved_project_root,
+            csv_path=resolved_csv_path,
+            note=note,
+        )
+
+    @app.get("/api/resume-bank")
+    def get_resume_bank_endpoint() -> dict[str, Any]:
+        latex_warnings: list[str] = []
+        try:
+            bank = resume_bank.load_resume_bank(resolved_bank_dir, validate_latex=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except resume_bank.ResumeBankValidationError as exc:
+            try:
+                bank = resume_bank.load_resume_bank(resolved_bank_dir, validate_latex=False)
+                latex_warnings.append(str(exc))
+            except FileNotFoundError as fnf:
+                raise HTTPException(status_code=404, detail=str(fnf)) from fnf
+            except resume_bank.ResumeBankValidationError as inner:
+                raise HTTPException(status_code=422, detail=str(inner)) from inner
+        payload = resume_bank.serialize_bank_to_dict(bank)
+        payload["latex_warnings"] = latex_warnings
+        return payload
+
+    @app.put("/api/resume-bank/bank")
+    def update_resume_bank_config(body: ResumeBankConfigUpdateRequest) -> dict[str, Any]:
+        try:
+            bank = resume_bank.save_bank_yaml(resolved_bank_dir, body.model_dump())
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except resume_bank.ResumeBankValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        reset_info = _reset_jobs_for_bank_change("Resume bank config (bank.yaml) updated via dashboard")
+        return {**resume_bank.serialize_bank_to_dict(bank), **reset_info}
+
+    @app.put("/api/resume-bank/experience")
+    def update_resume_bank_experience(body: ResumeBankExperienceUpdateRequest) -> dict[str, Any]:
+        try:
+            bank = resume_bank.save_experience_yaml(resolved_bank_dir, body.model_dump())
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except resume_bank.ResumeBankValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        reset_info = _reset_jobs_for_bank_change("Resume bank experience.yaml updated via dashboard")
+        return {**resume_bank.serialize_bank_to_dict(bank), **reset_info}
+
+    @app.put("/api/resume-bank/education")
+    def update_resume_bank_education(body: ResumeBankEducationUpdateRequest) -> dict[str, Any]:
+        try:
+            bank = resume_bank.save_education_yaml(resolved_bank_dir, body.model_dump())
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except resume_bank.ResumeBankValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        reset_info = _reset_jobs_for_bank_change("Resume bank education.yaml updated via dashboard")
+        return {**resume_bank.serialize_bank_to_dict(bank), **reset_info}
+
+    @app.put("/api/resume-bank/skills")
+    def update_resume_bank_skills(body: ResumeBankSkillsUpdateRequest) -> dict[str, Any]:
+        try:
+            bank = resume_bank.save_skills_yaml(resolved_bank_dir, body.model_dump())
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except resume_bank.ResumeBankValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        reset_info = _reset_jobs_for_bank_change("Resume bank skills.yaml updated via dashboard")
+        return {**resume_bank.serialize_bank_to_dict(bank), **reset_info}
+
+    @app.post("/api/resume-bank/projects")
+    def create_resume_bank_project(body: ResumeBankProjectRequest) -> dict[str, Any]:
+        try:
+            bank, created_path = resume_bank.create_project_yaml(resolved_bank_dir, body.model_dump())
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except resume_bank.ResumeBankValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        reset_info = _reset_jobs_for_bank_change(
+            f"Resume bank project '{created_path.name}' created via dashboard"
+        )
+        serialized = resume_bank.serialize_bank_to_dict(bank)
+        created_proj = next(
+            (p for p in serialized["projects"] if p["filename"] == created_path.name),
+            None,
+        )
+        return {
+            "project": created_proj,
+            "filename": created_path.name,
+            **serialized,
+            **reset_info,
+        }
+
+    @app.put("/api/resume-bank/projects/{project_id:path}")
+    def update_resume_bank_project(project_id: str, body: ResumeBankProjectRequest) -> dict[str, Any]:
+        try:
+            bank, updated_path = resume_bank.update_project_yaml(
+                resolved_bank_dir,
+                project_id,
+                body.model_dump(),
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except resume_bank.ResumeBankValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        reset_info = _reset_jobs_for_bank_change(
+            f"Resume bank project '{updated_path.name}' updated via dashboard"
+        )
+        serialized = resume_bank.serialize_bank_to_dict(bank)
+        updated_proj = next(
+            (p for p in serialized["projects"] if p["filename"] == updated_path.name),
+            None,
+        )
+        return {
+            "project": updated_proj,
+            "filename": updated_path.name,
+            **serialized,
+            **reset_info,
+        }
+
+    @app.delete("/api/resume-bank/projects/{project_id:path}")
+    def delete_resume_bank_project(project_id: str) -> dict[str, Any]:
+        try:
+            bank = resume_bank.delete_project_yaml(resolved_bank_dir, project_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except resume_bank.ResumeBankValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        reset_info = _reset_jobs_for_bank_change(
+            f"Resume bank project '{project_id}' deleted via dashboard"
+        )
+        return {
+            "deleted": True,
+            "id": project_id,
+            **resume_bank.serialize_bank_to_dict(bank),
+            **reset_info,
+        }
+
+    @app.get("/api/resume-bank/template")
+    def get_resume_bank_template() -> dict[str, Any]:
+        user_tpl = resolved_bank_dir / "template.tex"
+        is_custom = user_tpl.is_file()
+        active_path = user_tpl if is_custom else resume_bank.DEFAULT_TEMPLATE_PATH
+        if not active_path.is_file():
+            raise HTTPException(status_code=404, detail=f"Template file not found: {active_path}")
+        default_content = (
+            resume_bank.DEFAULT_TEMPLATE_PATH.read_text(encoding="utf-8")
+            if resume_bank.DEFAULT_TEMPLATE_PATH.is_file()
+            else ""
+        )
+        return {
+            "is_custom": is_custom,
+            "content": active_path.read_text(encoding="utf-8"),
+            "default_content": default_content,
+        }
+
+    @app.put("/api/resume-bank/template")
+    def update_resume_bank_template(body: ResumeBankTemplateUpdateRequest) -> dict[str, Any]:
+        try:
+            bank = resume_bank.save_template_tex(resolved_bank_dir, body.content)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except resume_bank.ResumeBankValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        reset_info = _reset_jobs_for_bank_change("Resume bank custom template.tex updated via dashboard")
+        return {
+            "is_custom": True,
+            "content": bank.template_path.read_text(encoding="utf-8"),
+            **reset_info,
+        }
+
+    @app.delete("/api/resume-bank/template")
+    def delete_resume_bank_template() -> dict[str, Any]:
+        try:
+            bank = resume_bank.reset_template_tex(resolved_bank_dir)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except resume_bank.ResumeBankValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        reset_info = _reset_jobs_for_bank_change("Resume bank template reset to default via dashboard")
+        return {
+            "is_custom": False,
+            "content": bank.template_path.read_text(encoding="utf-8"),
+            **reset_info,
+        }
+
+    @app.post("/api/resume-bank/import-tex")
+    def import_resume_bank_tex(body: ResumeBankImportTexRequest) -> dict[str, Any]:
+        tex_raw = (body.tex_content or "").strip()
+        if not tex_raw:
+            raise HTTPException(status_code=422, detail="tex_content must be non-empty.")
+
+        from resume_agent.apply.llm_client import LLMClientError
+        from resume_agent.ops import import_resume
+
+        with tempfile.TemporaryDirectory(prefix="rb_import_") as tmp_str:
+            tmp_root = Path(tmp_str)
+            src_tex = tmp_root / "import_resume.tex"
+            src_tex.write_text(body.tex_content, encoding="utf-8")
+            staged_bank = tmp_root / "staged_bank"
+            try:
+                summary = import_resume.import_tex_to_resume_bank(
+                    src_tex,
+                    staged_bank,
+                    smart=bool(body.smart_import),
+                    force=True,
+                    llm_client=llm_client,
+                )
+                tpl_text = (staged_bank / "template.tex").read_text(encoding="utf-8")
+                resume_bank.validate_template_tex(tpl_text)
+            except (
+                resume_bank.ResumeBankValidationError,
+                LLMClientError,
+                ValueError,
+                json.JSONDecodeError,
+                FileNotFoundError,
+                FileExistsError,
+            ) as exc:
+                raise HTTPException(status_code=422, detail=f"LaTeX import failed: {exc}") from exc
+
+            resolved_bank_dir.mkdir(parents=True, exist_ok=True)
+            projects_dir = (resolved_bank_dir / "projects").resolve()
+            projects_dir.mkdir(parents=True, exist_ok=True)
+
+            for fname in ("bank.yaml", "experience.yaml", "education.yaml", "skills.yaml", "template.tex"):
+                resume_bank._atomic_write_text(
+                    resolved_bank_dir / fname,
+                    (staged_bank / fname).read_text(encoding="utf-8"),
+                )
+
+            staged_projects = staged_bank / "projects"
+            new_project_names: set[str] = set()
+            for pfile in sorted(staged_projects.glob("*.yaml")) + sorted(staged_projects.glob("*.yml")):
+                new_project_names.add(pfile.name)
+                resume_bank._atomic_write_text(
+                    projects_dir / pfile.name,
+                    pfile.read_text(encoding="utf-8"),
+                )
+
+            for old_p in list(projects_dir.glob("*.yaml")) + list(projects_dir.glob("*.yml")):
+                if old_p.name not in new_project_names:
+                    old_p.unlink()
+
+        bank = resume_bank.load_resume_bank(resolved_bank_dir, validate_latex=True)
+        reset_info = _reset_jobs_for_bank_change("Resume bank imported from pasted .tex via dashboard")
+        return {
+            "import_summary": summary,
+            **resume_bank.serialize_bank_to_dict(bank),
+            **reset_info,
+        }
+
+    @app.post("/api/resume-bank/preview")
+    def preview_resume_bank(
+        body: Optional[ResumeBankPreviewRequest] = Body(default=None),
+    ) -> Response:
+        req = body if body is not None else ResumeBankPreviewRequest()
+        mode = (req.mode or "default").strip().lower()
+        if mode not in ("default", "all"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid preview mode '{mode}'. Allowed: ['default', 'all'].",
+            )
+
+        try:
+            tex_source = resume_bank.preview_staged_bank(
+                resolved_bank_dir,
+                bank_payload=req.bank,
+                experience_payload=req.experiences,
+                education_payload=req.educations,
+                skills_payload=req.skills,
+                project_payload=req.project,
+                project_target_id=req.project_target_id,
+                template_tex=req.template_tex,
+                mode=mode,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except resume_bank.ResumeBankValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        pdf_bytes, pages, fill_ratio = _compile_preview_pdf(
+            tex_source,
+            pdflatex_exe=pdflatex_exe,
+        )
+        headers = {
+            "Content-Disposition": 'inline; filename="resume_preview.pdf"',
+            "X-Resume-Preview-Pages": str(pages),
+            "X-Resume-Preview-Mode": mode,
+        }
+        if fill_ratio is not None:
+            headers["X-Resume-Preview-Fill-Ratio"] = str(fill_ratio)
+        return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
 
     return app
 

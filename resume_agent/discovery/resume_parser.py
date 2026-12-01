@@ -6,7 +6,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Sequence
 
 from resume_agent.core import resume_bank
 
@@ -373,15 +373,6 @@ def parse_resume_bank(bank_dir: Path | str) -> ParsedResume:
     """Loads a modular `resume_bank/` directory and parses it into a `ParsedResume`."""
     bank = resume_bank.load_resume_bank(bank_dir, validate_latex=False)
     return parse_resume_bank_obj(bank)
-
-
-def parse_resume_file(path: Path | str) -> ParsedResume:
-    """Reads and parses either a `resume_bank/` directory or a `.tex` resume file."""
-    target = Path(path)
-    if target.is_dir():
-        return parse_resume_bank(target)
-    text = target.read_text(encoding="utf-8")
-    return parse_resume_text(text)
 
 
 def _skill_present_in_text(skill: str, job_text_lower: str, job_tokens_set: set[str]) -> bool:

@@ -26,6 +26,9 @@ _PROFILE_URL_RE = re.compile(
     re.IGNORECASE,
 )
 _LATEX_HUGE_NAME_RE = re.compile(r"\\Huge[^}]*\{([^{}]+)\}")
+_CITY_STATE_RE = re.compile(
+    r"^[A-Za-z][A-Za-z .'-]{1,40},\s*[A-Za-z]{2,20}(?:,\s*[A-Za-z .'-]{2,30})?$"
+)
 
 _GENERIC_EXACT = {
     "jane doe",
@@ -164,7 +167,8 @@ def extract_personal_tokens(
                             _add_token(tokens, email_match.group(0), min_len=5)
                         for phone_match in _PHONE_RE.finditer(item):
                             _add_phone_tokens(tokens, phone_match.group(0))
-                        _add_token(tokens, item, min_len=5)
+                        if not _CITY_STATE_RE.match(item.strip()):
+                            _add_token(tokens, item, min_len=5)
                 links = header.get("links") or []
                 if isinstance(links, list):
                     for link in links:
