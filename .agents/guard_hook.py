@@ -158,6 +158,9 @@ def is_protected_write(path: Path) -> bool:
         base_resume_norm = os.path.normcase(str((user_dir / "base_resume.tex").resolve()))
         if norm == base_resume_norm:
             return True
+        resume_bank_norm = os.path.normcase(str((user_dir / "resume_bank").resolve()))
+        if is_inside(path, resume_bank_norm):
+            return True
         config_dir_norm = os.path.normcase(str((user_dir / "config").resolve()))
         if is_inside(path, config_dir_norm) and (
             norm == config_dir_norm or path.suffix.lower() in {".yaml", ".yml"}
@@ -210,13 +213,15 @@ def check_run_command(args: dict):
                 "Use workspace-relative paths or bare executable names (python, git, pdflatex).",
             )
 
-    # 3. Protect .agents/, base_resume.tex, and user_data/config/*.yaml from shell writes/deletes
+    # 3. Protect .agents/, user_data/resume_bank/, user_data/config/*.yaml, and legacy base_resume.tex from shell writes/deletes
     lower_cmd = cmd.lower()
     if PROTECTED_SHELL_MUTATION.search(cmd):
         if ".agents" in lower_cmd or "guard_hook.py" in lower_cmd or "hooks.json" in lower_cmd:
             respond("deny", "Blocked run_command: modifying .agents/ hook files is forbidden.")
         if "base_resume.tex" in lower_cmd:
             respond("deny", "Blocked run_command: modifying or deleting base_resume.tex is forbidden.")
+        if re.search(r"user_data[/\\]resume_bank\b", lower_cmd):
+            respond("deny", "Blocked run_command: modifying or deleting user_data/resume_bank/ is forbidden.")
         if re.search(r"user_data[/\\]config\b", lower_cmd):
             respond("deny", "Blocked run_command: modifying or deleting user_data/config/*.yaml is forbidden.")
 
