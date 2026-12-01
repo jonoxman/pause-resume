@@ -461,6 +461,52 @@ def test_pii_scanner_tracked_and_staged_modes(tmp_path: Path):
     subprocess.run(["git", "commit", "-m", "leak"], cwd=str(repo_dir), check=True, capture_output=True)
     assert pii_scanner.main(["--tracked", "--project-root", str(repo_dir)]) == 1
 
+
+def test_pii_scanner_bank_contact_items_ignores_city_state_but_catches_pii(tmp_path: Path):
+    repo_dir = tmp_path / "repo_city"
+    repo_dir.mkdir()
+    _init_temp_git_repo(repo_dir)
+
+    bank_yaml = repo_dir / "user_data" / "resume_bank" / "bank.yaml"
+    bank_yaml.write_text(
+        "\n".join(
+            [
+                "schema_version: 1",
+                'text_format: "latex"',
+                "header:",
+                '  full_name: "Priya Ramanathan"',
+                "  contact_items:",
+                '    - "Seattle, WA"',
+                '    - "Vancouver, BC, Canada"',
+                '    - "742 Evergreen Terrace"',
+                '    - "priya.r@customdomain.org"',
+                '    - "(416) 987-6543"',
+                "  links: []",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    tokens = pii_scanner.extract_personal_tokens(project_root=repo_dir)
+    assert "Seattle, WA" not in tokens
+    assert "Vancouver, BC, Canada" not in tokens
+    assert "742 Evergreen Terrace" in tokens
+    assert "priya.r@customdomain.org" in tokens
+    assert "(416) 987-6543" in tokens
+
+    sample = repo_dir / "locations.py"
+    sample.write_text('CITIES = ("Seattle, WA", "Vancouver, BC, Canada")\n', encoding="utf-8")
+    subprocess.run(["git", "add", "locations.py"], cwd=str(repo_dir), check=True)
+    assert pii_scanner.main(["--staged", "--project-root", str(repo_dir)]) == 0
+    subprocess.run(["git", "commit", "-m", "cities"], cwd=str(repo_dir), check=True, capture_output=True)
+    assert pii_scanner.main(["--tracked", "--project-root", str(repo_dir)]) == 0
+
+    street_leak = repo_dir / "addr.py"
+    street_leak.write_text('ADDR = "742 Evergreen Terrace"\n', encoding="utf-8")
+    subprocess.run(["git", "add", "addr.py"], cwd=str(repo_dir), check=True)
+    assert pii_scanner.main(["--staged", "--project-root", str(repo_dir)]) == 1
+
     # Staging a file under user_data/ fails --staged
     subprocess.run(["git", "add", "-f", "user_data/config/profile.yaml"], cwd=str(repo_dir), check=True)
     assert pii_scanner.main(["--staged", "--project-root", str(repo_dir)]) == 1

@@ -91,7 +91,6 @@
     const current = document.documentElement.dataset.theme || getSystemTheme();
     const next = current === "dark" ? "light" : "dark";
     applyTheme(next, true);
-    showToast(`Switched to ${next} mode.`, "info");
   }
 
   function formatApiDetail(detail) {
