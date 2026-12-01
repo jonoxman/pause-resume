@@ -748,7 +748,7 @@ class CustomAIAdapter(BaseATSAdapter):
     ) -> set[int]:
         """
         Fills repeatable Work Experience and Education field groups from
-        user_data/base_resume.tex + profile.yaml when detected in the DOM.
+        user_data/resume_bank/ + profile.yaml when detected in the DOM.
         """
         handled: set[int] = set()
         structured = parse_structured_experience_and_education(self.profile)

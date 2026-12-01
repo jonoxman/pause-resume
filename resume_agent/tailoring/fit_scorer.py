@@ -13,9 +13,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from resume_agent import PROJECT_ROOT
-from resume_agent.apply import answer_drafter
 from resume_agent.apply.llm_client import LLMClient, LLMClientError, invoke_llm
-from resume_agent.core import config_loader, db
+from resume_agent.core import config_loader, db, resume_bank
 from resume_agent.core.progress import ProgressReporter
 from resume_agent.tailoring import build_resume
 
@@ -75,39 +74,27 @@ class _SharedRateCooldown:
                 self._until_mono = target
 
 
-def _resolve_base_resume_path(
+def _resolve_resume_bank_dir(
     project_root: Path = PROJECT_ROOT,
-    base_resume_path: Optional[Path | str] = None,
+    resume_bank_dir: Optional[Path | str] = None,
 ) -> Path:
-    """Resolves the read-only base_resume.tex path from user_data/ or explicit override."""
-    if base_resume_path is not None:
-        return config_loader.resolve_project_path(base_resume_path, project_root)
+    """Resolves the read-only resume_bank/ directory from user_data/ or explicit override."""
+    if resume_bank_dir is not None:
+        return config_loader.resolve_project_path(resume_bank_dir, project_root)
     if project_root.resolve() == PROJECT_ROOT.resolve():
-        return config_loader.get_default_base_resume_path()
-    user_candidate = project_root / "user_data" / "base_resume.tex"
-    if user_candidate.exists():
-        return user_candidate
-    legacy_candidate = project_root / "base_resume.tex"
-    if legacy_candidate.exists():
-        return legacy_candidate
-    return user_candidate
+        return config_loader.get_default_resume_bank_dir()
+    return project_root / "user_data" / "resume_bank"
 
 
-def load_cleaned_base_resume(
+def load_resume_bank_text(
     *,
-    base_resume_path: Optional[Path | str] = None,
+    resume_bank_dir: Optional[Path | str] = None,
     project_root: Path = PROJECT_ROOT,
 ) -> str:
-    """Reads base_resume.tex and cleans it while preserving %-commented projects."""
-    resume_path = _resolve_base_resume_path(project_root=project_root, base_resume_path=base_resume_path)
-    if not resume_path.exists():
-        template_hint = config_loader.TEMPLATES_DIR / "base_resume.example.tex"
-        raise FileNotFoundError(
-            f"Base resume not found: {resume_path}. Copy '{template_hint}' to '{resume_path}' "
-            f"(or set {config_loader.USER_DATA_ENV_VAR}) before running fit scoring."
-        )
-    raw_tex = resume_path.read_text(encoding="utf-8", errors="replace")
-    return answer_drafter.clean_latex_resume(raw_tex, include_comments=True)
+    """Loads the full resume bank corpus as plain text for fit scoring."""
+    bank_dir = _resolve_resume_bank_dir(project_root=project_root, resume_bank_dir=resume_bank_dir)
+    bank = resume_bank.load_resume_bank(bank_dir, validate_latex=False)
+    return resume_bank.bank_to_plain_text(bank)
 
 
 def _split_csv_list(raw_val: str) -> list[str]:
@@ -429,7 +416,7 @@ def score_staged_queue(
     queue_dir: Path | str,
     db_path: Path | str = db.DEFAULT_DB_PATH,
     output_dir: Path | str = PROJECT_ROOT / "tailored_resumes",
-    base_resume_path: Optional[Path | str] = None,
+    resume_bank_dir: Optional[Path | str] = None,
     fit_model: str = DEFAULT_FIT_MODEL,
     batch_size: int = DEFAULT_BATCH_SIZE,
     max_workers: int = DEFAULT_FIT_MAX_WORKERS,
@@ -461,8 +448,8 @@ def score_staged_queue(
             "rejected_ids": [],
         }
 
-    resume_text = load_cleaned_base_resume(
-        base_resume_path=base_resume_path,
+    resume_text = load_resume_bank_text(
+        resume_bank_dir=resume_bank_dir,
         project_root=project_root,
     )
     filter_ctx = parse_filter_context(

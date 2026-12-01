@@ -1,16 +1,16 @@
 import csv
-import hashlib
+import json
+import shutil
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
 import pytest
 
-from resume_agent.tailoring import build_resume
-from resume_agent.core import db
-from resume_agent.tailoring import run_agent
+from resume_agent.core import db, resume_bank
+from resume_agent.tailoring import build_resume, run_agent
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-TEMPLATE_RESUME = PROJECT_ROOT / "templates" / "base_resume.example.tex"
+TEMPLATE_BANK_DIR = PROJECT_ROOT / "templates" / "resume_bank"
 
 
 def _extract_pdflatex_paths(cmd: list[str]) -> tuple[Path, Path]:
@@ -69,7 +69,6 @@ def test_compile_mocked_overflow_error_and_retry_success(tmp_path: Path, capsys:
     draft = tmp_path / "draft_resume.tex"
     draft.write_text("\\documentclass{article}\\begin{document}Test\\end{document}", encoding="utf-8")
 
-    # 1. Simulate LaTeX syntax error -> marks FAILED, preserves job_file and draft, leaves no PDF in out_dir
     def fake_latex_error(cmd, **kwargs):
         work_dir, work_tex = _extract_pdflatex_paths(cmd)
         (work_dir / f"{work_tex.stem}.log").write_text(
@@ -96,11 +95,10 @@ def test_compile_mocked_overflow_error_and_retry_success(tmp_path: Path, capsys:
         )
     assert rc_err == 1
     assert "LATEX_ERROR" in capsys.readouterr().out
-    assert job_file.exists()  # Preserved for agent retry
+    assert job_file.exists()
     assert db.get_job(jid, db_path=db_file)["status"] == "FAILED"
     assert list(out_dir.glob("*.pdf")) == []
 
-    # 2. Simulate 2-page OVERFLOW -> marks FAILED, preserves job_file, leaves no 2-page PDF in out_dir
     def fake_overflow(cmd, **kwargs):
         work_dir, work_tex = _extract_pdflatex_paths(cmd)
         (work_dir / f"{work_tex.stem}.pdf").write_bytes(b"%PDF-1.4 fake 2p")
@@ -132,7 +130,6 @@ def test_compile_mocked_overflow_error_and_retry_success(tmp_path: Path, capsys:
     assert db.get_job(jid, db_path=db_file)["status"] == "FAILED"
     assert list(out_dir.glob("*.pdf")) == []
 
-    # 3. Simulate trimmed 1-page retry -> transitions FAILED -> TAILORED, saves PDF/TeX, removes job_file & draft
     def fake_ok_1p(cmd, **kwargs):
         work_dir, work_tex = _extract_pdflatex_paths(cmd)
         (work_dir / f"{work_tex.stem}.pdf").write_bytes(b"%PDF-1.4 fake 1p")
@@ -169,15 +166,14 @@ def test_compile_mocked_overflow_error_and_retry_success(tmp_path: Path, capsys:
     assert (out_dir / "Acme_AI_AI_Engineer_AC-9.tex").exists()
 
 
-def test_real_pdflatex_smoke_compile_from_sandbox_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Compiles a temporary copy of base_resume.example.tex via real MiKTeX pdflatex from a sandbox CWD."""
+def test_real_pdflatex_smoke_compile_from_resume_bank(tmp_path: Path):
+    """Renders templates/resume_bank/ and compiles a 1-page PDF via real MiKTeX pdflatex."""
     assert build_resume.find_pdflatex() is not None, "MiKTeX pdflatex must be installed for smoke test"
 
     db_file = tmp_path / "data" / "jobs.db"
     out_dir = tmp_path / "tailored_resumes"
-    sandbox_cwd = tmp_path / "sandbox"
-    sandbox_queue = sandbox_cwd / "queue"
-    sandbox_queue.mkdir(parents=True)
+    q_dir = tmp_path / "queue"
+    q_dir.mkdir(parents=True)
 
     jid, _ = db.upsert_job(
         raw_text="Smoke test ML Engineer role",
@@ -186,36 +182,36 @@ def test_real_pdflatex_smoke_compile_from_sandbox_cwd(tmp_path: Path, monkeypatc
         status="PREFILTER_PASSED",
         db_path=db_file,
     )
-
-    staged_job = sandbox_queue / f"job_{jid}.txt"
+    staged_job = q_dir / f"job_{jid}.txt"
     staged_job.write_text(f"DB_ID: {jid}\nATS_TYPE: lever\n\nSmoke test", encoding="utf-8")
 
-    import shutil
+    bank = resume_bank.load_resume_bank(TEMPLATE_BANK_DIR)
+    selection = resume_bank.resolve_selection(bank, {})
+    rendered_tex = resume_bank.render_resume_tex(bank, selection)
+    res = build_resume.compile_tex_source(rendered_tex, work_dir_parent=out_dir)
 
-    draft_copy = sandbox_cwd / "draft_resume.tex"
-    shutil.copy2(TEMPLATE_RESUME, draft_copy)
+    assert res.ok is True, res.error
+    assert res.pages == 1
+    assert res.fill_ratio is not None and 0.4 <= res.fill_ratio <= 1.0
+    assert res.pdf_bytes is not None
 
-    # Run from inside sandbox_cwd to verify CWD-independent path resolution
-    monkeypatch.chdir(sandbox_cwd)
-    rc = build_resume.main(
-        [
-            "compile",
-            "--db-id", str(jid),
-            "--job-file", "queue/" + staged_job.name,
-            "--company", "SmokeCo",
-            "--role", "ML Engineer",
-            "--job-id", "SMK-101",
-            "--score", "9",
-            "--reason", "End-to-end real pdflatex smoke test.",
-            "--tex-file", "draft_resume.tex",
-            "--db-path", str(db_file),
-            "--output-dir", str(out_dir),
-        ]
+    tex_out, pdf_out = build_resume.save_compiled_resume(
+        tex_source=rendered_tex,
+        pdf_bytes=res.pdf_bytes,
+        db_id=jid,
+        job_file=staged_job,
+        company="SmokeCo",
+        role="ML Engineer",
+        job_id="SMK-101",
+        score=9,
+        reason="End-to-end real pdflatex smoke test.",
+        db_path=db_file,
+        output_dir=out_dir,
     )
-    assert rc == 0
-    compiled_pdf = out_dir / "SmokeCo_ML_Engineer_SMK-101.pdf"
-    assert compiled_pdf.exists()
-    assert compiled_pdf.stat().st_size > 5000
+    assert pdf_out.exists()
+    assert tex_out.exists()
+    assert pdf_out.stat().st_size > 5000
+    assert "RESUME_FILL_PT" not in tex_out.read_text(encoding="utf-8")
 
     row = db.get_job(jid, db_path=db_file)
     assert row["status"] == "TAILORED"
@@ -226,50 +222,6 @@ def test_real_pdflatex_smoke_compile_from_sandbox_cwd(tmp_path: Path, monkeypatc
     assert len(csv_rows) == 1
     assert csv_rows[0]["Company"] == "SmokeCo"
     assert csv_rows[0]["Status"] == "TAILORED"
-
-
-def test_sandbox_isolation_and_base_resume_untouched(tmp_path: Path):
-    import shutil
-
-    fake_root = tmp_path / "project"
-    (fake_root / "docs").mkdir(parents=True)
-    (fake_root / "queue").mkdir(parents=True)
-    (fake_root / "data").mkdir(parents=True)
-    (fake_root / "user_data" / "config").mkdir(parents=True)
-
-    source_resume = fake_root / "user_data" / "base_resume.tex"
-    shutil.copy2(TEMPLATE_RESUME, source_resume)
-    before_hash = hashlib.sha256(source_resume.read_bytes()).hexdigest()
-
-    shutil.copy2(PROJECT_ROOT / "docs" / "AGENT_PROMPT.md", fake_root / "docs" / "AGENT_PROMPT.md")
-    (fake_root / "queue" / "filter_context.txt").write_text("MIN_LLM_FIT_SCORE: 6\n", encoding="utf-8")
-    (fake_root / "queue" / "job_1.txt").write_text("DB_ID: 1\nATS_TYPE: custom\n\nJob", encoding="utf-8")
-    (fake_root / "data" / "jobs.db").write_text("secret db", encoding="utf-8")
-    (fake_root / "user_data" / "config" / "profile.yaml").write_text("secret vault", encoding="utf-8")
-    (fake_root / "build_resume.py").write_text("# script", encoding="utf-8")
-
-    sandbox_dir = fake_root / "sandbox"
-    staged_cnt = run_agent.stage_sandbox(fake_root, sandbox_dir)
-    assert staged_cnt == 1
-
-    sandbox_items = {p.relative_to(sandbox_dir).as_posix() for p in sandbox_dir.rglob("*")}
-    assert sandbox_items == {
-        "base_resume.tex",
-        "AGENT_PROMPT.md",
-        "queue",
-        "queue/filter_context.txt",
-        "queue/job_1.txt",
-    }
-
-    assert hashlib.sha256(source_resume.read_bytes()).hexdigest() == before_hash
-    diff = subprocess.run(
-        ["git", "diff", "--", "templates/base_resume.example.tex"],
-        cwd=str(PROJECT_ROOT),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert diff.stdout == ""
 
 
 def test_pdflatex_uses_no_shell_escape(tmp_path: Path):
@@ -317,34 +269,6 @@ def test_pdflatex_uses_no_shell_escape(tmp_path: Path):
     assert "-no-shell-escape" in seen_cmds[0]
 
 
-def test_run_agent_passes_sandbox_flags_and_prompt_has_no_fabrication_rule(tmp_path: Path):
-    seen_calls: list[tuple[list[str], str | None]] = []
-
-    def fake_run(cmd, cwd=None, **kwargs):
-        seen_calls.append((list(cmd), cwd))
-        return subprocess.CompletedProcess(cmd, 0)
-
-    sandbox_dir = tmp_path / "sandbox"
-    with patch("resume_agent.tailoring.run_agent.stage_sandbox", return_value=1), patch(
-        "resume_agent.tailoring.run_agent.shutil.which", return_value="agy"
-    ), patch("resume_agent.tailoring.run_agent.subprocess.run", side_effect=fake_run):
-        rc = run_agent.run_headless_agent(sandbox_dir=sandbox_dir, keep_sandbox=True)
-
-    assert rc == 0
-    assert len(seen_calls) == 1
-    cmd, cwd = seen_calls[0]
-    assert cwd == str(sandbox_dir)
-    assert "--sandbox" in cmd
-    for folder in ("tailored_resumes", "data", "queue"):
-        expected = str(run_agent.PROJECT_ROOT / folder)
-        assert expected in cmd
-        idx = cmd.index(expected)
-        assert idx > 0 and cmd[idx - 1] == "--add-dir"
-
-    agent_prompt = (PROJECT_ROOT / "docs" / "AGENT_PROMPT.md").read_text(encoding="utf-8")
-    assert "regardless of whether it appears in the ground-truth base resume or not" not in agent_prompt
-
-
 def test_build_unique_stem_avoids_pdf_collision_across_jobs(tmp_path: Path):
     db_file = tmp_path / "jobs.db"
     out_dir = tmp_path / "tailored"
@@ -376,33 +300,60 @@ def test_build_unique_stem_avoids_pdf_collision_across_jobs(tmp_path: Path):
         conn.execute("UPDATE jobs SET tailored_pdf_path = ? WHERE id = ?", (str(first_pdf), jid1))
     conn.close()
 
-    # Same job re-compiling reuses its own stem
     stem1 = build_resume._build_unique_stem(out_dir, "Acme", "SWE", "REQ-1", jid1, db_path=db_file)
     assert stem1 == out_dir / "Acme_SWE_REQ-1"
 
-    # Different job with colliding company/role/job_id gets _DB{id}
     stem2 = build_resume._build_unique_stem(out_dir, "Acme", "SWE", "REQ-1", jid2, db_path=db_file)
     assert stem2 == out_dir / f"Acme_SWE_DB{jid2}"
 
 
-def test_run_agent_forwards_custom_dir_flags(tmp_path: Path):
+def test_run_agent_forwards_custom_dir_flags_and_compiles_json_selection(tmp_path: Path):
     q_dir = tmp_path / "custom_queue"
+    q_dir.mkdir(parents=True)
     db_file = tmp_path / "custom_data" / "jobs.db"
     out_dir = tmp_path / "custom_out"
-    sandbox_dir = tmp_path / "sandbox"
-    seen_calls: list[list[str]] = []
+    bank_dir = tmp_path / "resume_bank"
+    shutil.copytree(TEMPLATE_BANK_DIR, bank_dir)
 
-    def fake_run(cmd, cwd=None, **kwargs):
-        seen_calls.append(list(cmd))
-        return subprocess.CompletedProcess(cmd, 0)
+    jid, _ = db.upsert_job(
+        raw_text="Python Backend Engineer",
+        canonical_url="https://jobs.lever.co/acme/1",
+        company="Acme",
+        role="Backend Eng",
+        ats_type="lever",
+        status="PREFILTER_PASSED",
+        db_path=db_file,
+    )
+    (q_dir / f"job_{jid}.txt").write_text(f"DB_ID: {jid}\n\nPython Backend Engineer\n", encoding="utf-8")
+    (q_dir / "filter_context.txt").write_text("MIN_LLM_FIT_SCORE: 6\n", encoding="utf-8")
 
-    with patch("resume_agent.tailoring.run_agent.stage_sandbox", return_value=1) as mock_stage, patch(
-        "resume_agent.tailoring.run_agent.shutil.which", return_value="agy"
-    ), patch("resume_agent.tailoring.run_agent.subprocess.run", side_effect=fake_run):
+    selection_payload = {
+        "company": "Acme",
+        "role": "Backend Eng",
+        "job_id": "AC-42",
+        "score": 8,
+        "reason": "Strong Python/SQL/FastAPI fit.",
+        "experience_ids": ["exp_example_corp", "exp_example_uni_ta"],
+        "project_ids": ["proj_workflow_task_runner", "proj_distributed_log_analyzer"],
+        "bullet_ids": ["exp_example_etl", "exp_example_cache_perf"],
+        "skill_ids": ["python", "sql", "fastapi"],
+    }
+
+    def fake_complete(_self, _prompt: str) -> str:
+        return json.dumps(selection_payload)
+
+    def fake_compile(tex_source: str, **_kwargs) -> build_resume.CompileResult:
+        assert "Jane Doe" in tex_source
+        return build_resume.CompileResult(ok=True, pages=1, fill_ratio=0.92, pdf_bytes=b"%PDF-1.4 ok")
+
+    with patch("resume_agent.tailoring.run_agent.LLMClient.complete", new=fake_complete), patch(
+        "resume_agent.tailoring.run_agent.build_resume.compile_tex_source", side_effect=fake_compile
+    ):
         rc = run_agent.main(
             [
-                "--sandbox-dir",
-                str(sandbox_dir),
+                "--skip-fit-prepass",
+                "--resume-bank-dir",
+                str(bank_dir),
                 "--queue-dir",
                 str(q_dir),
                 "--db-path",
@@ -413,18 +364,15 @@ def test_run_agent_forwards_custom_dir_flags(tmp_path: Path):
         )
 
     assert rc == 0
-    assert mock_stage.call_args.kwargs["queue_dir"] == q_dir.resolve()
-    cmd = seen_calls[0]
-    assert str(out_dir.resolve()) in cmd
-    assert str(db_file.resolve().parent) in cmd
-    assert str(q_dir.resolve()) in cmd
-    prompt = cmd[-1]
-    assert db_file.resolve().as_posix() in prompt
-    assert out_dir.resolve().as_posix() in prompt
+    assert (out_dir / "Acme_Backend_Eng_AC-42.pdf").is_file()
+    assert (out_dir / "Acme_Backend_Eng_AC-42.tex").is_file()
+    assert not (q_dir / f"job_{jid}.txt").exists()
 
 
 def test_lint_resume_style_detects_cliches_and_duplicate_verbs_and_ignores_comments():
-    assert build_resume.lint_resume_style(TEMPLATE_RESUME.read_text(encoding="utf-8")) == []
+    bank = resume_bank.load_resume_bank(TEMPLATE_BANK_DIR)
+    rendered = resume_bank.render_resume_tex(bank, resume_bank.resolve_selection(bank, {}))
+    assert build_resume.lint_resume_style(rendered) == []
 
     bad_tex = r"""
 \documentclass{article}
@@ -569,7 +517,6 @@ def test_pdflatex_skips_second_pass_without_xref_warning_and_reruns_when_needed(
     assert pass_counts[0] == 1
     assert not (out_dir / "batch_summary.csv").exists()
 
-    # Now verify conditional 2nd pass when log warns about unresolved cross-references
     jid2, _ = db.upsert_job(raw_text="ML Role 2", status="PREFILTER_PASSED", db_path=db_file)
     jf2 = q_dir / f"job_{jid2}.txt"
     jf2.write_text(f"DB_ID: {jid2}\n\nML Role 2", encoding="utf-8")

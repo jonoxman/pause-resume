@@ -1,38 +1,20 @@
 import json
-import subprocess
+import shutil
+import threading
 from pathlib import Path
-from unittest.mock import patch
 
+from resume_agent import PROJECT_ROOT
 from resume_agent.apply import answer_drafter
 from resume_agent.apply.llm_client import LLMClientError
-from resume_agent.core import db
+from resume_agent.core import db, resume_bank
 from resume_agent.discovery import prep_queue
-from resume_agent.tailoring import fit_scorer, run_agent
+from resume_agent.tailoring import build_resume, fit_scorer, run_agent
+
+TEMPLATE_BANK_DIR = PROJECT_ROOT / "templates" / "resume_bank"
 
 
-def _write_sample_base_resume(path: Path) -> None:
-    path.write_text(
-        r"""
-\documentclass{article}
-\begin{document}
-\header{Experience}
-\textbf{Acme Lab} \hfill ML Intern
-\begin{itemize}
-\item Built an ETL pipeline using Python and SQL, cutting errors by 40\%.
-\end{itemize}
-\header{Projects}
-\textbf{Active Project}
-\begin{itemize}
-\item Trained a PyTorch classifier achieving 92\% accuracy.
-\end{itemize}
-% \textbf{Commented Secret Project}
-% \begin{itemize}
-% \item Built a Kubernetes distributed inference engine in Go and Rust.
-% \end{itemize}
-\end{document}
-""".strip(),
-        encoding="utf-8",
-    )
+def _copy_sample_resume_bank(bank_dir: Path) -> None:
+    shutil.copytree(TEMPLATE_BANK_DIR, bank_dir, dirs_exist_ok=True)
 
 
 def _write_filter_context(queue_dir: Path, min_score: int = 6) -> None:
@@ -47,8 +29,24 @@ def _write_filter_context(queue_dir: Path, min_score: int = 6) -> None:
 
 
 def test_clean_latex_resume_includes_commented_projects_only_when_requested(tmp_path: Path):
-    tex_path = tmp_path / "base_resume.tex"
-    _write_sample_base_resume(tex_path)
+    tex_path = tmp_path / "sample.tex"
+    tex_path.write_text(
+        r"""
+\documentclass{article}
+\begin{document}
+\header{Projects}
+\textbf{Active Project}
+\begin{itemize}
+\item Trained a PyTorch classifier achieving 92\% accuracy.
+\end{itemize}
+% \textbf{Commented Secret Project}
+% \begin{itemize}
+% \item Built a Kubernetes distributed inference engine in Go and Rust.
+% \end{itemize}
+\end{document}
+""".strip(),
+        encoding="utf-8",
+    )
     raw = tex_path.read_text(encoding="utf-8")
 
     without_comments = answer_drafter.clean_latex_resume(raw)
@@ -66,11 +64,10 @@ def test_score_staged_queue_batches_truncates_skips_and_prepends_metadata(tmp_pa
     db.init_db(db_path)
     queue_dir = tmp_path / "queue"
     out_dir = tmp_path / "tailored"
-    resume_path = tmp_path / "base_resume.tex"
-    _write_sample_base_resume(resume_path)
+    bank_dir = tmp_path / "resume_bank"
+    _copy_sample_resume_bank(bank_dir)
     _write_filter_context(queue_dir, min_score=6)
 
-    # Create 7 staged jobs so batch_size=6 produces 2 LLM calls (6 + 1)
     job_ids: list[int] = []
     long_marker = "X" * 4000
     for idx in range(1, 8):
@@ -95,7 +92,6 @@ def test_score_staged_queue_batches_truncates_skips_and_prepends_metadata(tmp_pa
     class FakeClient:
         def complete(self, prompt: str) -> str:
             seen_prompts.append(prompt)
-            # First batch has 6 jobs, second batch has 1 job
             if len(seen_prompts) == 1:
                 payload = [
                     {
@@ -144,7 +140,7 @@ def test_score_staged_queue_batches_truncates_skips_and_prepends_metadata(tmp_pa
         queue_dir=queue_dir,
         db_path=db_path,
         output_dir=out_dir,
-        base_resume_path=resume_path,
+        resume_bank_dir=bank_dir,
         batch_size=6,
         max_workers=1,
         llm_client=FakeClient(),
@@ -152,8 +148,7 @@ def test_score_staged_queue_batches_truncates_skips_and_prepends_metadata(tmp_pa
     )
 
     assert len(seen_prompts) == 2
-    assert "Commented Secret Project" in seen_prompts[0]
-    # 2400-char smart truncation preserves head/constraints while dropping excessive length
+    assert "Model Evaluation Harness" in seen_prompts[0]
     assert long_marker not in seen_prompts[0]
 
     assert summary["total"] == 7
@@ -162,13 +157,11 @@ def test_score_staged_queue_batches_truncates_skips_and_prepends_metadata(tmp_pa
     assert summary["kept"] == 5
     assert summary["failed_open_batches"] == 0
 
-    # Rejected jobs deleted from queue and marked REJECTED_LLM in DB
     for rejected_id in (job_ids[1], job_ids[6]):
         assert not (queue_dir / f"job_{rejected_id}.txt").exists()
         row = db.get_job(rejected_id, db_path=db_path)
         assert row is not None and row["status"] == "REJECTED_LLM"
 
-    # Surviving job has metadata prepended
     surviving_text = (queue_dir / f"job_{job_ids[0]}.txt").read_text(encoding="utf-8")
     assert surviving_text.startswith(
         "COMPANY: AlphaCo\nROLE: ML Intern\nJOB_ID: A-1\nFIT_SCORE: 8\nFIT_REASON: Strong PyTorch match.\n"
@@ -182,8 +175,8 @@ def test_score_staged_queue_fails_open_on_llm_error_or_malformed_json(tmp_path: 
     db.init_db(db_path)
     queue_dir = tmp_path / "queue"
     out_dir = tmp_path / "tailored"
-    resume_path = tmp_path / "base_resume.tex"
-    _write_sample_base_resume(resume_path)
+    bank_dir = tmp_path / "resume_bank"
+    _copy_sample_resume_bank(bank_dir)
     _write_filter_context(queue_dir, min_score=6)
 
     jid1, _ = db.upsert_job(
@@ -196,7 +189,6 @@ def test_score_staged_queue_fails_open_on_llm_error_or_malformed_json(tmp_path: 
     )
     (queue_dir / f"job_{jid1}.txt").write_text(f"DB_ID: {jid1}\n\nJob 1 text\n", encoding="utf-8")
 
-    # 1. Malformed JSON fails open
     class BadJsonClient:
         def complete(self, prompt: str) -> str:
             return "not valid json at all"
@@ -205,14 +197,13 @@ def test_score_staged_queue_fails_open_on_llm_error_or_malformed_json(tmp_path: 
         queue_dir=queue_dir,
         db_path=db_path,
         output_dir=out_dir,
-        base_resume_path=resume_path,
+        resume_bank_dir=bank_dir,
         llm_client=BadJsonClient(),
         project_root=tmp_path,
     )
     assert res1["failed_open_batches"] == 1
     assert (queue_dir / f"job_{jid1}.txt").exists()
 
-    # 2. LLMClientError fails open
     class ErrorClient:
         def complete(self, prompt: str) -> str:
             raise LLMClientError("quota exceeded")
@@ -221,7 +212,7 @@ def test_score_staged_queue_fails_open_on_llm_error_or_malformed_json(tmp_path: 
         queue_dir=queue_dir,
         db_path=db_path,
         output_dir=out_dir,
-        base_resume_path=resume_path,
+        resume_bank_dir=bank_dir,
         llm_client=ErrorClient(),
         project_root=tmp_path,
     )
@@ -229,111 +220,96 @@ def test_score_staged_queue_fails_open_on_llm_error_or_malformed_json(tmp_path: 
     assert (queue_dir / f"job_{jid1}.txt").exists()
 
 
-def test_run_agent_isolated_one_job_per_call_and_fallback_only_on_failed(tmp_path: Path):
+def test_run_agent_json_selection_and_fallback_only_on_invalid_json(tmp_path: Path):
     db_path = tmp_path / "jobs.db"
     db.init_db(db_path)
     queue_dir = tmp_path / "queue"
     out_dir = tmp_path / "tailored"
-    sandbox_dir = tmp_path / "sandbox"
-    resume_path = tmp_path / "base_resume.tex"
-    _write_sample_base_resume(resume_path)
+    bank_dir = tmp_path / "resume_bank"
+    _copy_sample_resume_bank(bank_dir)
     _write_filter_context(queue_dir, min_score=6)
 
     jid1, _ = db.upsert_job(
-        raw_text="Job 1",
+        raw_text="Job 1 Python Backend",
         canonical_url="https://boards.greenhouse.io/c1/jobs/1",
         company="C1",
-        role="ML",
+        role="Backend",
         ats_type="greenhouse",
         db_path=db_path,
     )
     jid2, _ = db.upsert_job(
-        raw_text="Job 2",
+        raw_text="Job 2 ML Engineer",
         canonical_url="https://boards.greenhouse.io/c2/jobs/2",
         company="C2",
-        role="AI",
+        role="ML",
         ats_type="greenhouse",
         db_path=db_path,
     )
-    (queue_dir / f"job_{jid1}.txt").write_text(f"DB_ID: {jid1}\n\nJob 1\n", encoding="utf-8")
-    (queue_dir / f"job_{jid2}.txt").write_text(f"DB_ID: {jid2}\n\nJob 2\n", encoding="utf-8")
+    (q_file1 := queue_dir / f"job_{jid1}.txt").write_text(f"DB_ID: {jid1}\n\nJob 1 Python Backend\n", encoding="utf-8")
+    (q_file2 := queue_dir / f"job_{jid2}.txt").write_text(f"DB_ID: {jid2}\n\nJob 2 ML Engineer\n", encoding="utf-8")
 
-    invocations: list[tuple[str, list[str]]] = []
+    primary_calls: list[str] = []
+    fallback_calls: list[str] = []
 
-    def fake_run(cmd, cwd=None, **kwargs):
-        model_idx = cmd.index("--model") + 1
-        used_model = cmd[model_idx]
-        staged_jobs = sorted(p.name for p in (Path(cwd) / "queue").glob("job_*.txt"))
-        invocations.append((used_model, staged_jobs))
+    class PrimaryClient:
+        def complete(self, prompt: str) -> str:
+            primary_calls.append(prompt)
+            if "Job 1 Python Backend" in prompt:
+                return json.dumps(
+                    {
+                        "company": "C1",
+                        "role": "Backend",
+                        "job_id": "J1",
+                        "score": 8,
+                        "reason": "Good fit",
+                        "experience_ids": ["exp_example_corp"],
+                        "project_ids": ["proj_workflow_task_runner"],
+                        "bullet_ids": ["exp_example_etl", "exp_example_cache_perf"],
+                        "skill_ids": ["python", "sql", "fastapi"],
+                    }
+                )
+            # Job 2 returns malformed JSON -> triggers fallback client
+            return "not-json"
 
-        # Job 1 succeeds on primary model (delete sandbox job file + mark TAILORED)
-        if staged_jobs == [f"job_{jid1}.txt"]:
-            (Path(cwd) / "queue" / f"job_{jid1}.txt").unlink()
-            db.update_tailoring_result(
-                jid1,
-                status="TAILORED",
-                company="C1",
-                role="ML",
-                job_id="1",
-                fit_score=8,
-                fit_reason="Good fit",
-                db_path=db_path,
+    class FallbackClient:
+        def complete(self, prompt: str) -> str:
+            fallback_calls.append(prompt)
+            return json.dumps(
+                {
+                    "company": "C2",
+                    "role": "ML",
+                    "job_id": "J2",
+                    "score": 9,
+                    "reason": "Recovered via fallback",
+                    "experience_ids": ["exp_example_corp", "exp_civic_data_lab"],
+                    "project_ids": ["proj_model_eval_harness"],
+                    "bullet_ids": ["exp_civic_features", "proj_eval_bench"],
+                    "skill_ids": ["python", "pytorch", "scikit_learn"],
+                }
             )
-        # Job 2 fails on primary model with LATEX_ERROR, succeeds on fallback model
-        elif staged_jobs == [f"job_{jid2}.txt"] and used_model == "gemini-4-hydrogen-low":
-            db.update_tailoring_result(
-                jid2,
-                status="FAILED",
-                company="C2",
-                role="AI",
-                job_id="2",
-                fit_score=7,
-                fit_reason="LATEX_ERROR: undefined control sequence",
-                db_path=db_path,
-            )
-        elif staged_jobs == [f"job_{jid2}.txt"] and used_model == "gemini-4-hydrogen-medium":
-            (Path(cwd) / "queue" / f"job_{jid2}.txt").unlink()
-            db.update_tailoring_result(
-                jid2,
-                status="TAILORED",
-                company="C2",
-                role="AI",
-                job_id="2",
-                fit_score=7,
-                fit_reason="Recovered on fallback",
-                db_path=db_path,
-            )
-        return subprocess.CompletedProcess(cmd, 0)
 
-    with patch("resume_agent.tailoring.run_agent.ops_utils.find_agy_executable", return_value="agy"), patch(
-        "resume_agent.tailoring.run_agent.subprocess.run", side_effect=fake_run
-    ):
-        rc = run_agent.main(
-            [
-                "--skip-fit-prepass",
-                "--workers",
-                "1",
-                "--sandbox-dir",
-                str(sandbox_dir),
-                "--base-resume-path",
-                str(resume_path),
-                "--queue-dir",
-                str(queue_dir),
-                "--db-path",
-                str(db_path),
-                "--output-dir",
-                str(out_dir),
-            ]
-        )
+    rc = run_agent.run_headless_agent(
+        skip_fit_prepass=True,
+        workers=1,
+        resume_bank_dir=bank_dir,
+        queue_dir=queue_dir,
+        db_path=db_path,
+        output_dir=out_dir,
+        tailor_llm_client=PrimaryClient(),
+        fallback_llm_client=FallbackClient(),
+        compile_fn=lambda _tex: build_resume.CompileResult(
+            ok=True, pages=1, fill_ratio=0.92, pdf_bytes=b"%PDF-1.4 ok"
+        ),
+    )
 
     assert rc == 0
-    assert invocations == [
-        ("gemini-4-hydrogen-low", [f"job_{jid1}.txt"]),
-        ("gemini-4-hydrogen-low", [f"job_{jid2}.txt"]),
-        ("gemini-4-hydrogen-medium", [f"job_{jid2}.txt"]),
-    ]
-    assert not (queue_dir / f"job_{jid1}.txt").exists()
-    assert not (queue_dir / f"job_{jid2}.txt").exists()
+    assert len(primary_calls) == 2
+    assert len(fallback_calls) == 1
+    assert "Job 2 ML Engineer" in fallback_calls[0]
+    assert not q_file1.exists()
+    assert not q_file2.exists()
+    assert db.get_job(jid1, db_path=db_path)["status"] == "TAILORED"
+    assert db.get_job(jid2, db_path=db_path)["status"] == "TAILORED"
 
 
 def test_geo_residency_rules_in_fit_scorer_and_skip_fit_prepass_prompt(tmp_path: Path):
@@ -377,13 +353,18 @@ def test_geo_residency_rules_in_fit_scorer_and_skip_fit_prepass_prompt(tmp_path:
     assert "score <= 2" in prompt
     assert "On-site or hybrid roles located inside ALLOWED_LOCATIONS remain fully eligible" in prompt
 
-    # --skip-fit-prepass path (docs/AGENT_PROMPT.md) enforces the same hard geo rule
-    agent_prompt = Path("docs/AGENT_PROMPT.md").read_text(encoding="utf-8")
-    assert "RESIDENCE_COUNTRY" in agent_prompt
-    assert "AUTHORIZED_COUNTRIES" in agent_prompt
-    assert "ALLOWED_LOCATIONS" in agent_prompt
-    assert "<= 2" in agent_prompt
-    assert "REJECTED_LLM" in agent_prompt
+    # --skip-fit-prepass path (run_agent.build_selection_prompt) enforces the same hard geo rule
+    bank = resume_bank.load_resume_bank(TEMPLATE_BANK_DIR)
+    sel_prompt = run_agent.build_selection_prompt(
+        bank,
+        "Remote - Indonesia. Must be based in Indonesia.",
+        parsed_ctx,
+    )
+    assert "CANDIDATE_RESIDENCE_COUNTRY: United States" in sel_prompt
+    assert "AUTHORIZED_COUNTRIES: Canada, United States" in sel_prompt
+    assert "ALLOWED_LOCATIONS: Toronto, Remote" in sel_prompt
+    assert "DISALLOWED_LOCATIONS: Indonesia" in sel_prompt
+    assert "score <= 2" in sel_prompt
 
 
 def test_smart_truncate_preserves_residency_clause_and_concurrent_batch_429_retry(tmp_path: Path):
@@ -398,16 +379,14 @@ def test_smart_truncate_preserves_residency_clause_and_concurrent_batch_429_retr
     assert "must be based in Indonesia" in truncated
     assert "Equal Opportunity Employer" not in truncated
 
-    # Concurrent 10-job default batching + 429 retry backoff
     db_path = tmp_path / "jobs.db"
     db.init_db(db_path)
     queue_dir = tmp_path / "queue"
     out_dir = tmp_path / "tailored"
-    resume_path = tmp_path / "base_resume.tex"
-    _write_sample_base_resume(resume_path)
+    bank_dir = tmp_path / "resume_bank"
+    _copy_sample_resume_bank(bank_dir)
     _write_filter_context(queue_dir, min_score=6)
 
-    job_ids: list[int] = []
     for idx in range(1, 13):
         jid, _ = db.upsert_job(
             raw_text=f"Job {idx} Python PyTorch",
@@ -418,9 +397,6 @@ def test_smart_truncate_preserves_residency_clause_and_concurrent_batch_429_retr
             db_path=db_path,
         )
         (queue_dir / f"job_{jid}.txt").write_text(f"DB_ID: {jid}\n\nJob {idx}", encoding="utf-8")
-        job_ids.append(jid)
-
-    import threading
 
     lock = threading.Lock()
     rate_limit_once = {"done": False}
@@ -452,12 +428,11 @@ def test_smart_truncate_preserves_residency_clause_and_concurrent_batch_429_retr
         queue_dir=queue_dir,
         db_path=db_path,
         output_dir=out_dir,
-        base_resume_path=resume_path,
+        resume_bank_dir=bank_dir,
         llm_client=ConcurrentFakeClient(),
         project_root=tmp_path,
         retry_base_delay_sec=0.0,
     )
-    # Default batch_size=10 splits 12 jobs into 10 + 2 (plus 1 retry on 429)
     assert sorted(seen_batch_sizes) in ([2, 10, 10], [2, 2, 10])
     assert summary["total"] == 12
     assert summary["scored"] == 12
@@ -466,16 +441,15 @@ def test_smart_truncate_preserves_residency_clause_and_concurrent_batch_429_retr
     assert (out_dir / "batch_summary.csv").exists()
 
 
-def test_run_agent_parallel_sandboxes_clean_output_and_429_backoff(
+def test_run_agent_parallel_workers_clean_output_and_429_backoff(
     tmp_path: Path, capsys
 ):
     db_path = tmp_path / "jobs.db"
     db.init_db(db_path)
     queue_dir = tmp_path / "queue"
     out_dir = tmp_path / "tailored"
-    sandbox_dir = tmp_path / "sandbox"
-    resume_path = tmp_path / "base_resume.tex"
-    _write_sample_base_resume(resume_path)
+    bank_dir = tmp_path / "resume_bank"
+    _copy_sample_resume_bank(bank_dir)
     _write_filter_context(queue_dir, min_score=6)
 
     job_ids: list[int] = []
@@ -491,60 +465,49 @@ def test_run_agent_parallel_sandboxes_clean_output_and_429_backoff(
         (queue_dir / f"job_{jid}.txt").write_text(f"DB_ID: {jid}\n\nJob {idx}\n", encoding="utf-8")
         job_ids.append(jid)
 
-    import threading
-
     lock = threading.Lock()
-    observed_cwds: list[Path] = []
     retried_429 = {"done": False}
+    seen_threads: set[int] = set()
 
-    def fake_parallel_run(cmd, cwd=None, **kwargs):
-        assert kwargs.get("capture_output") is True
-        cwd_path = Path(cwd)
-        staged = list((cwd_path / "queue").glob("job_*.txt"))
-        assert len(staged) == 1
-        jid = int(staged[0].stem.split("_", 1)[1])
+    class ParallelFakeClient:
+        def complete(self, prompt: str) -> str:
+            with lock:
+                seen_threads.add(threading.get_ident())
+                if not retried_429["done"]:
+                    retried_429["done"] = True
+                    raise LLMClientError("HTTP 429 too many requests")
+            m = __import__("re").search(r"Job (\d+)", prompt)
+            num = m.group(1) if m else "1"
+            return json.dumps(
+                {
+                    "company": f"Co{num}",
+                    "role": "ML",
+                    "job_id": f"J-{num}",
+                    "score": 8,
+                    "reason": "Good fit",
+                    "experience_ids": ["exp_example_corp"],
+                    "project_ids": ["proj_model_eval_harness"],
+                    "bullet_ids": ["exp_example_etl", "proj_eval_bench"],
+                    "skill_ids": ["python", "pytorch"],
+                }
+            )
 
-        with lock:
-            observed_cwds.append(cwd_path)
-            if jid == job_ids[0] and not retried_429["done"]:
-                retried_429["done"] = True
-                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="HTTP 429 too many requests")
-
-        # Simulate build_resume.py updating DB + deleting sandbox job file
-        staged[0].unlink()
-        db.update_tailoring_result(
-            jid,
-            status="TAILORED",
-            company=f"Co{jid}",
-            role="ML",
-            job_id=f"J-{jid}",
-            fit_score=8,
-            fit_reason="Good fit",
-            db_path=db_path,
-        )
-        return subprocess.CompletedProcess(cmd, 0, stdout=f"COMPILED_OK {jid}\n", stderr="")
-
-    with patch("resume_agent.tailoring.run_agent.ops_utils.find_agy_executable", return_value="agy"), patch(
-        "resume_agent.tailoring.run_agent.subprocess.run", side_effect=fake_parallel_run
-    ):
-        rc = run_agent.run_headless_agent(
-            skip_fit_prepass=True,
-            workers=3,
-            sandbox_dir=sandbox_dir,
-            base_resume_path=resume_path,
-            queue_dir=queue_dir,
-            db_path=db_path,
-            output_dir=out_dir,
-            retry_base_delay_sec=0.0,
-        )
+    rc = run_agent.run_headless_agent(
+        skip_fit_prepass=True,
+        workers=3,
+        resume_bank_dir=bank_dir,
+        queue_dir=queue_dir,
+        db_path=db_path,
+        output_dir=out_dir,
+        tailor_llm_client=ParallelFakeClient(),
+        compile_fn=lambda _tex: build_resume.CompileResult(
+            ok=True, pages=1, fill_ratio=0.91, pdf_bytes=b"%PDF-1.4 ok"
+        ),
+        retry_base_delay_sec=0.0,
+    )
 
     assert rc == 0
-    # Each job used an isolated per-job sandbox folder under sandbox/job_<id>/
-    assert all(p.parent == sandbox_dir and p.name.startswith("job_") for p in observed_cwds)
-    assert len({p.name for p in observed_cwds}) == 4
-    # Sandboxes cleaned up after completion
-    assert not sandbox_dir.exists()
-    # All 4 jobs marked TAILORED and queue drained
+    assert len(seen_threads) >= 1
     for jid in job_ids:
         assert not (queue_dir / f"job_{jid}.txt").exists()
         assert db.get_job(jid, db_path=db_path)["status"] == "TAILORED"

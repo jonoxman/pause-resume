@@ -1,0 +1,35 @@
+educations:
+  - id: "edu_bs_cs"
+    institution: "Example University"
+    degree: "Bachelor of Science"
+    field: "Computer Science"
+    graduation_date: "2026-05"
+    dates: "Graduated May 2026"
+    location: "Anytown, US"
+    pinned: true
+    notes:
+      - "GPA: 3.85/4.00"
+    coursework:
+      - id: "cw_dist_sys"
+        name: "Distributed Systems"
+        tags: ["backend", "systems", "distributed"]
+      - id: "cw_ml"
+        name: "Machine Learning"
+        tags: ["ml", "ai"]
+      - id: "cw_db"
+        name: "Database Internals"
+        tags: ["database", "sql", "data"]
+
+  - id: "edu_cert_cloud"
+    institution: "Example Institute of Technology"
+    degree: "Certificate"
+    field: "Applied Data Engineering"
+    graduation_date: "2025-01"
+    dates: "Jan 2025"
+    location: "Remote"
+    pinned: false
+    notes: []
+    coursework:
+      - id: "cw_stream_proc"
+        name: "Stream Processing"
+        tags: ["data", "etl"]

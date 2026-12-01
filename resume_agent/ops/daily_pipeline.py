@@ -55,12 +55,12 @@ def select_jobs_for_tailoring(
     max_tailor: int,
     *,
     parsed_resume: Optional[resume_parser.ParsedResume] = None,
-    base_resume_path: Optional[Path | str] = None,
+    resume_bank_dir: Optional[Path | str] = None,
 ) -> list[dict[str, Any]]:
     """
     Orders PREFILTER_PASSED jobs by:
       (a) preferred company first (via prefilter.term_matches on extract_company_header),
-      (b) resume match score DESC (when base_resume.tex is available),
+      (b) resume match score DESC (when resume_bank/ is available),
       (c) newest COALESCE(posted_at, created_at) DESC,
       (d) id ASC,
     and returns up to `max_tailor` jobs.
@@ -71,14 +71,14 @@ def select_jobs_for_tailoring(
 
     resolved_resume = parsed_resume
     if resolved_resume is None:
-        resume_file = (
-            Path(base_resume_path)
-            if base_resume_path is not None
-            else config_loader.get_default_base_resume_path()
+        bank_dir = (
+            Path(resume_bank_dir)
+            if resume_bank_dir is not None
+            else config_loader.get_default_resume_bank_dir()
         )
-        if resume_file.exists():
+        if bank_dir.is_dir():
             try:
-                resolved_resume = resume_parser.parse_resume_file(resume_file)
+                resolved_resume = resume_parser.parse_resume_bank(bank_dir)
             except Exception:
                 resolved_resume = None
 

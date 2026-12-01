@@ -145,6 +145,34 @@ def extract_personal_tokens(
                 _add_link_tokens(tokens, links.get("github"))
                 _add_link_tokens(tokens, links.get("linkedin"))
 
+    bank_path = resolved_user_dir / "resume_bank" / "bank.yaml"
+    if bank_path.is_file():
+        try:
+            bank_data = yaml.safe_load(bank_path.read_text(encoding="utf-8")) or {}
+        except Exception:
+            bank_data = {}
+        if isinstance(bank_data, dict):
+            header = bank_data.get("header") or {}
+            if isinstance(header, dict):
+                _add_token(tokens, header.get("full_name"), min_len=4)
+                contact_items = header.get("contact_items") or []
+                if isinstance(contact_items, list):
+                    for item in contact_items:
+                        if not isinstance(item, str):
+                            continue
+                        for email_match in _EMAIL_RE.finditer(item):
+                            _add_token(tokens, email_match.group(0), min_len=5)
+                        for phone_match in _PHONE_RE.finditer(item):
+                            _add_phone_tokens(tokens, phone_match.group(0))
+                        _add_token(tokens, item, min_len=5)
+                links = header.get("links") or []
+                if isinstance(links, list):
+                    for link in links:
+                        if isinstance(link, dict):
+                            _add_link_tokens(tokens, link.get("url"))
+                        elif isinstance(link, str):
+                            _add_link_tokens(tokens, link)
+
     resume_path = resolved_user_dir / "base_resume.tex"
     if resume_path.is_file():
         tex_text = resume_path.read_text(encoding="utf-8", errors="replace")
@@ -188,6 +216,14 @@ def _scan_text(text: str, label: str, personal_tokens: Iterable[str]) -> list[st
     return violations
 
 
+_BLOCKED_PREFIXES = ("user_data/", "tmp_staging/", "_staging/", "migration_tmp/")
+
+
+def _is_blocked_repo_path(rel: str) -> bool:
+    norm = rel.replace("\\", "/").lstrip("./")
+    return any(norm.startswith(prefix) for prefix in _BLOCKED_PREFIXES)
+
+
 def scan_tracked_files(
     project_root: Path = PROJECT_ROOT,
     user_dir: Path | None = None,
@@ -205,8 +241,8 @@ def scan_tracked_files(
     violations: list[str] = []
 
     for rel in tracked:
-        if rel.startswith("user_data/"):
-            violations.append(f"{rel}: personal file under user_data/ must not be tracked")
+        if _is_blocked_repo_path(rel):
+            violations.append(f"{rel}: personal/staging file must not be tracked")
             continue
         p = root / rel
         if not p.is_file():
@@ -232,8 +268,8 @@ def scan_staged_changes(
 
     violations: list[str] = []
     for rel in staged_files:
-        if rel.startswith("user_data/"):
-            violations.append(f"{rel}: staging files under user_data/ is blocked")
+        if _is_blocked_repo_path(rel):
+            violations.append(f"{rel}: staging files under blocked personal/staging directory is prohibited")
 
     diff_text = subprocess.check_output(
         ["git", "diff", "--cached", "-U0"],

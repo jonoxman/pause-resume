@@ -733,7 +733,7 @@ class BaseATSAdapter:
         """
         When answer_drafting.auto_draft_on_apply is True, drafts answers for newly
         discovered unanswered_questions and injects them with [REVIEW] highlighting.
-        Fails open gracefully if LLMClient, DB, or base_resume.tex is unavailable.
+        Fails open gracefully if LLMClient, DB, or resume_bank/ is unavailable.
         """
         drafting_cfg = self.apply_config.get("answer_drafting")
         if not isinstance(drafting_cfg, Mapping) or not drafting_cfg.get("auto_draft_on_apply"):
@@ -903,14 +903,13 @@ class BaseATSAdapter:
 
 def parse_structured_experience_and_education(
     profile: Mapping[str, Any],
-    base_resume_path: Optional[Path] = None,
+    resume_bank_dir: Optional[Path] = None,
 ) -> dict[str, list[dict[str, str]]]:
     """
-    Parses structured Work Experience and Education entries from user_data/base_resume.tex
-    merged with profile.yaml for repeatable multi-step portal form sections.
+    Loads structured Work Experience and Education entries from `user_data/resume_bank/`
+    merged with `profile.yaml` for repeatable multi-step portal form sections.
     """
-    from resume_agent.core import config_loader
-    from resume_agent.ops import init_workspace
+    from resume_agent.core import config_loader, resume_bank
 
     experiences: list[dict[str, str]] = []
     educations: list[dict[str, str]] = []
@@ -940,114 +939,16 @@ def parse_structured_experience_and_education(
                 }
             )
 
-    resume_file = Path(base_resume_path) if base_resume_path else config_loader.get_default_base_resume_path()
-    if resume_file.is_file():
+    bank_dir = Path(resume_bank_dir) if resume_bank_dir else config_loader.get_default_resume_bank_dir()
+    if bank_dir.is_dir():
         try:
-            tex_text = resume_file.read_text(encoding="utf-8")
+            bank = resume_bank.load_resume_bank(bank_dir, validate_latex=False)
+            structured = resume_bank.bank_to_structured_experience_and_education(bank)
             if not educations:
-                parsed = init_workspace.parse_base_resume(tex_text)
-                for edu in parsed.get("education") or []:
-                    educations.append(
-                        {
-                            "school": str(edu.get("institution") or "").strip(),
-                            "degree": str(edu.get("degree") or "").strip(),
-                            "field": str(edu.get("field") or "").strip(),
-                            "graduation_date": str(edu.get("graduation_date") or "").strip(),
-                            "location": str(edu.get("location") or "").strip(),
-                        }
-                    )
-
+                educations.extend(structured.get("education") or [])
             if not experiences:
-                stripped = init_workspace._strip_latex_comments(tex_text)
-                doc_match = re.search(r"\\begin\{document\}", stripped)
-                body = stripped[doc_match.end() :] if doc_match else stripped
-                exp_sec = init_workspace._extract_header_section(
-                    body, ("Experience", "Work Experience", "Professional Experience")
-                )
-                if exp_sec:
-                    experiences.extend(_parse_latex_experience_section(exp_sec, init_workspace))
+                experiences.extend(structured.get("experience") or [])
         except Exception:
             pass
 
     return {"experience": experiences, "education": educations}
-
-
-def _parse_latex_experience_section(exp_section: str, init_mod: Any) -> list[dict[str, str]]:
-    """Extracts structured employer/title/date/location/description blocks from a LaTeX Experience section."""
-    entries: list[dict[str, str]] = []
-    lines = [ln.strip() for ln in exp_section.splitlines() if ln.strip()]
-    current: Optional[dict[str, Any]] = None
-    in_bullets = False
-
-    for line in lines:
-        if line.startswith(("\\vspace", "\\begin{itemize}", "\\end{itemize}")):
-            if line.startswith("\\begin{itemize}"):
-                in_bullets = True
-            elif line.startswith("\\end{itemize}"):
-                in_bullets = False
-            continue
-
-        if line.startswith("\\item"):
-            bullet = init_mod._clean_latex_inline(line[len("\\item") :].strip())
-            if current is not None and bullet:
-                current["bullets"].append(bullet)
-            continue
-
-        bf_match = re.search(r"\\textbf\{([^}]*)\}", line)
-        if bf_match and not in_bullets:
-            if current is not None and (current["employer"] or current["title"]):
-                entries.append(
-                    {
-                        "employer": current["employer"],
-                        "title": current["title"],
-                        "start_date": current["start_date"],
-                        "end_date": current["end_date"],
-                        "location": current["location"],
-                        "description": " ".join(current["bullets"]),
-                    }
-                )
-            employer = init_mod._clean_latex_inline(bf_match.group(1))
-            date_raw = ""
-            if r"\hfill" in line:
-                date_raw = init_mod._clean_latex_inline(line.split(r"\hfill", 1)[1])
-            start_d, end_d = _split_date_range(date_raw)
-            current = {
-                "employer": employer,
-                "title": "",
-                "start_date": start_d,
-                "end_date": end_d,
-                "location": "",
-                "bullets": [],
-            }
-            continue
-
-        if current is not None and not current["title"] and not in_bullets:
-            if r"\hfill" in line:
-                left_raw, right_raw = line.split(r"\hfill", 1)
-                current["title"] = init_mod._clean_latex_inline(left_raw)
-                current["location"] = init_mod._clean_latex_inline(right_raw)
-            else:
-                current["title"] = init_mod._clean_latex_inline(line)
-
-    if current is not None and (current["employer"] or current["title"]):
-        entries.append(
-            {
-                "employer": current["employer"],
-                "title": current["title"],
-                "start_date": current["start_date"],
-                "end_date": current["end_date"],
-                "location": current["location"],
-                "description": " ".join(current["bullets"]),
-            }
-        )
-    return entries
-
-
-def _split_date_range(raw: str) -> tuple[str, str]:
-    cleaned = str(raw or "").strip()
-    if not cleaned:
-        return "", ""
-    parts = re.split(r"\s*(?:-|–|—|to)\s*", cleaned, maxsplit=1, flags=re.IGNORECASE)
-    if len(parts) == 2:
-        return parts[0].strip(), parts[1].strip()
-    return cleaned, ""

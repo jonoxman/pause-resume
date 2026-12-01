@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Sequence
 
+from resume_agent.core import resume_bank
+
 _HREF_RE = re.compile(r"\\href\{[^}]*\}\{([^}]*)\}")
 _DECORATIVE_COMMENT_RE = re.compile(r"^\s*%+\s*={3,}.*={3,}\s*%*\s*$")
 _HEADER_RE = re.compile(r"\\header\{([^}]+)\}", re.IGNORECASE)
@@ -283,9 +285,102 @@ def parse_resume_text(tex_text: str) -> ParsedResume:
     )
 
 
+def parse_resume_bank_obj(bank: resume_bank.ResumeBank) -> ParsedResume:
+    """Converts a loaded `ResumeBank` into a `ParsedResume` for BM25 + skill-overlap scoring."""
+    edu_texts = [
+        " ".join(
+            p
+            for p in (
+                resume_bank.clean_latex_inline(ed.degree),
+                resume_bank.clean_latex_inline(ed.field),
+                resume_bank.clean_latex_inline(ed.institution),
+            )
+            if p
+        )
+        for ed in bank.educations
+    ]
+    highest_degree = _parse_highest_degree("\n".join(edu_texts))
+
+    documents: list[tuple[str, ...]] = []
+    corpus_tokens: list[str] = []
+    bullet_texts: list[str] = []
+
+    for exp in bank.experiences:
+        block_parts = [
+            resume_bank.clean_latex_inline(exp.company),
+            resume_bank.clean_latex_inline(exp.title),
+        ]
+        for b in exp.bullets:
+            bt = resume_bank.clean_latex_inline(b.text)
+            if bt:
+                bullet_texts.append(bt)
+                block_parts.append(bt)
+        toks = tokenize_text(" ".join(block_parts))
+        if toks:
+            documents.append(tuple(toks))
+            corpus_tokens.extend(toks)
+
+    for proj in bank.projects:
+        block_parts = [resume_bank.clean_latex_inline(proj.name)]
+        for b in proj.bullets:
+            bt = resume_bank.clean_latex_inline(b.text)
+            if bt:
+                bullet_texts.append(bt)
+                block_parts.append(bt)
+        toks = tokenize_text(" ".join(block_parts))
+        if toks:
+            documents.append(tuple(toks))
+            corpus_tokens.extend(toks)
+
+    skills: set[str] = set()
+    skill_tokens: list[str] = []
+    for sk in bank.skills:
+        for raw_term in (resume_bank.clean_latex_inline(sk.name), *sk.aliases):
+            term = raw_term.strip().lower()
+            if not term or term in _STOPWORDS:
+                continue
+            if len(term) == 1 and term not in _SINGLE_CHAR_KEEP:
+                continue
+            skills.add(term)
+            if "/" in term:
+                for sub in term.split("/"):
+                    sub_clean = sub.strip()
+                    if sub_clean and sub_clean not in _STOPWORDS and len(sub_clean) > 1:
+                        skills.add(sub_clean)
+        skill_tokens.extend(tokenize_text(resume_bank.clean_latex_inline(sk.name)))
+    for cw_ed in bank.educations:
+        for cw in cw_ed.coursework:
+            skill_tokens.extend(tokenize_text(resume_bank.clean_latex_inline(cw.name)))
+
+    if skill_tokens:
+        documents.append(tuple(skill_tokens))
+        corpus_tokens.extend(skill_tokens)
+
+    for bullet in bullet_texts:
+        for tok in tokenize_text(bullet):
+            if not tok.isdigit() and len(tok) >= 2:
+                skills.add(tok)
+
+    return ParsedResume(
+        skills=frozenset(skills),
+        highest_degree=highest_degree,
+        corpus_tokens=tuple(corpus_tokens),
+        documents=tuple(documents),
+    )
+
+
+def parse_resume_bank(bank_dir: Path | str) -> ParsedResume:
+    """Loads a modular `resume_bank/` directory and parses it into a `ParsedResume`."""
+    bank = resume_bank.load_resume_bank(bank_dir, validate_latex=False)
+    return parse_resume_bank_obj(bank)
+
+
 def parse_resume_file(path: Path | str) -> ParsedResume:
-    """Reads and parses a `base_resume.tex` file with explicit UTF-8 encoding."""
-    text = Path(path).read_text(encoding="utf-8")
+    """Reads and parses either a `resume_bank/` directory or a `.tex` resume file."""
+    target = Path(path)
+    if target.is_dir():
+        return parse_resume_bank(target)
+    text = target.read_text(encoding="utf-8")
     return parse_resume_text(text)
 
 

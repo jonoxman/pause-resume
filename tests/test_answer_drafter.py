@@ -529,12 +529,12 @@ def test_grounded_llm_drafting_em_dash_removal_and_human_protection(tmp_path: Pa
     assert rows_after["What is your notice period?"]["source"] == "llm_draft"
 
 
-def test_base_resume_fallback_and_dry_run_no_writes(tmp_path: Path):
+def test_resume_bank_fallback_and_dry_run_no_writes(tmp_path: Path):
+    import shutil
+
     db_path = tmp_path / "jobs.db"
-    (tmp_path / "base_resume.tex").write_text(
-        r"\begin{document}Fallback Base Resume Content\end{document}",
-        encoding="utf-8",
-    )
+    bank_dir = tmp_path / "user_data" / "resume_bank"
+    shutil.copytree(PROJECT_ROOT / "templates" / "resume_bank", bank_dir)
     job_id = _create_job(db_path, tailored_tex_path="tailored_resumes/missing.tex")
 
     dry = draft_answer_for_question(
@@ -562,7 +562,7 @@ def test_base_resume_fallback_and_dry_run_no_writes(tmp_path: Path):
         project_root=tmp_path,
     )
     assert live_mock["status"] == "drafted"
-    assert "Fallback Base Resume Content" in seen[0]
+    assert "Distributed Log Analyzer" in seen[0]
 
 
 def test_draft_answers_cli_dry_run(tmp_path: Path, capsys):

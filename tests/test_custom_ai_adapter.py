@@ -916,29 +916,22 @@ def test_fr304_iframe_delegation_wizard_repeaters_and_cover_letter(
     from resume_agent.apply.adapters import SmartRecruitersAdapter
 
     # 1. Cover letter generator enforces <= 200 words and zero em-dashes
-    fake_tex = tmp_path / "base_resume.tex"
-    fake_tex.write_text(
-        r"""\begin{document}
-\header{Experience}
-\textbf{Acme Corp} \hfill Jan 2024 -- Dec 2025
-Software Engineer \hfill Toronto, ON
-\begin{itemize}
-\item Built distributed Python services.
-\end{itemize}
-\end{document}""",
-        encoding="utf-8",
-    )
+    import shutil
+    from resume_agent import PROJECT_ROOT
+
+    bank_dir = tmp_path / "resume_bank"
+    shutil.copytree(PROJECT_ROOT / "templates" / "resume_bank", bank_dir)
     cl_res = cover_letter.generate_cover_letter_pdf_and_text(
         {"id": 101, "company": "TestCo", "role": "Backend Eng", "raw_text": "Python backend role"},
         synthetic_profile,
         custom_apply_config,
         need_pdf=False,
-        base_resume_path=fake_tex,
-        llm_client=lambda _p: "Dear Hiring Team, I built distributed Python services at Acme Corp—delivering reliable APIs.",
+        resume_bank_dir=bank_dir,
+        llm_client=lambda _p: "Dear Hiring Team, I built distributed Python services at Example Corp—delivering reliable APIs.",
     )
     assert "\u2014" not in cl_res["text"]
     assert len(cl_res["text"].split()) <= 200
-    assert "Acme Corp" in cl_res["text"]
+    assert "Example Corp" in cl_res["text"]
 
     # 2. Embedded Greenhouse iframe delegation
     iframe_html = """<!doctype html><html><body>

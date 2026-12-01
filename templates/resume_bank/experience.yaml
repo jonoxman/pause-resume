@@ -1,0 +1,78 @@
+experiences:
+  - id: "exp_example_corp"
+    company: "Example Corp"
+    title: "Software Engineer Intern, Platform Team"
+    location: "Anytown, US"
+    start_date: "2025-05"
+    end_date: "2025-08"
+    dates: "May 2025 -- Aug 2025"
+    pinned: true
+    bullets:
+      - id: "exp_example_etl"
+        text: "Built an automated ETL validation pipeline using Python and SQL, reducing malformed daily ingestion records by 95\\% across 2M+ events."
+        required: true
+        exclusive_group: null
+        skills: ["python", "sql"]
+        tags: ["data", "backend", "etl"]
+      - id: "exp_example_cache_perf"
+        text: "Accelerated batch scoring throughput by 4x via async worker pools and Redis caching, cutting P95 latency from 420ms to 105ms."
+        required: false
+        exclusive_group: "exp_example_perf_focus"
+        skills: ["python", "redis"]
+        tags: ["backend", "performance", "distributed"]
+      - id: "exp_example_cache_infra"
+        text: "Re-architected async worker queues with Redis caching and FastAPI health checks, handling 4x peak batch throughput under 110ms P95."
+        required: false
+        exclusive_group: "exp_example_perf_focus"
+        skills: ["python", "redis", "fastapi"]
+        tags: ["infra", "api", "backend"]
+      - id: "exp_example_ci"
+        text: "Added 25+ pytest integration checks in CI, catching 100\\% of schema regressions prior to staging deployment."
+        required: false
+        exclusive_group: null
+        skills: ["python", "pytest", "ci_cd"]
+        tags: ["testing", "ci"]
+
+  - id: "exp_example_uni_ta"
+    company: "Example University"
+    title: "Undergraduate Teaching Assistant, Computer Science"
+    location: "Anytown, US"
+    start_date: "2024-09"
+    end_date: "2025-04"
+    dates: "Sep 2024 -- Apr 2025"
+    pinned: true
+    bullets:
+      - id: "exp_ta_grading"
+        text: "Automated unit-test grading scripts for Python assignments using pytest and Bash, saving 60+ hours of manual grading across 200 students."
+        required: true
+        exclusive_group: null
+        skills: ["python", "pytest", "bash"]
+        tags: ["automation", "testing"]
+      - id: "exp_ta_labs"
+        text: "Led weekly lab sessions and code reviews for 30+ students, improving median assignment test pass rates by 18\\%."
+        required: false
+        exclusive_group: null
+        skills: ["python", "git"]
+        tags: ["mentorship", "code-review"]
+
+  - id: "exp_civic_data_lab"
+    company: "Civic Data Lab"
+    title: "Research Assistant, Applied ML"
+    location: "Anytown, US"
+    start_date: "2024-05"
+    end_date: "2024-08"
+    dates: "May 2024 -- Aug 2024"
+    pinned: false
+    bullets:
+      - id: "exp_civic_features"
+        text: "Trained gradient-boosted transit delay models using Scikit-Learn and Pandas on 1.5M trips, lowering MAE by 22\\%."
+        required: false
+        exclusive_group: null
+        skills: ["python", "scikit_learn", "pandas", "numpy"]
+        tags: ["ml", "data"]
+      - id: "exp_civic_postgres"
+        text: "Indexed geospatial trip tables in PostgreSQL with automated nightly ingestion jobs, speeding analytical queries by 6x."
+        required: false
+        exclusive_group: null
+        skills: ["postgresql", "sql", "linux"]
+        tags: ["database", "data"]

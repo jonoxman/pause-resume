@@ -1,10 +1,9 @@
-"""Deterministic workspace bootstrapper and environment checker (FR-204)."""
+"""Deterministic workspace bootstrapper, resume bank importer dispatch, and environment checker."""
 
 from __future__ import annotations
 
 import argparse
 import importlib.util
-import re
 import shutil
 import subprocess
 import sys
@@ -14,45 +13,9 @@ from typing import Any, Optional
 import yaml
 
 from resume_agent import PROJECT_ROOT
-from resume_agent.core import config_loader, ops_utils
+from resume_agent.core import config_loader, ops_utils, resume_bank
+from resume_agent.ops import import_resume
 from resume_agent.tailoring import build_resume
-
-_MONTH_MAP = {
-    "jan": "01",
-    "january": "01",
-    "feb": "02",
-    "february": "02",
-    "mar": "03",
-    "march": "03",
-    "apr": "04",
-    "april": "04",
-    "may": "05",
-    "jun": "06",
-    "june": "06",
-    "jul": "07",
-    "july": "07",
-    "aug": "08",
-    "august": "08",
-    "sep": "09",
-    "sept": "09",
-    "september": "09",
-    "oct": "10",
-    "october": "10",
-    "nov": "11",
-    "november": "11",
-    "dec": "12",
-    "december": "12",
-}
-
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_PHONE_RE = re.compile(r"(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}")
-_HREF_RE = re.compile(r"\\href\{([^}]+)\}\{([^}]*)\}")
-_TEXTBF_RE = re.compile(r"\\textbf\{([^}]+)\}")
-_CITY_STATE_RE = re.compile(r"^([A-Za-z][A-Za-z .'-]{1,40}),\s*([A-Za-z]{2,20})$")
-_MONTH_YEAR_RE = re.compile(
-    r"(?:Graduated|Expected|Anticipated)?\s*([A-Za-z]{3,9})\s+(\d{4})\b",
-    re.IGNORECASE,
-)
 
 _TEMPLATE_PLACEHOLDER_VALUES = {
     "Jane Doe",
@@ -63,233 +26,6 @@ _TEMPLATE_PLACEHOLDER_VALUES = {
     "Example University",
     "FILL_ME",
 }
-
-
-def _strip_latex_comments(text: str) -> str:
-    cleaned_lines = [re.sub(r"(?<!\\)%.*$", "", line) for line in text.splitlines()]
-    return "\n".join(cleaned_lines)
-
-
-def _unescape_latex(text: str) -> str:
-    replacements = (
-        (r"\&", "&"),
-        (r"\%", "%"),
-        (r"\_", "_"),
-        (r"\#", "#"),
-        (r"\$", "$"),
-        ("~", " "),
-    )
-    out = text
-    for src, dst in replacements:
-        out = out.replace(src, dst)
-    return out
-
-
-def _clean_latex_inline(text: str) -> str:
-    out = re.sub(r"\\\\(?:\[[^\]]*\])?", " ", text)
-    out = _HREF_RE.sub(r"\2", out)
-    out = re.sub(
-        r"\\(?:Huge|LARGE|Large|large|huge|normalsize|small|scshape|textsc|bfseries|textbf|textit|emph|underline)\b",
-        "",
-        out,
-    )
-    out = out.replace("{", "").replace("}", "")
-    out = _unescape_latex(out)
-    return re.sub(r"\s+", " ", out).strip()
-
-
-def _normalize_graduation_date(raw: str) -> str:
-    cleaned = _clean_latex_inline(raw)
-    match = _MONTH_YEAR_RE.search(cleaned)
-    if match:
-        month_num = _MONTH_MAP.get(match.group(1).lower())
-        if month_num:
-            return f"{match.group(2)}-{month_num}"
-    return cleaned
-
-
-def _extract_header_section(text: str, section_names: tuple[str, ...]) -> str:
-    pattern = re.compile(
-        r"\\header\{(" + "|".join(re.escape(n) for n in section_names) + r")\}",
-        re.IGNORECASE,
-    )
-    match = pattern.search(text)
-    if not match:
-        return ""
-    start = match.end()
-    next_header = re.search(r"\\header\{|\\end\{document\}", text[start:], re.IGNORECASE)
-    end = start + next_header.start() if next_header else len(text)
-    return text[start:end]
-
-
-def parse_base_resume(tex_text: str) -> dict[str, Any]:
-    """Deterministically parses candidate facts, education, and skills from LaTeX."""
-    stripped = _strip_latex_comments(tex_text)
-
-    doc_match = re.search(r"\\begin\{document\}", stripped)
-    body = stripped[doc_match.end():] if doc_match else stripped
-    first_header = re.search(r"\\header\{", body)
-    profile_block = body[: first_header.start()] if first_header else body
-
-    center_match = re.search(
-        r"\\begin\{center\}(.*?)\\end\{center\}",
-        profile_block,
-        re.DOTALL,
-    )
-    header_lines_source = center_match.group(1) if center_match else profile_block
-    header_lines = [ln.strip() for ln in header_lines_source.splitlines() if ln.strip()]
-
-    full_name = ""
-    for ln in header_lines:
-        if ln.startswith("\\begin") or ln.startswith("\\end"):
-            continue
-        candidate_name = _clean_latex_inline(ln)
-        if (
-            candidate_name
-            and "@" not in candidate_name
-            and "http" not in candidate_name.lower()
-            and not _PHONE_RE.search(candidate_name)
-        ):
-            full_name = candidate_name
-            break
-
-    email = ""
-    mailto_match = re.search(r"mailto:([^\s}]+)", profile_block, re.IGNORECASE)
-    if mailto_match:
-        email = mailto_match.group(1).strip()
-    else:
-        email_match = _EMAIL_RE.search(profile_block)
-        if email_match:
-            email = email_match.group(0).strip()
-
-    phone = ""
-    phone_match = _PHONE_RE.search(profile_block)
-    if phone_match:
-        phone = re.sub(r"\s+", " ", phone_match.group(0)).strip()
-
-    github = ""
-    linkedin = ""
-    portfolio_url = ""
-    for url, _label in _HREF_RE.findall(profile_block):
-        url_clean = url.strip()
-        lower_url = url_clean.lower()
-        if lower_url.startswith("mailto:"):
-            continue
-        if "github.com" in lower_url and not github:
-            github = url_clean
-        elif "linkedin.com" in lower_url and not linkedin:
-            linkedin = url_clean
-        elif lower_url.startswith(("http://", "https://")) and not portfolio_url:
-            portfolio_url = url_clean
-
-    city = ""
-    province_state = ""
-    contact_blob = header_lines_source
-    contact_blob = _HREF_RE.sub("", contact_blob)
-    if email:
-        contact_blob = contact_blob.replace(email, "")
-    if phone:
-        contact_blob = contact_blob.replace(phone, "")
-    contact_blob = re.sub(r"\$\\cdot\$|\\cdot|\\textbar|\\bullet", "|", contact_blob)
-    for raw_part in re.split(r"[|\n•\u2022]+", contact_blob):
-        cleaned_part = _clean_latex_inline(raw_part)
-        if not cleaned_part or cleaned_part == full_name:
-            continue
-        loc_match = _CITY_STATE_RE.match(cleaned_part)
-        if loc_match:
-            city = loc_match.group(1).strip()
-            province_state = loc_match.group(2).strip()
-            break
-
-    # Education parsing
-    edu_section = _extract_header_section(body, ("Education",))
-    education: list[dict[str, str]] = []
-    edu_lines = [ln.strip() for ln in edu_section.splitlines() if ln.strip()]
-    idx = 0
-    while idx < len(edu_lines):
-        line = edu_lines[idx]
-        if line.startswith(("\\vspace", "\\begin", "\\end")):
-            idx += 1
-            continue
-        inst_match = _TEXTBF_RE.search(line)
-        if inst_match:
-            institution = _clean_latex_inline(inst_match.group(1))
-            grad_date = ""
-            if r"\hfill" in line:
-                grad_date = _normalize_graduation_date(line.split(r"\hfill", 1)[1])
-
-            degree = ""
-            field = ""
-            location = ""
-            if idx + 1 < len(edu_lines) and not _TEXTBF_RE.search(edu_lines[idx + 1]):
-                next_line = edu_lines[idx + 1]
-                if r"\hfill" in next_line:
-                    left_raw, right_raw = next_line.split(r"\hfill", 1)
-                    location = _clean_latex_inline(right_raw)
-                else:
-                    left_raw = next_line
-                left_clean = _clean_latex_inline(left_raw)
-                in_match = re.split(r"\s+in\s+", left_clean, maxsplit=1, flags=re.IGNORECASE)
-                if len(in_match) == 2:
-                    degree = in_match[0].strip()
-                    field = in_match[1].strip()
-                else:
-                    degree = left_clean
-                idx += 2
-            else:
-                idx += 1
-
-            if institution:
-                education.append(
-                    {
-                        "institution": institution,
-                        "degree": degree,
-                        "field": field,
-                        "graduation_date": grad_date,
-                        "location": location,
-                    }
-                )
-            continue
-        idx += 1
-
-    # Skills parsing
-    skills_section = _extract_header_section(body, ("Skills", "Technical Skills"))
-    skills: list[str] = []
-    seen_skills: set[str] = set()
-    for raw_line in skills_section.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith(("\\begin", "\\end", "\\vspace")):
-            continue
-        line = re.sub(r"\\textbf\{[^}]*\}\s*:?", "", line)
-        line = line.replace(r"\item", "")
-        line = line.replace("&", ",")
-        line = re.sub(r"\\\\(?:\[[^\]]*\])?", "", line)
-        line = _clean_latex_inline(line)
-        for token in re.split(r"[,;]+", line):
-            item = token.strip()
-            if not item:
-                continue
-            key = item.lower()
-            if key not in seen_skills:
-                seen_skills.add(key)
-                skills.append(item)
-
-    return {
-        "personal": {
-            "full_name": full_name,
-            "email": email,
-            "phone": phone,
-            "city": city,
-            "province_state": province_state,
-        },
-        "links": {
-            "github": github,
-            "linkedin": linkedin,
-            "portfolio_url": portfolio_url,
-        },
-        "education": education,
-        "skills": skills,
-    }
 
 
 def _resolve_workspace_paths(
@@ -309,9 +45,13 @@ def _resolve_workspace_paths(
 
 def _template_copy_pairs(templates_dir: Path, user_dir: Path) -> list[tuple[Path, Path]]:
     pairs: list[tuple[Path, Path]] = []
-    base_tpl = templates_dir / "base_resume.example.tex"
-    if base_tpl.is_file():
-        pairs.append((base_tpl, user_dir / "base_resume.tex"))
+    bank_tpl_dir = templates_dir / "resume_bank"
+    if bank_tpl_dir.is_dir():
+        for src in sorted(bank_tpl_dir.rglob("*")):
+            if src.is_file():
+                rel = src.relative_to(bank_tpl_dir)
+                pairs.append((src, user_dir / "resume_bank" / rel))
+
     jobs_tpl = templates_dir / "jobs.example.txt"
     if jobs_tpl.is_file():
         pairs.append((jobs_tpl, user_dir / "jobs.txt"))
@@ -481,7 +221,7 @@ def run_check(
     project_root: Optional[Path] = None,
     user_dir: Optional[Path | str] = None,
 ) -> dict[str, Any]:
-    """Read-only verification of runtime dependencies and remaining FILL_ME fields."""
+    """Read-only verification of runtime dependencies, resume_bank/, and remaining FILL_ME fields."""
     _root, templates_dir, resolved_user_dir = _resolve_workspace_paths(project_root, user_dir)
 
     python_ok = sys.version_info >= (3, 10)
@@ -491,10 +231,40 @@ def run_check(
 
     missing_files: list[str] = []
     fill_me_fields: list[str] = []
-    expected_targets = [dst for _src, dst in _template_copy_pairs(templates_dir, resolved_user_dir)]
-    for target in expected_targets:
+
+    bank_dir = resolved_user_dir / "resume_bank"
+    required_bank_files = (
+        bank_dir / "bank.yaml",
+        bank_dir / "experience.yaml",
+        bank_dir / "education.yaml",
+        bank_dir / "skills.yaml",
+    )
+    for target in required_bank_files:
         if not target.is_file():
             missing_files.append(str(target))
+    projects_dir = bank_dir / "projects"
+    if not projects_dir.is_dir() or not (
+        list(projects_dir.glob("*.yaml")) or list(projects_dir.glob("*.yml"))
+    ):
+        missing_files.append(str(projects_dir / "*.yaml"))
+
+    jobs_target = resolved_user_dir / "jobs.txt"
+    if not jobs_target.is_file():
+        missing_files.append(str(jobs_target))
+
+    config_tpl_dir = templates_dir / "config"
+    if config_tpl_dir.is_dir():
+        for src in sorted(config_tpl_dir.glob("*.example.yaml")):
+            cfg_target = resolved_user_dir / "config" / src.name.replace(".example.yaml", ".yaml")
+            if not cfg_target.is_file():
+                missing_files.append(str(cfg_target))
+
+    bank_error: Optional[str] = None
+    if not any("resume_bank" in m for m in missing_files):
+        try:
+            resume_bank.load_resume_bank(bank_dir)
+        except Exception as exc:
+            bank_error = str(exc)
 
     config_dir = resolved_user_dir / "config"
     if config_dir.is_dir():
@@ -507,7 +277,14 @@ def run_check(
             for field_path in _find_fill_me_fields(loaded):
                 fill_me_fields.append(f"{yaml_file.name}: {field_path}")
 
-    ok = python_ok and bool(pdflatex_path) and bool(agy_path) and patchright_ok and not missing_files
+    ok = (
+        python_ok
+        and bool(pdflatex_path)
+        and bool(agy_path)
+        and patchright_ok
+        and not missing_files
+        and bank_error is None
+    )
     return {
         "ok": ok,
         "user_dir": str(resolved_user_dir),
@@ -517,6 +294,7 @@ def run_check(
         "agy_path": agy_path,
         "patchright_ok": patchright_ok,
         "missing_files": missing_files,
+        "bank_error": bank_error,
         "fill_me_fields": fill_me_fields,
     }
 
@@ -544,7 +322,7 @@ def init_workspace(
     sync_from_resume: bool = False,
     no_git_hooks: bool = False,
 ) -> dict[str, Any]:
-    """Idempotently initializes user_data/ from templates and syncs base_resume.tex."""
+    """Idempotently initializes user_data/ from templates and syncs facts from resume_bank/."""
     root, templates_dir, resolved_user_dir = _resolve_workspace_paths(project_root, user_dir)
     config_dir = resolved_user_dir / "config"
     resolved_user_dir.mkdir(parents=True, exist_ok=True)
@@ -566,9 +344,10 @@ def init_workspace(
 
     profile_synced = False
     filters_synced = False
-    base_resume_path = resolved_user_dir / "base_resume.tex"
-    if base_resume_path.is_file():
-        parsed = parse_base_resume(base_resume_path.read_text(encoding="utf-8"))
+    bank_dir = resolved_user_dir / "resume_bank"
+    if (bank_dir / "bank.yaml").is_file():
+        bank = resume_bank.load_resume_bank(bank_dir, validate_latex=False)
+        parsed = resume_bank.bank_to_profile_sync_dict(bank)
         profile_synced = _sync_profile_from_parsed(
             config_dir / "profile.yaml",
             parsed,
@@ -600,6 +379,8 @@ def _print_check_report(report: dict[str, Any]) -> None:
         print("  Missing files:")
         for item in report["missing_files"]:
             print(f"    - {item}")
+    if report.get("bank_error"):
+        print(f"  Resume bank error: {report['bank_error']}")
     if report["fill_me_fields"]:
         print("  Remaining FILL_ME fields:")
         for item in report["fill_me_fields"]:
@@ -610,7 +391,7 @@ def _print_check_report(report: dict[str, Any]) -> None:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Initialize user_data/ from templates and sync facts from base_resume.tex.",
+        description="Initialize user_data/ from templates, import .tex resumes, and sync facts from resume_bank/.",
     )
     parser.add_argument("--project-root", type=Path, default=None, help="Override repository root.")
     parser.add_argument("--user-dir", type=Path, default=None, help="Override user_data directory.")
@@ -618,13 +399,31 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--sync-from-resume",
         action="store_true",
-        help="Force re-sync of profile.yaml and filters.yaml from user_data/base_resume.tex.",
+        help="Force re-sync of profile.yaml and filters.yaml from user_data/resume_bank/.",
+    )
+    parser.add_argument(
+        "--import-resume",
+        type=Path,
+        default=None,
+        metavar="TEX_PATH",
+        help="Convert a single-column .tex resume verbatim into resume_bank/ YAML files.",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Destination directory for --import-resume (default: <user_dir>/resume_bank/).",
+    )
+    parser.add_argument(
+        "--smart",
+        action="store_true",
+        help="With --import-resume, use a single LLM pass to parse custom single-column layouts verbatim.",
     )
     parser.add_argument("--no-git-hooks", action="store_true", help="Skip setting git core.hooksPath .githooks.")
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Read-only check of Python, MiKTeX, agy, Patchright, and remaining FILL_ME fields.",
+        help="Read-only check of Python, MiKTeX, agy, Patchright, resume_bank/, and remaining FILL_ME fields.",
     )
     return parser
 
@@ -637,6 +436,22 @@ def main(argv: Optional[list[str]] = None) -> int:
         report = run_check(project_root=args.project_root, user_dir=args.user_dir)
         _print_check_report(report)
         return 0 if report["ok"] else 1
+
+    if args.import_resume is not None:
+        _root, _tpl, resolved_user_dir = _resolve_workspace_paths(args.project_root, args.user_dir)
+        out_dir = args.output if args.output is not None else (resolved_user_dir / "resume_bank")
+        summary = import_resume.import_tex_to_resume_bank(
+            args.import_resume,
+            out_dir,
+            smart=args.smart,
+            force=args.force,
+        )
+        print(
+            f"Imported resume bank -> {summary['output_dir']} | "
+            f"experiences={summary['experiences']} educations={summary['educations']} "
+            f"skills={summary['skills']} projects={summary['projects']}"
+        )
+        return 0
 
     result = init_workspace(
         project_root=args.project_root,

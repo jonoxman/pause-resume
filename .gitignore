@@ -1,5 +1,11 @@
-# Ignore personal user data directory (base_resume.tex, jobs.txt, live config/*.yaml)
+# Ignore personal user data directory (resume_bank/, jobs.txt, live config/*.yaml)
 user_data/
+user_data/resume_bank/
+
+# Ignore temporary staging / migration directories
+tmp_staging/
+_staging/
+migration_tmp/
 
 # Ignore local databases, logs, backups, and runtime state
 data/

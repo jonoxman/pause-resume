@@ -83,7 +83,7 @@ def test_default_path_constants_track_resume_agent_user_dir(monkeypatch: pytest.
     monkeypatch.setenv(config_loader.USER_DATA_ENV_VAR, str(custom_dir))
 
     assert config_loader.DEFAULT_USER_DATA_DIR == custom_dir
-    assert config_loader.DEFAULT_BASE_RESUME_PATH == custom_dir / "base_resume.tex"
+    assert config_loader.DEFAULT_RESUME_BANK_DIR == custom_dir / "resume_bank"
     assert config_loader.DEFAULT_JOBS_FILE == custom_dir / "jobs.txt"
     assert config_loader.DEFAULT_PROFILE_PATH == custom_dir / "config" / "profile.yaml"
     assert config_loader.DEFAULT_FILTERS_PATH == custom_dir / "config" / "filters.yaml"

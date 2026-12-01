@@ -223,15 +223,15 @@ def test_company_header_does_not_leak_body_and_location_uses_structured_fields()
     assert "location" in reason2.lower()
 
 
-def test_resume_parser_includes_commented_projects_and_scores_bm25():
+def test_resume_parser_includes_all_projects_and_scores_bm25():
     from resume_agent.discovery import resume_parser
 
-    template_tex = Path("templates/base_resume.example.tex")
-    parsed = resume_parser.parse_resume_file(template_tex)
+    template_bank = Path("templates/resume_bank")
+    parsed = resume_parser.parse_resume_bank(template_bank)
     assert parsed.highest_degree == "bachelor"
     assert "python" in parsed.skills
     assert "pytorch" in parsed.skills
-    # Commented project "Model Evaluation Harness" must be included
+    # Alternate/unpinned project "Model Evaluation Harness" must be included
     assert "hyperparameter" in parsed.corpus_tokens
     assert "macro-f1" in parsed.corpus_tokens
 
@@ -253,7 +253,7 @@ def test_eligibility_knockout_degree_gate_and_resume_score_gate(tmp_path: Path):
     from resume_agent.discovery import resume_parser
     from resume_agent.ops import daily_pipeline
 
-    parsed = resume_parser.parse_resume_file(Path("templates/base_resume.example.tex"))
+    parsed = resume_parser.parse_resume_bank(Path("templates/resume_bank"))
     prof = _sample_profile(min_resume_match_score=0.15, enforce_degree_match=True)
 
     candidate_profile = {

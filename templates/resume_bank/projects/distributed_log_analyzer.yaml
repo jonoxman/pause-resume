@@ -1,0 +1,20 @@
+id: "proj_distributed_log_analyzer"
+name: "Distributed Log Analyzer"
+url: null
+dates: null
+pinned: false
+tags: ["data", "systems", "python"]
+skills: ["python", "duckdb"]
+bullets:
+  - id: "proj_log_parser"
+    text: "Built a streaming log parser in Python and DuckDB capable of querying 5M+ structured records locally under 2GB RAM."
+    required: true
+    exclusive_group: null
+    skills: ["python", "duckdb"]
+    tags: ["data", "performance"]
+  - id: "proj_log_alerts"
+    text: "Implemented regex-based anomaly grouping and automated summary alerts, cutting incident triage time by 40\\%."
+    required: false
+    exclusive_group: null
+    skills: ["python"]
+    tags: ["monitoring", "automation"]

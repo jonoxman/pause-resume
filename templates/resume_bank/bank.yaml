@@ -1,0 +1,34 @@
+schema_version: 1
+text_format: "latex"
+
+header:
+  full_name: "Jane Doe"
+  contact_items:
+    - "(555) 000-0000"
+    - "jane.doe@example.com"
+    - "Anytown, US"
+  links:
+    - label: "GitHub"
+      url: "https://github.com/janedoe"
+    - label: "LinkedIn"
+      url: "https://linkedin.com/in/janedoe"
+
+section_order:
+  - "experience"
+  - "education"
+  - "skills"
+  - "projects"
+
+section_titles:
+  experience: "Experience"
+  education: "Education"
+  skills: "Skills"
+  projects: "Projects"
+
+selection_limits:
+  max_experience_entries: 3
+  max_bullets_per_experience: 3
+  max_projects: 2
+  max_bullets_per_project: 3
+  max_skills_per_category: 10
+  min_page_fill_ratio: 0.9

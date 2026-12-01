@@ -9,6 +9,7 @@ from typing import Any, Optional, Sequence
 
 from resume_agent.core import config_loader
 from resume_agent.core import db
+from resume_agent.core import resume_bank
 from resume_agent.apply import field_mapper
 from resume_agent.apply.llm_client import LLMClient, LLMClientError, invoke_llm
 
@@ -322,34 +323,38 @@ def _extract_safe_profile_context(profile: dict[str, Any]) -> dict[str, Any]:
 def _load_resume_context(
     job: dict[str, Any],
     project_root: Path,
-    base_resume_path: Optional[Path | str] = None,
+    resume_bank_dir: Optional[Path | str] = None,
 ) -> str:
-    """Reads the job's tailored `.tex` resume (falling back to `user_data/base_resume.tex` read-only)."""
+    """Reads the job's tailored `.tex` resume (falling back to `user_data/resume_bank/` read-only)."""
     raw_tex_path = (job.get("tailored_tex_path") or "").strip()
-    candidates: list[Path] = []
     if raw_tex_path:
         p = Path(raw_tex_path)
         if not p.is_absolute():
             p = project_root / p
-        candidates.append(p)
-
-    if base_resume_path is not None:
-        candidates.append(config_loader.resolve_project_path(base_resume_path, project_root))
-    elif project_root.resolve() == PROJECT_ROOT.resolve():
-        candidates.append(config_loader.get_default_base_resume_path())
-    else:
-        candidates.append(project_root / "user_data" / "base_resume.tex")
-        candidates.append(project_root / "base_resume.tex")
-
-    for path in candidates:
-        if path.is_file():
+        if p.is_file():
             try:
-                raw_tex = path.read_text(encoding="utf-8")
+                raw_tex = p.read_text(encoding="utf-8")
+                cleaned = clean_latex_resume(raw_tex)
+                if cleaned:
+                    return cleaned
             except OSError:
-                continue
-            cleaned = clean_latex_resume(raw_tex)
-            if cleaned:
-                return cleaned
+                pass
+
+    if resume_bank_dir is not None:
+        bank_dir = config_loader.resolve_project_path(resume_bank_dir, project_root)
+    elif project_root.resolve() == PROJECT_ROOT.resolve():
+        bank_dir = config_loader.get_default_resume_bank_dir()
+    else:
+        bank_dir = project_root / "user_data" / "resume_bank"
+
+    if bank_dir.is_dir():
+        try:
+            bank = resume_bank.load_resume_bank(bank_dir, validate_latex=False)
+            plain = resume_bank.bank_to_plain_text(bank)
+            if plain.strip():
+                return plain.strip()
+        except Exception:
+            pass
     return ""
 
 

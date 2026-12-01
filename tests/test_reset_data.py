@@ -23,14 +23,15 @@ def _populate_mock_workspace(root: Path) -> dict[Path, str]:
         root / "resume_agent" / "__init__.py": "# package init\n",
         root / "resume_agent" / "ops" / "reset_data.py": "# reset module\n",
         root / "docs" / "ARCHITECTURE.md": "# Architecture\n",
-        root / "templates" / "base_resume.example.tex": "\\documentclass{article}\n",
+        root / "templates" / "resume_bank" / "bank.yaml": "schema_version: 1\n",
         root / "tests" / "test_dummy.py": "def test_ok(): pass\n",
         root / ".githooks" / "pre-commit": "#!/bin/sh\n",
         root / "run_daily.bat": "@echo off\n",
         root / "README.md": "# Readme\n",
     }
     user_files = {
-        root / "user_data" / "base_resume.tex": "MY PERSONAL RESUME\n",
+        root / "user_data" / "resume_bank" / "bank.yaml": "schema_version: 1\n",
+        root / "user_data" / "resume_bank" / "experience.yaml": "experiences: []\n",
         root / "user_data" / "jobs.txt": "https://boards.greenhouse.io/acme/jobs/1\n",
         root / "user_data" / "config" / "profile.yaml": "personal:\n  full_name: Custom User\n",
         root / "user_data" / "config" / "filters.yaml": "active_profile: default\n",
@@ -197,7 +198,7 @@ def test_reset_path_jailing_never_deletes_protected_dirs_from_misconfigured_yaml
     assert (tmp_path / "data" / "browser_profile" / "Cookies").is_file()
     for path, content in preserved.items():
         if path in (
-            tmp_path / "user_data" / "base_resume.tex",
+            tmp_path / "user_data" / "resume_bank" / "bank.yaml",
             tmp_path / "user_data" / "jobs.txt",
             tmp_path / "resume_agent" / "__init__.py",
             tmp_path / "data" / "browser_profile" / "Cookies",
@@ -222,6 +223,6 @@ def test_reset_data_bat_end_to_end(tmp_path: Path):
     assert "Reset complete" in proc.stdout
     assert not (tmp_path / "data" / "jobs.db").exists()
     assert not (tmp_path / "tailored_resumes").exists()
-    assert (tmp_path / "user_data" / "base_resume.tex").read_text(encoding="utf-8") == preserved[
-        tmp_path / "user_data" / "base_resume.tex"
+    assert (tmp_path / "user_data" / "resume_bank" / "bank.yaml").read_text(encoding="utf-8") == preserved[
+        tmp_path / "user_data" / "resume_bank" / "bank.yaml"
     ]

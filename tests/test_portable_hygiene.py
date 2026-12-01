@@ -20,12 +20,13 @@ from resume_agent.ops import dashboard
 from resume_agent.core import db
 from resume_agent.core import ops_utils
 from resume_agent.core import pii_scanner
+from resume_agent.core import resume_bank
 from resume_agent.discovery import prep_queue
 from resume_agent.tailoring import run_agent
 from resume_agent.ops import setup_scheduler
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-TEMPLATE_RESUME = PROJECT_ROOT / "templates" / "base_resume.example.tex"
+TEMPLATE_RESUME_BANK = PROJECT_ROOT / "templates" / "resume_bank"
 TEMPLATE_CONFIG_DIR = PROJECT_ROOT / "templates" / "config"
 
 
@@ -173,7 +174,7 @@ def test_user_data_env_override_and_missing_setup_errors(
 
     assert config_loader.get_user_data_dir() == custom_user
     assert config_loader.get_default_profile_path() == custom_user / "config" / "profile.yaml"
-    assert config_loader.get_default_base_resume_path() == custom_user / "base_resume.tex"
+    assert config_loader.get_default_resume_bank_dir() == custom_user / "resume_bank"
     assert config_loader.get_default_jobs_file() == custom_user / "jobs.txt"
 
     # Missing config error gives actionable template + env-var instructions
@@ -184,27 +185,16 @@ def test_user_data_env_override_and_missing_setup_errors(
     assert "templates" in msg_cfg
     assert config_loader.USER_DATA_ENV_VAR in msg_cfg
 
-    # Missing base_resume.tex gives actionable template + env-var instructions
-    q_dir = tmp_path / "queue"
-    q_dir.mkdir()
-    (q_dir / "job_1.txt").write_text("DB_ID: 1\n\nJob", encoding="utf-8")
-    (q_dir / "filter_context.txt").write_text("MIN_LLM_FIT_SCORE: 6\n", encoding="utf-8")
-
-    with patch.object(run_agent, "PROJECT_ROOT", tmp_path):
-        # Simulate default PROJECT_ROOT check by passing custom_user directly via stage_sandbox
-        with pytest.raises(FileNotFoundError) as exc_res:
-            run_agent.stage_sandbox(
-                tmp_path,
-                tmp_path / "sandbox",
-                base_resume_path=config_loader.get_default_base_resume_path(),
-            )
+    # Missing resume_bank gives actionable template + env-var instructions
+    with pytest.raises(FileNotFoundError) as exc_res:
+        resume_bank.load_resume_bank()
     msg_res = str(exc_res.value)
-    assert "base_resume.example.tex" in msg_res
+    assert "templates" in msg_res
     assert config_loader.USER_DATA_ENV_VAR in msg_res
 
     # Populate custom_user and confirm end-to-end resolution
     (custom_user / "config").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(TEMPLATE_RESUME, custom_user / "base_resume.tex")
+    shutil.copytree(TEMPLATE_RESUME_BANK, custom_user / "resume_bank")
     for name in ("profile", "filters", "sources", "apply", "operations"):
         shutil.copy2(
             TEMPLATE_CONFIG_DIR / f"{name}.example.yaml",
@@ -214,7 +204,7 @@ def test_user_data_env_override_and_missing_setup_errors(
     loaded = config_loader.load_profile()
     assert loaded["personal"]["full_name"] == "Jane Doe"
 
-    # answer_drafter resolves base_resume.tex from RESUME_AGENT_USER_DIR when project_root == answer_drafter.PROJECT_ROOT
+    # answer_drafter resolves resume_bank/ from RESUME_AGENT_USER_DIR when project_root == answer_drafter.PROJECT_ROOT
     ctx = answer_drafter._load_resume_context({}, answer_drafter.PROJECT_ROOT)
     assert "Jane Doe" in ctx
 
@@ -237,7 +227,11 @@ def test_paths_with_spaces_across_build_scheduler_sandbox_and_dashboard(tmp_path
     job_file = q_dir / f"job_{jid}.txt"
     job_file.write_text(f"DB_ID: {jid}\n\nSpace test", encoding="utf-8")
     draft = spaced / "draft resume.tex"
-    shutil.copy2(TEMPLATE_RESUME, draft)
+    bank_spaced = spaced / "user_data" / "resume_bank"
+    shutil.copytree(TEMPLATE_RESUME_BANK, bank_spaced)
+    loaded_spaced = resume_bank.load_resume_bank(bank_spaced)
+    sel_spaced = resume_bank.resolve_selection(loaded_spaced, {})
+    draft.write_text(resume_bank.render_resume_tex(loaded_spaced, sel_spaced), encoding="utf-8")
 
     def fake_ok(cmd, **kwargs):
         work_dir, work_tex = _extract_pdflatex_paths(cmd)
@@ -287,16 +281,9 @@ def test_paths_with_spaces_across_build_scheduler_sandbox_and_dashboard(tmp_path
     assert cmd[tr_idx].endswith("--trigger scheduled")
     assert "My Resume Workspace (v2)" in setup_scheduler.format_command(cmd)
 
-    # 3c. run_agent.stage_sandbox with spaces
-    (spaced / "user_data").mkdir()
-    (spaced / "docs").mkdir()
-    shutil.copy2(TEMPLATE_RESUME, spaced / "user_data" / "base_resume.tex")
-    shutil.copy2(PROJECT_ROOT / "docs" / "AGENT_PROMPT.md", spaced / "docs" / "AGENT_PROMPT.md")
-    (spaced / "queue").mkdir()
-    (spaced / "queue" / "filter_context.txt").write_text("MIN_LLM_FIT_SCORE: 6\n", encoding="utf-8")
-    (spaced / "queue" / "job_1.txt").write_text("DB_ID: 1\n\nTest", encoding="utf-8")
-    assert run_agent.stage_sandbox(spaced, spaced / "sandbox dir") == 1
-    assert (spaced / "sandbox dir" / "base_resume.tex").is_file()
+    # 3c. resume_bank loading/rendering in spaced workspace
+    assert loaded_spaced.header.full_name == "Jane Doe"
+    assert (spaced / "user_data" / "resume_bank" / "bank.yaml").is_file()
 
     # 3d. dashboard launch-apply with cmd.exe /k call for spaced batch path
     apply_cfg = spaced / "apply.yaml"
@@ -381,11 +368,18 @@ def test_repo_has_no_tracked_pii_user_paths_or_legacy_specs():
     violations = pii_scanner.scan_tracked_files(PROJECT_ROOT)
     assert violations == [], f"PII scanner violations in tracked files: {violations}"
 
-    expected_docs = {"docs/AGENT_PROMPT.md", "docs/ARCHITECTURE.md"}
+    expected_docs = {"docs/ARCHITECTURE.md"}
     assert expected_docs.issubset(set(tracked))
 
     expected_templates = {
-        "templates/base_resume.example.tex",
+        "templates/resume_bank/bank.yaml",
+        "templates/resume_bank/template.tex",
+        "templates/resume_bank/experience.yaml",
+        "templates/resume_bank/education.yaml",
+        "templates/resume_bank/skills.yaml",
+        "templates/resume_bank/projects/distributed_log_analyzer.yaml",
+        "templates/resume_bank/projects/workflow_task_runner.yaml",
+        "templates/resume_bank/projects/model_evaluation_harness.yaml",
         "templates/jobs.example.txt",
         "templates/config/apply.example.yaml",
         "templates/config/filters.example.yaml",
@@ -421,8 +415,24 @@ def _init_temp_git_repo(repo_dir: Path) -> None:
         + "\n",
         encoding="utf-8",
     )
-    (repo_dir / "user_data" / "base_resume.tex").write_text(
-        "\\begin{document}\n{\\Huge \\scshape {Priya Ramanathan}}\n\\end{document}\n",
+    user_bank = repo_dir / "user_data" / "resume_bank"
+    user_bank.mkdir(parents=True, exist_ok=True)
+    (user_bank / "bank.yaml").write_text(
+        "\n".join(
+            [
+                "schema_version: 1",
+                'text_format: "latex"',
+                "header:",
+                '  full_name: "Priya Ramanathan"',
+                "  contact_items:",
+                '    - "priya.r@customdomain.org"',
+                '    - "(416) 987-6543"',
+                "  links:",
+                '    - label: "GitHub"',
+                '      url: "https://github.com/priyaramanathan"',
+            ]
+        )
+        + "\n",
         encoding="utf-8",
     )
 

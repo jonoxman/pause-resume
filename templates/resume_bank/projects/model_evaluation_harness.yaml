@@ -1,0 +1,20 @@
+id: "proj_model_eval_harness"
+name: "Model Evaluation Harness"
+url: "https://github.com/janedoe/ml-bench"
+dates: null
+pinned: false
+tags: ["ml", "ai", "evaluation"]
+skills: ["pytorch", "scikit_learn", "python"]
+bullets:
+  - id: "proj_eval_bench"
+    text: "Benchmarked 10+ sequence classifiers via PyTorch and Scikit-Learn, improving macro-F1 by 6\\% on 20,000 test examples."
+    required: true
+    exclusive_group: null
+    skills: ["pytorch", "scikit_learn", "python"]
+    tags: ["ml", "benchmarking"]
+  - id: "proj_eval_sweeps"
+    text: "Automated hyperparameter sweeps and report generation, reducing manual experiment tracking time by 50\\%."
+    required: false
+    exclusive_group: null
+    skills: ["python", "pandas"]
+    tags: ["ml", "automation"]

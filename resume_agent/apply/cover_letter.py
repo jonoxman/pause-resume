@@ -14,7 +14,7 @@ from resume_agent.apply.answer_drafter import (
     sanitize_draft_text,
 )
 from resume_agent.apply.llm_client import LLMClient
-from resume_agent.core import config_loader
+from resume_agent.core import config_loader, resume_bank
 from resume_agent.tailoring.build_resume import find_pdflatex
 
 MAX_COVER_LETTER_WORDS = 200
@@ -173,21 +173,34 @@ def generate_cover_letter_pdf_and_text(
     *,
     need_pdf: bool = False,
     output_dir: Optional[Path] = None,
-    base_resume_path: Optional[Path] = None,
+    resume_bank_dir: Optional[Path] = None,
     llm_client: Any = None,
 ) -> dict[str, Any]:
     """
     Generates a grounded cover letter (<= 200 words, zero em-dashes/cliches)
-    from base_resume.tex + job['raw_text'], optionally compiling a PDF via pdflatex.
+    from tailored `.tex` or `resume_bank/` + job['raw_text'], optionally compiling a PDF via pdflatex.
     """
-    resume_file = Path(base_resume_path) if base_resume_path else config_loader.get_default_base_resume_path()
-    if not resume_file.is_file():
-        return {"text": "", "pdf_path": None, "error": f"Base resume not found: {resume_file}"}
+    resume_text = ""
+    raw_tex_path = str(job.get("tailored_tex_path") or "").strip()
+    if raw_tex_path:
+        p = Path(raw_tex_path)
+        if not p.is_absolute():
+            p = PROJECT_ROOT / p
+        if p.is_file():
+            resume_text = clean_latex_resume(p.read_text(encoding="utf-8"))
 
-    raw_tex = resume_file.read_text(encoding="utf-8")
-    resume_text = clean_latex_resume(raw_tex)
     if not resume_text.strip():
-        return {"text": "", "pdf_path": None, "error": "Base resume text is empty."}
+        bank_dir = Path(resume_bank_dir) if resume_bank_dir else config_loader.get_default_resume_bank_dir()
+        if not bank_dir.is_dir():
+            return {"text": "", "pdf_path": None, "error": f"Resume bank not found: {bank_dir}"}
+        try:
+            bank = resume_bank.load_resume_bank(bank_dir, validate_latex=False)
+            resume_text = resume_bank.bank_to_plain_text(bank)
+        except Exception as exc:
+            return {"text": "", "pdf_path": None, "error": f"Failed to load resume bank: {exc}"}
+
+    if not resume_text.strip():
+        return {"text": "", "pdf_path": None, "error": "Resume bank text is empty."}
 
     client = llm_client
     if client is None:

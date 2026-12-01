@@ -781,18 +781,18 @@ def load_effective_filter_profile(
 
 def _load_optional_prefilter_context(
     *,
-    base_resume_path: Optional[Path | str] = None,
+    resume_bank_dir: Optional[Path | str] = None,
     profile_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
 ) -> tuple[Optional[resume_parser.ParsedResume], Optional[dict[str, Any]], Sequence[str]]:
-    """Loads optional base_resume.tex, profile.yaml, and apply.yaml knockout phrases."""
-    resolved_resume = (
-        Path(base_resume_path) if base_resume_path is not None else config_loader.get_default_base_resume_path()
+    """Loads optional resume_bank/, profile.yaml, and apply.yaml knockout phrases."""
+    resolved_bank = (
+        Path(resume_bank_dir) if resume_bank_dir is not None else config_loader.get_default_resume_bank_dir()
     )
     parsed_resume: Optional[resume_parser.ParsedResume] = None
-    if resolved_resume.exists():
+    if resolved_bank.is_dir():
         try:
-            parsed_resume = resume_parser.parse_resume_file(resolved_resume)
+            parsed_resume = resume_parser.parse_resume_bank(resolved_bank)
         except Exception:
             parsed_resume = None
 
@@ -829,7 +829,7 @@ def run_prefilter(
     filters_path: Optional[Path | str] = None,
     profile_override: Optional[str] = None,
     recheck: bool = False,
-    base_resume_path: Optional[Path | str] = None,
+    resume_bank_dir: Optional[Path | str] = None,
     profile_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
 ) -> dict[str, int]:
@@ -844,7 +844,7 @@ def run_prefilter(
         db_path=db_path,
     )
     parsed_resume, candidate_profile, knockout_phrases = _load_optional_prefilter_context(
-        base_resume_path=base_resume_path,
+        resume_bank_dir=resume_bank_dir,
         profile_path=profile_path,
         apply_config_path=apply_config_path,
     )

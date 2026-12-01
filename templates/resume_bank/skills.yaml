@@ -1,0 +1,151 @@
+rules:
+  max_tier3_total: 2
+  prefer_substantiated: true
+
+categories:
+  - id: "languages"
+    label: "Languages"
+  - id: "ai_ml"
+    label: "AI \\& ML"
+  - id: "data_tools"
+    label: "Data \\& Tools"
+  - id: "misc"
+    label: "Miscellaneous"
+
+skills:
+  - id: "python"
+    name: "Python"
+    category: "languages"
+    tier: 1
+    always_include: true
+    generic_fill: false
+    aliases: ["python3", "py"]
+  - id: "typescript"
+    name: "TypeScript"
+    category: "languages"
+    tier: 2
+    always_include: false
+    generic_fill: true
+    aliases: ["ts", "javascript"]
+  - id: "sql"
+    name: "SQL"
+    category: "languages"
+    tier: 1
+    always_include: true
+    generic_fill: false
+    aliases: ["postgres", "sqlite"]
+  - id: "bash"
+    name: "Bash"
+    category: "languages"
+    tier: 2
+    always_include: false
+    generic_fill: true
+    aliases: ["shell"]
+  - id: "latex"
+    name: "LaTeX"
+    category: "languages"
+    tier: 3
+    always_include: false
+    generic_fill: true
+    aliases: ["tex"]
+
+  - id: "pytorch"
+    name: "PyTorch"
+    category: "ai_ml"
+    tier: 1
+    always_include: false
+    generic_fill: false
+    aliases: ["torch"]
+  - id: "scikit_learn"
+    name: "Scikit-Learn"
+    category: "ai_ml"
+    tier: 1
+    always_include: false
+    generic_fill: false
+    aliases: ["sklearn"]
+  - id: "numpy"
+    name: "NumPy"
+    category: "ai_ml"
+    tier: 2
+    always_include: false
+    generic_fill: true
+    aliases: []
+  - id: "pandas"
+    name: "Pandas"
+    category: "ai_ml"
+    tier: 2
+    always_include: false
+    generic_fill: true
+    aliases: []
+
+  - id: "docker"
+    name: "Docker"
+    category: "data_tools"
+    tier: 2
+    always_include: false
+    generic_fill: true
+    aliases: ["containers"]
+  - id: "git"
+    name: "Git"
+    category: "data_tools"
+    tier: 1
+    always_include: true
+    generic_fill: false
+    aliases: ["github"]
+  - id: "postgresql"
+    name: "PostgreSQL"
+    category: "data_tools"
+    tier: 1
+    always_include: false
+    generic_fill: false
+    aliases: ["postgres"]
+  - id: "fastapi"
+    name: "FastAPI"
+    category: "data_tools"
+    tier: 1
+    always_include: false
+    generic_fill: false
+    aliases: ["rest api"]
+  - id: "redis"
+    name: "Redis"
+    category: "data_tools"
+    tier: 2
+    always_include: false
+    generic_fill: false
+    aliases: []
+  - id: "duckdb"
+    name: "DuckDB"
+    category: "data_tools"
+    tier: 2
+    always_include: false
+    generic_fill: false
+    aliases: []
+  - id: "linux"
+    name: "Linux/Unix"
+    category: "data_tools"
+    tier: 3
+    always_include: false
+    generic_fill: true
+    aliases: ["linux", "unix"]
+
+  - id: "pytest"
+    name: "Automated Testing"
+    category: "misc"
+    tier: 2
+    always_include: false
+    generic_fill: true
+    aliases: ["pytest", "playwright", "unit testing"]
+  - id: "ci_cd"
+    name: "CI/CD"
+    category: "misc"
+    tier: 2
+    always_include: false
+    generic_fill: true
+    aliases: ["github actions", "continuous integration"]
+  - id: "agile"
+    name: "Agile"
+    category: "misc"
+    tier: 3
+    always_include: false
+    generic_fill: true
+    aliases: ["scrum"]

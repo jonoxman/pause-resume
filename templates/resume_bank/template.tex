@@ -1,0 +1,71 @@
+\documentclass[letterpaper,10pt]{article}
+
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{textcomp}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage[left=0.55in,right=0.55in,top=0.5in,bottom=0.5in]{geometry}
+\usepackage{enumitem}
+
+\setlist[itemize]{leftmargin=*, nosep, topsep=1.5pt, partopsep=0pt, parsep=0pt, itemsep=1.5pt}
+
+\pagestyle{empty}
+\raggedright
+
+\def\bull{\vrule height 0.8ex width .7ex depth -.1ex }
+
+% DEFINITIONS FOR RESUME %%%%%%%%%%%%%%%%%%%%%%%
+
+\newcommand{\lineunder} {
+    \vspace*{-7pt} \\
+    \hspace*{-14pt} \hrulefill \\
+}
+
+\newcommand{\header} [1] {
+    {\large \hspace*{-14pt}\vspace*{4pt} \textsc{#1}}
+    \vspace*{-5pt} \lineunder
+}
+
+\newcommand{\resumeHeader}[2]{
+    \begin{center}
+        {\Huge \scshape {#1}}\\[2pt]
+        #2
+    \end{center}
+    \vspace{-3mm}
+}
+
+\newcommand{\resumeExpHeader}[4]{
+    \textbf{#1} \hfill #2\\
+    \textit{#3} \hfill #4\\
+}
+
+\newcommand{\resumeEduHeader}[4]{
+    \textbf{#1} \hfill #2\\
+    #3 \hfill #4\\
+}
+
+\newcommand{\resumeProjHeader}[1]{
+    \textbf{#1}\\
+}
+
+\newcommand{\resumeProjHeaderLinked}[2]{
+    \href{#1}{\textbf{#2}}\\
+}
+
+\newcommand{\resumeSkillRow}[2]{
+    \textbf{#1:} & #2\\
+}
+
+% END RESUME DEFINITIONS %%%%%%%%%%%%%%%%%%%%%%%
+
+\begin{document}
+
+%%HEADER%%
+
+%%SECTIONS%%
+
+\end{document}

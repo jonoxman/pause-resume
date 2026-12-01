@@ -1,0 +1,20 @@
+id: "proj_workflow_task_runner"
+name: "Workflow Task Runner"
+url: "https://github.com/janedoe/task-runner"
+dates: null
+pinned: false
+tags: ["backend", "api", "testing"]
+skills: ["fastapi", "python", "pytest"]
+bullets:
+  - id: "proj_runner_dag"
+    text: "Designed a DAG task scheduler with FastAPI and SQLite, executing 500+ concurrent retryable jobs with zero duplicate runs."
+    required: true
+    exclusive_group: null
+    skills: ["fastapi", "python", "sql"]
+    tags: ["backend", "api", "distributed"]
+  - id: "proj_runner_tests"
+    text: "Added end-to-end Playwright UI tests covering 100\\% of critical queue controls."
+    required: false
+    exclusive_group: null
+    skills: ["pytest"]
+    tags: ["testing", "frontend"]

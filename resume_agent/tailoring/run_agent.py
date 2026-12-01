@@ -1,24 +1,24 @@
+"""Parallel JSON-ID resume tailoring and deterministic 1-page LaTeX compilation runner."""
+
+from __future__ import annotations
+
 import argparse
 import concurrent.futures
+import json
 import os
 import random
 import re
-import shutil
-import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from resume_agent import PROJECT_ROOT
-from resume_agent.core import config_loader, db, ops_utils
+from resume_agent.apply.llm_client import LLMClient, LLMClientError, invoke_llm
+from resume_agent.core import config_loader, db, resume_bank
 from resume_agent.core.progress import ProgressReporter
 from resume_agent.tailoring import build_resume, fit_scorer
 
-DEFAULT_SANDBOX_DIR = PROJECT_ROOT / "sandbox"
-
-# Single place to configure the tailoring agent models (overridable via env or CLI flags)
 DEFAULT_FIT_MODEL = "gemini-4-hydrogen-low"
 DEFAULT_AGENT_MODEL = os.environ.get("RESUME_AGENT_MODEL", "gemini-4-hydrogen-low")
 DEFAULT_TAILOR_FALLBACK_MODEL = os.environ.get(
@@ -26,6 +26,7 @@ DEFAULT_TAILOR_FALLBACK_MODEL = os.environ.get(
     "gemini-4-hydrogen-medium",
 )
 DEFAULT_TAILOR_WORKERS = 3
+DEFAULT_TAILOR_TIMEOUT_SEC = 120
 
 _RATE_LIMIT_RE = re.compile(
     r"(?:\b429\b|rate[\s_-]*limit|too\s+many\s+requests|resource[_\s-]*exhausted)",
@@ -33,202 +34,8 @@ _RATE_LIMIT_RE = re.compile(
 )
 
 
-def build_agent_prompt(
-    build_script_path: Path,
-    *,
-    queue_dir: Optional[Path | str] = None,
-    db_path: Optional[Path | str] = None,
-    output_dir: Optional[Path | str] = None,
-    job_filename: Optional[str] = None,
-    skip_csv: bool = False,
-) -> str:
-    script_posix = build_script_path.resolve().as_posix()
-    extra_flags: list[str] = []
-    if db_path is not None:
-        extra_flags.append(f'--db-path "{Path(db_path).resolve().as_posix()}"')
-    if output_dir is not None:
-        extra_flags.append(f'--output-dir "{Path(output_dir).resolve().as_posix()}"')
-    if skip_csv:
-        extra_flags.append("--no-csv")
-    extra_hint = (" " + " ".join(extra_flags)) if extra_flags else ""
-    queue_hint = (
-        f" (synced from {Path(queue_dir).resolve().as_posix()})"
-        if queue_dir is not None
-        else ""
-    )
-    target_desc = f"queue/{job_filename}" if job_filename else "every queue/job_*.txt file"
-    return (
-        "Read AGENT_PROMPT.md and queue/filter_context.txt once, then read base_resume.tex once. "
-        f"Process {target_desc}{queue_hint} sequentially according to AGENT_PROMPT.md. "
-        f'When invoking the compiler/skipper script, run `python "{script_posix}"{extra_hint}` '
-        "and always include `--db-id <DB_ID>` from each job file header."
-    )
-
-
-def _resolve_base_resume_source(
-    project_root: Path,
-    base_resume_path: Optional[Path | str] = None,
-) -> Path:
-    """Resolves the read-only base_resume.tex path from user_data/ or explicit override."""
-    if base_resume_path is not None:
-        return config_loader.resolve_project_path(base_resume_path, project_root)
-    if project_root.resolve() == PROJECT_ROOT.resolve():
-        return config_loader.get_default_base_resume_path()
-    user_candidate = project_root / "user_data" / "base_resume.tex"
-    if user_candidate.exists():
-        return user_candidate
-    legacy_candidate = project_root / "base_resume.tex"
-    if legacy_candidate.exists():
-        return legacy_candidate
-    return user_candidate
-
-
-def _enrich_sandbox_filter_context(ctx_path: Path, project_root: Path) -> None:
-    """Backfills missing geo-eligibility keys in sandbox/queue/filter_context.txt for live runs."""
-    if not ctx_path.is_file() or project_root.resolve() != PROJECT_ROOT.resolve():
-        return
-    try:
-        raw = ctx_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return
-
-    extra_lines: list[str] = []
-    if "RESIDENCE_COUNTRY:" not in raw or "AUTHORIZED_COUNTRIES:" not in raw:
-        prof_path = config_loader.get_default_profile_path()
-        if prof_path.exists():
-            try:
-                prof = config_loader.load_profile(prof_path)
-                country = str((prof.get("personal") or {}).get("country") or "").strip()
-                if country and country.lower() not in ("fill_me", "pause_for_human") and "RESIDENCE_COUNTRY:" not in raw:
-                    extra_lines.append(f"RESIDENCE_COUNTRY: {country}")
-                auth = [
-                    str(c).strip()
-                    for c in ((prof.get("work_authorization") or {}).get("authorized_countries") or ())
-                    if isinstance(c, str) and str(c).strip().lower() not in ("", "fill_me", "pause_for_human")
-                ]
-                if auth and "AUTHORIZED_COUNTRIES:" not in raw:
-                    extra_lines.append(f"AUTHORIZED_COUNTRIES: {', '.join(auth)}")
-            except Exception:
-                pass
-
-    if "ALLOWED_LOCATIONS:" not in raw:
-        flt_path = config_loader.get_default_filters_path()
-        if flt_path.exists():
-            try:
-                _, active_prof = config_loader.get_active_filter_profile(flt_path)
-                allowed = [str(x).strip() for x in (active_prof.get("allowed_locations") or ()) if str(x).strip()]
-                disallowed = [str(x).strip() for x in (active_prof.get("disallowed_locations") or ()) if str(x).strip()]
-                if allowed:
-                    extra_lines.append(f"ALLOWED_LOCATIONS: {', '.join(allowed)}")
-                if disallowed and "DISALLOWED_LOCATIONS:" not in raw:
-                    extra_lines.append(f"DISALLOWED_LOCATIONS: {', '.join(disallowed)}")
-            except Exception:
-                pass
-
-    if extra_lines:
-        suffix = "" if raw.endswith("\n") else "\n"
-        ctx_path.write_text(raw + suffix + "\n".join(extra_lines) + "\n", encoding="utf-8")
-
-
-def stage_sandbox(
-    project_root: Path,
-    sandbox_dir: Path,
-    *,
-    base_resume_path: Optional[Path | str] = None,
-    queue_dir: Optional[Path | str] = None,
-    job_file: Optional[Path | str] = None,
-) -> int:
-    """
-    Rebuilds sandbox/ containing ONLY base_resume.tex, AGENT_PROMPT.md, and staged queue/ files.
-    When `job_file` is provided, stages only that single job file plus non-job queue files (e.g. filter_context.txt).
-    Never copies data/jobs.db, user_data/config/, or harness scripts into sandbox/.
-    Returns the number of staged job_*.txt files.
-    """
-    queue_src = Path(queue_dir) if queue_dir is not None else (project_root / "queue")
-    if job_file is not None:
-        target_job = Path(job_file)
-        if not target_job.is_file():
-            return 0
-        job_files = [target_job]
-    else:
-        job_files = sorted(queue_src.glob("job_*.txt")) if queue_src.exists() else []
-        if not job_files:
-            return 0
-
-    resume_src = _resolve_base_resume_source(project_root, base_resume_path=base_resume_path)
-    if not resume_src.exists():
-        template_hint = config_loader.TEMPLATES_DIR / "base_resume.example.tex"
-        raise FileNotFoundError(
-            f"Base resume not found: {resume_src}. Copy '{template_hint}' to '{resume_src}' "
-            f"(or set {config_loader.USER_DATA_ENV_VAR}) before running the tailoring agent."
-        )
-
-    prompt_src = project_root / "docs" / "AGENT_PROMPT.md"
-    if not prompt_src.exists():
-        legacy_prompt = project_root / "AGENT_PROMPT.md"
-        if legacy_prompt.exists():
-            prompt_src = legacy_prompt
-        else:
-            raise FileNotFoundError(f"Required file missing in project: {prompt_src}")
-
-    if sandbox_dir.exists():
-        shutil.rmtree(sandbox_dir)
-    sandbox_dir.mkdir(parents=True, exist_ok=True)
-
-    shutil.copy2(resume_src, sandbox_dir / "base_resume.tex")
-    shutil.copy2(prompt_src, sandbox_dir / "AGENT_PROMPT.md")
-
-    sandbox_queue = sandbox_dir / "queue"
-    sandbox_queue.mkdir(parents=True, exist_ok=True)
-    if queue_src.exists():
-        for item in queue_src.iterdir():
-            if item.is_file() and not item.name.startswith("job_"):
-                shutil.copy2(item, sandbox_queue / item.name)
-    _enrich_sandbox_filter_context(sandbox_queue / "filter_context.txt", project_root)
-    for jf in job_files:
-        shutil.copy2(jf, sandbox_queue / jf.name)
-
-    return len(job_files)
-
-
-def _should_retry_with_fallback(
-    db_id: Optional[int],
-    db_path: Path,
-    job_path: Path,
-) -> bool:
-    """Returns True if the job remains FAILED (LATEX_ERROR/OVERFLOW/STYLE_ERROR) and its queue file still exists."""
-    if db_id is None or not job_path.exists() or not db_path.exists():
-        return False
-    job_row = db.get_job(db_id, db_path=db_path)
-    if not job_row or job_row.get("status") != "FAILED":
-        return False
-    reason = str(job_row.get("fit_reason") or "").upper()
-    if not reason:
-        return True
-    return any(tag in reason for tag in ("LATEX_ERROR", "OVERFLOW", "STYLE_ERROR"))
-
-
-def _sync_completed_job_file(
-    db_id: Optional[int],
-    db_path: Path,
-    job_path: Path,
-    sandbox_dir: Path,
-) -> None:
-    """Removes `job_path` from queue_dir if build_resume completed it in sandbox/ or DB."""
-    if not job_path.exists():
-        return
-    sandbox_copy = sandbox_dir / "queue" / job_path.name
-    if not sandbox_copy.exists():
-        job_path.unlink(missing_ok=True)
-        return
-    if db_id is not None and db_path.exists():
-        job_row = db.get_job(db_id, db_path=db_path)
-        if job_row and job_row.get("status") in ("TAILORED", "READY_FOR_REVIEW", "REJECTED_LLM"):
-            job_path.unlink(missing_ok=True)
-
-
-def _is_rate_limit_output(text: str) -> bool:
-    return bool(text and _RATE_LIMIT_RE.search(text))
+def _is_rate_limit_output(text: Any) -> bool:
+    return bool(text and _RATE_LIMIT_RE.search(str(text)))
 
 
 class _WorkerRateCooldown:
@@ -253,118 +60,367 @@ class _WorkerRateCooldown:
                 self._until_mono = target
 
 
-def _invoke_agy(
-    *,
-    agy_exe: str,
-    model: str,
-    sandbox_dir: Path,
-    resolved_output_dir: Path,
-    resolved_db_path: Path,
-    resolved_queue_dir: Path,
-    prompt: str,
-    capture_output: bool = False,
-) -> tuple[int, str]:
-    cmd = [
-        agy_exe,
-        "--model",
-        model,
-        "--dangerously-skip-permissions",
-        "--sandbox",
-        "--add-dir",
-        str(resolved_output_dir),
-        "--add-dir",
-        str(resolved_db_path.parent),
-        "--add-dir",
-        str(resolved_queue_dir),
-        "-p",
-        prompt,
-    ]
-    try:
-        if capture_output:
-            result = subprocess.run(
-                cmd,
-                cwd=str(sandbox_dir),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-            )
-            combined = "\n".join(
-                part.strip()
-                for part in (getattr(result, "stdout", None) or "", getattr(result, "stderr", None) or "")
-                if part and part.strip()
-            )
-            return int(result.returncode), combined
-        result = subprocess.run(cmd, cwd=str(sandbox_dir))
-        combined = "\n".join(
-            part.strip()
-            for part in (getattr(result, "stdout", None) or "", getattr(result, "stderr", None) or "")
-            if part and part.strip()
-        )
-        return int(result.returncode), combined
-    except FileNotFoundError:
-        return 1, "[ERROR] 'agy' CLI executable not found in PATH."
-
-
-def _invoke_agy_with_backoff(
-    *,
-    agy_exe: str,
-    model: str,
-    sandbox_dir: Path,
-    resolved_output_dir: Path,
-    resolved_db_path: Path,
-    resolved_queue_dir: Path,
-    prompt: str,
-    capture_output: bool,
-    cooldown: _WorkerRateCooldown,
-    max_rate_limit_retries: int = 2,
-    retry_base_delay_sec: float = 2.0,
-) -> tuple[int, str]:
-    for attempt in range(max_rate_limit_retries + 1):
-        cooldown.wait_if_needed()
-        rc, output = _invoke_agy(
-            agy_exe=agy_exe,
-            model=model,
-            sandbox_dir=sandbox_dir,
-            resolved_output_dir=resolved_output_dir,
-            resolved_db_path=resolved_db_path,
-            resolved_queue_dir=resolved_queue_dir,
-            prompt=prompt,
-            capture_output=capture_output,
-        )
-        if rc != 0 and _is_rate_limit_output(output) and attempt < max_rate_limit_retries:
-            delay = max(0.0, float(retry_base_delay_sec)) * (2**attempt) + random.uniform(0.0, 0.5)
-            cooldown.trigger(delay)
-            if delay > 0:
-                time.sleep(delay)
+def _parse_job_headers(raw_text: str) -> dict[str, Any]:
+    """Extracts pre-populated metadata headers from queue/job_<id>.txt if present."""
+    headers: dict[str, Any] = {}
+    for line in (raw_text or "").splitlines()[:20]:
+        if ":" not in line:
             continue
-        return rc, output
-    return 1, "Rate limit retries exhausted."
+        key, val = line.split(":", 1)
+        k = key.strip().upper()
+        v = val.strip()
+        if k in ("COMPANY", "ROLE", "JOB_ID", "FIT_REASON"):
+            headers[k.lower()] = v
+        elif k == "FIT_SCORE":
+            try:
+                headers["fit_score"] = int(v)
+            except ValueError:
+                pass
+        elif k == "DB_ID":
+            try:
+                headers["db_id"] = int(v)
+            except ValueError:
+                pass
+    return headers
 
 
-def _summarize_job_outcome(
-    job_path: Path,
-    db_id: Optional[int],
-    db_path: Path,
-    rc: int,
-    captured_output: str,
+def build_selection_prompt(
+    bank: resume_bank.ResumeBank,
+    job_text: str,
+    filter_ctx: Mapping[str, Any],
 ) -> str:
-    if db_id is not None and db_path.exists():
-        row = db.get_job(db_id, db_path=db_path)
-        if row:
-            status = row.get("status") or "UNKNOWN"
-            score = row.get("fit_score")
-            score_tag = f" fit={score}" if score is not None else ""
-            if status in ("TAILORED", "READY_FOR_REVIEW", "REJECTED_LLM"):
-                return f"{job_path.name} -> {status}{score_tag}"
-            reason = str(row.get("fit_reason") or "").strip()
-            if reason:
-                return f"{job_path.name} -> {status}{score_tag} ({reason[:60]})"
-            return f"{job_path.name} -> {status}{score_tag}"
-    if rc != 0 and captured_output:
-        last_line = captured_output.splitlines()[-1][:60]
-        return f"{job_path.name} -> rc={rc} ({last_line})"
-    return f"{job_path.name} -> rc={rc}"
+    """Builds a compact JSON-only ID selection prompt from the modular resume bank."""
+    catalog: dict[str, Any] = {
+        "selection_limits": {
+            "max_experience_entries": bank.selection_limits.max_experience_entries,
+            "max_bullets_per_experience": bank.selection_limits.max_bullets_per_experience,
+            "max_projects": bank.selection_limits.max_projects,
+            "max_bullets_per_project": bank.selection_limits.max_bullets_per_project,
+            "max_skills_per_category": bank.selection_limits.max_skills_per_category,
+        },
+        "experiences": [
+            {
+                "id": e.id,
+                "company": e.company,
+                "title": e.title,
+                "pinned": e.pinned,
+                "bullets": [
+                    {
+                        "id": b.id,
+                        "required": b.required,
+                        "exclusive_group": b.exclusive_group,
+                        "skills": list(b.skills),
+                        "tags": list(b.tags),
+                        "text": resume_bank.clean_latex_inline(b.text),
+                    }
+                    for b in e.bullets
+                ],
+            }
+            for e in bank.experiences
+        ],
+        "educations": [
+            {
+                "id": ed.id,
+                "institution": ed.institution,
+                "degree": f"{ed.degree} in {ed.field}".strip() if ed.field else ed.degree,
+                "pinned": ed.pinned,
+                "coursework": [
+                    {"id": cw.id, "name": cw.name, "tags": list(cw.tags)}
+                    for cw in ed.coursework
+                ],
+            }
+            for ed in bank.educations
+        ],
+        "projects": [
+            {
+                "id": p.id,
+                "name": p.name,
+                "pinned": p.pinned,
+                "tags": list(p.tags),
+                "skills": list(p.skills),
+                "bullets": [
+                    {
+                        "id": b.id,
+                        "required": b.required,
+                        "exclusive_group": b.exclusive_group,
+                        "skills": list(b.skills),
+                        "tags": list(b.tags),
+                        "text": resume_bank.clean_latex_inline(b.text),
+                    }
+                    for b in p.bullets
+                ],
+            }
+            for p in bank.projects
+        ],
+        "skills": [
+            {
+                "id": s.id,
+                "name": s.name,
+                "category": s.category,
+                "tier": s.tier,
+                "always_include": s.always_include,
+                "aliases": list(s.aliases),
+            }
+            for s in bank.skills
+        ],
+    }
+
+    truncated_jd = fit_scorer.smart_truncate_job_text(job_text, max_chars=4000)
+    residence = filter_ctx.get("residence_country") or "Unspecified"
+    auth_str = ", ".join(filter_ctx.get("authorized_countries") or []) or "Unspecified"
+    allowed_str = ", ".join(filter_ctx.get("allowed_locations") or []) or "Any"
+    disallowed_str = ", ".join(filter_ctx.get("disallowed_locations") or []) or "None"
+
+    return (
+        "You are a strict technical resume selector.\n"
+        "Select ONLY existing IDs from the CANDIDATE RESUME BANK JSON below to best match the job.\n"
+        "NEVER invent IDs, never write prose bullets, and never fabricate facts.\n\n"
+        f"MIN_LLM_FIT_SCORE: {filter_ctx.get('min_llm_fit_score', 6)}\n"
+        f"TARGET_ROLE_SUMMARY: {filter_ctx.get('target_role_summary', '')}\n"
+        f"CUSTOM_LLM_NOTES: {filter_ctx.get('custom_llm_notes', '')}\n"
+        f"CANDIDATE_RESIDENCE_COUNTRY: {residence}\n"
+        f"AUTHORIZED_COUNTRIES: {auth_str}\n"
+        f"ALLOWED_LOCATIONS: {allowed_str}\n"
+        f"DISALLOWED_LOCATIONS: {disallowed_str}\n\n"
+        "HARD GEO-RESIDENCY RULE:\n"
+        "- If the posting restricts residency or remote location outside ALLOWED_LOCATIONS and "
+        "AUTHORIZED_COUNTRIES/CANDIDATE_RESIDENCE_COUNTRY, or matches DISALLOWED_LOCATIONS, cap score <= 2.\n\n"
+        "CANDIDATE RESUME BANK (JSON):\n"
+        f"{json.dumps(catalog, ensure_ascii=False)}\n\n"
+        "TARGET JOB POSTING:\n"
+        f"{truncated_jd}\n\n"
+        "OUTPUT FORMAT:\n"
+        "Return ONLY a single valid JSON object (no markdown fences, no commentary) with priority-ordered ID lists:\n"
+        "{\n"
+        '  "company": str,\n'
+        '  "role": str,\n'
+        '  "job_id": str,\n'
+        '  "score": int,\n'
+        '  "reason": str,\n'
+        '  "experience_ids": [str],\n'
+        '  "education_ids": [str],\n'
+        '  "project_ids": [str],\n'
+        '  "bullet_ids": [str],\n'
+        '  "coursework_ids": [str],\n'
+        '  "skill_ids": [str]\n'
+        "}\n"
+        'Order each ID list from highest priority to lowest priority. Use "NoID" for job_id if absent.'
+    )
+
+
+def _parse_selection_json(raw_text: str) -> dict[str, Any]:
+    """Parses a JSON object from LLM selection output, stripping optional markdown fences."""
+    cleaned = (raw_text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end > start:
+            parsed = json.loads(cleaned[start : end + 1])
+        else:
+            raise
+    if not isinstance(parsed, dict):
+        raise ValueError(f"Expected JSON object from tailoring selector, got {type(parsed).__name__}.")
+    return parsed
+
+
+def _has_usable_selection_ids(bank: resume_bank.ResumeBank, raw_selection: dict[str, Any]) -> bool:
+    valid_ids = (
+        set(bank.experience_by_id())
+        | set(bank.project_by_id())
+        | set(bank.skill_by_id())
+        | {b.id for e in (*bank.experiences, *bank.projects) for b in e.bullets}
+    )
+    for key in ("experience_ids", "project_ids", "bullet_ids", "skill_ids"):
+        raw_list = raw_selection.get(key)
+        if isinstance(raw_list, list):
+            for item in raw_list:
+                if isinstance(item, str) and item.strip() in valid_ids:
+                    return True
+    return False
+
+
+def _invoke_selection_with_backoff(
+    client: Any,
+    prompt: str,
+    *,
+    cooldown: _WorkerRateCooldown,
+    max_retries: int = 2,
+    retry_base_delay_sec: float = 2.0,
+) -> dict[str, Any]:
+    for attempt in range(max_retries + 1):
+        cooldown.wait_if_needed()
+        try:
+            raw_resp = invoke_llm(client, prompt)
+            return _parse_selection_json(raw_resp)
+        except LLMClientError as exc:
+            if _is_rate_limit_output(exc) and attempt < max_retries:
+                delay = max(0.0, float(retry_base_delay_sec)) * (2**attempt) + random.uniform(0.0, 0.5)
+                cooldown.trigger(delay)
+                if delay > 0:
+                    time.sleep(delay)
+                continue
+            raise
+    raise LLMClientError("Selection LLM exhausted retries.")
+
+
+def _remove_bullet_from_selection(
+    sel: resume_bank.ResolvedSelection,
+    entry_id: str,
+    bullet_id: str,
+) -> bool:
+    bullets = sel.selected_bullets.get(entry_id)
+    if not bullets or bullet_id not in bullets or len(bullets) <= 1:
+        return False
+    bullets.remove(bullet_id)
+    return True
+
+
+def fit_and_compile_selection(
+    bank: resume_bank.ResumeBank,
+    initial_selection: resume_bank.ResolvedSelection,
+    *,
+    compile_fn: Callable[[str], build_resume.CompileResult] = build_resume.compile_tex_source,
+) -> tuple[str, build_resume.CompileResult, resume_bank.ResolvedSelection]:
+    """
+    Renders and compiles `initial_selection`, deterministically trimming lowest-priority
+    optional content when `pages > 1` and promoting backup bullets / `generic_fill` skills
+    when `fill_ratio < bank.selection_limits.min_page_fill_ratio`.
+    """
+    sel = initial_selection.copy()
+    tex = resume_bank.render_resume_tex(bank, sel)
+    res = compile_fn(tex)
+    if not res.ok:
+        return tex, res, sel
+
+    # 1. Deterministic overflow trimming (pages > 1)
+    if res.pages > 1:
+        # 1a. Drop lowest-priority optional bullets first (never required bullets, keep >= 1 per entry)
+        for _kind, entry_id, bullet_id in sel.optional_bullet_priority:
+            if res.pages <= 1:
+                break
+            if _remove_bullet_from_selection(sel, entry_id, bullet_id):
+                cand_tex = resume_bank.render_resume_tex(bank, sel)
+                cand_res = compile_fn(cand_tex)
+                tex, res = cand_tex, cand_res
+                if not res.ok:
+                    return tex, res, sel
+
+        # 1b. Drop lowest-priority optional coursework
+        for edu_id, cw_id in sel.optional_coursework_priority:
+            if res.pages <= 1:
+                break
+            cws = sel.selected_coursework.get(edu_id)
+            if cws and cw_id in cws:
+                cws.remove(cw_id)
+                cand_tex = resume_bank.render_resume_tex(bank, sel)
+                cand_res = compile_fn(cand_tex)
+                tex, res = cand_tex, cand_res
+                if not res.ok:
+                    return tex, res, sel
+
+        # 1c. Drop lowest-priority optional non-always_include skills
+        skill_map = bank.skill_by_id()
+        for sid in sel.optional_skill_priority:
+            if res.pages <= 1:
+                break
+            sk = skill_map.get(sid)
+            if sk and sid in sel.selected_skills_by_cat.get(sk.category, []):
+                sel.selected_skills_by_cat[sk.category].remove(sid)
+                cand_tex = resume_bank.render_resume_tex(bank, sel)
+                cand_res = compile_fn(cand_tex)
+                tex, res = cand_tex, cand_res
+                if not res.ok:
+                    return tex, res, sel
+
+        # 1d. Drop lowest-priority non-pinned project
+        for pid in sel.optional_project_priority:
+            if res.pages <= 1:
+                break
+            if pid in sel.project_ids:
+                sel.project_ids.remove(pid)
+                cand_tex = resume_bank.render_resume_tex(bank, sel)
+                cand_res = compile_fn(cand_tex)
+                tex, res = cand_tex, cand_res
+                if not res.ok:
+                    return tex, res, sel
+
+        return tex, res, sel
+
+    # 2. Deterministic underfill promotion (pages == 1 and fill_ratio < threshold)
+    min_fill = bank.selection_limits.min_page_fill_ratio
+    if res.pages == 1 and res.fill_ratio is not None and res.fill_ratio < min_fill:
+        exp_map = bank.experience_by_id()
+        proj_map = bank.project_by_id()
+
+        # 2a. Promote backup bullets (respecting exclusive_group and max_bullets_per_*)
+        for kind, entry_id, bullet_id in sel.backup_bullets:
+            if res.fill_ratio is not None and res.fill_ratio >= min_fill:
+                break
+            entry = exp_map.get(entry_id) if kind == "experience" else proj_map.get(entry_id)
+            if entry is None:
+                continue
+            current_ids = sel.selected_bullets.get(entry_id, [])
+            max_b = (
+                bank.selection_limits.max_bullets_per_experience
+                if kind == "experience"
+                else bank.selection_limits.max_bullets_per_project
+            )
+            if len(current_ids) >= max_b:
+                continue
+            cand_bullet = next((b for b in entry.bullets if b.id == bullet_id), None)
+            if cand_bullet is None or bullet_id in current_ids:
+                continue
+            if cand_bullet.exclusive_group:
+                active_groups = {
+                    b.exclusive_group
+                    for b in entry.bullets
+                    if b.id in current_ids and b.exclusive_group
+                }
+                if cand_bullet.exclusive_group in active_groups:
+                    continue
+
+            trial_sel = sel.copy()
+            trial_ids = set(current_ids) | {bullet_id}
+            trial_sel.selected_bullets[entry_id] = [b.id for b in entry.bullets if b.id in trial_ids]
+            trial_tex = resume_bank.render_resume_tex(bank, trial_sel)
+            trial_res = compile_fn(trial_tex)
+            if trial_res.ok and trial_res.pages == 1:
+                sel, tex, res = trial_sel, trial_tex, trial_res
+
+        # 2b. Promote backup generic_fill skills (respecting max_tier3_total and max_skills_per_category)
+        skill_map = bank.skill_by_id()
+        for sid in sel.backup_generic_skills:
+            if res.fill_ratio is not None and res.fill_ratio >= min_fill:
+                break
+            sk = skill_map.get(sid)
+            if sk is None:
+                continue
+            cat_list = sel.selected_skills_by_cat.get(sk.category, [])
+            if sid in cat_list or len(cat_list) >= bank.selection_limits.max_skills_per_category:
+                continue
+            if sk.tier == 3:
+                cur_tier3 = sum(
+                    1
+                    for sids in sel.selected_skills_by_cat.values()
+                    for existing_id in sids
+                    if existing_id in skill_map and skill_map[existing_id].tier == 3
+                )
+                if cur_tier3 >= bank.skills_rules.max_tier3_total:
+                    continue
+
+            trial_sel = sel.copy()
+            trial_sel.selected_skills_by_cat.setdefault(sk.category, []).append(sid)
+            trial_tex = resume_bank.render_resume_tex(bank, trial_sel)
+            trial_res = compile_fn(trial_tex)
+            if trial_res.ok and trial_res.pages == 1:
+                sel, tex, res = trial_sel, trial_tex, trial_res
+
+    return tex, res, sel
 
 
 def _load_pipeline_runtime_defaults(operations_path: Optional[Path | str] = None) -> dict[str, int]:
@@ -385,6 +441,11 @@ def _load_pipeline_runtime_defaults(operations_path: Optional[Path | str] = None
     return defaults
 
 
+def _clean_str(val: Any, default: str, max_len: int = 120) -> str:
+    txt = re.sub(r"\s+", " ", str(val if val is not None else "")).strip()
+    return txt[:max_len] if txt else default
+
+
 def run_headless_agent(
     *,
     model: Optional[str] = None,
@@ -392,9 +453,7 @@ def run_headless_agent(
     tailor_fallback_model: str = DEFAULT_TAILOR_FALLBACK_MODEL,
     fit_model: str = DEFAULT_FIT_MODEL,
     skip_fit_prepass: bool = False,
-    sandbox_dir: Path = DEFAULT_SANDBOX_DIR,
-    keep_sandbox: bool = False,
-    base_resume_path: Optional[Path | str] = None,
+    resume_bank_dir: Optional[Path | str] = None,
     queue_dir: Optional[Path | str] = None,
     db_path: Optional[Path | str] = None,
     output_dir: Optional[Path | str] = None,
@@ -403,6 +462,11 @@ def run_headless_agent(
     fit_max_workers: Optional[int] = None,
     operations_path: Optional[Path | str] = None,
     retry_base_delay_sec: float = 2.0,
+    timeout_sec: int | float = DEFAULT_TAILOR_TIMEOUT_SEC,
+    fit_llm_client: Optional[Any] = None,
+    tailor_llm_client: Optional[Any] = None,
+    fallback_llm_client: Optional[Any] = None,
+    compile_fn: Optional[Callable[[str], build_resume.CompileResult]] = None,
 ) -> int:
     if workers is not None and (isinstance(workers, bool) or int(workers) < 1):
         raise ValueError(f"--workers must be an integer >= 1, got {workers!r}.")
@@ -417,6 +481,10 @@ def run_headless_agent(
         Path(output_dir).resolve()
         if output_dir is not None
         else (PROJECT_ROOT / "tailored_resumes")
+    )
+    resolved_bank_dir = fit_scorer._resolve_resume_bank_dir(
+        project_root=PROJECT_ROOT,
+        resume_bank_dir=resume_bank_dir,
     )
     primary_model = (tailor_model or model or DEFAULT_AGENT_MODEL).strip()
 
@@ -434,15 +502,18 @@ def run_headless_agent(
         int(fit_max_workers) if fit_max_workers is not None else runtime_defaults["fit_max_workers"],
     )
 
+    bank = resume_bank.load_resume_bank(resolved_bank_dir)
+
     if not skip_fit_prepass:
         fit_scorer.score_staged_queue(
             queue_dir=resolved_queue_dir,
             db_path=resolved_db_path,
             output_dir=resolved_output_dir,
-            base_resume_path=base_resume_path,
+            resume_bank_dir=resolved_bank_dir,
             fit_model=fit_model,
             batch_size=effective_fit_batch,
             max_workers=effective_fit_workers,
+            llm_client=fit_llm_client,
             project_root=PROJECT_ROOT,
             retry_base_delay_sec=retry_base_delay_sec,
         )
@@ -452,52 +523,33 @@ def run_headless_agent(
         if resolved_queue_dir.exists()
         else []
     )
-
-    agy_exe = ops_utils.find_agy_executable("agy") or "agy"
-    build_script = Path(__file__).resolve().parent / "build_resume.py"
-
-    # Backwards-compatible fallback when queue_dir has no files on disk (e.g. mocked stage_sandbox in unit tests)
     if not surviving_jobs:
-        count = stage_sandbox(
-            PROJECT_ROOT,
-            sandbox_dir,
-            base_resume_path=base_resume_path,
-            queue_dir=resolved_queue_dir,
-        )
-        if count == 0:
-            print("No staged jobs found in 'queue\\job_*.txt'. Run prep_batch.bat first.", flush=True)
-            return 0
+        print("No staged jobs found in 'queue\\job_*.txt'. Run prep_batch.bat first.", flush=True)
+        return 0
 
-        prompt = build_agent_prompt(
-            build_script,
-            queue_dir=queue_dir,
-            db_path=db_path,
-            output_dir=output_dir,
+    filter_ctx = fit_scorer.parse_filter_context(
+        resolved_queue_dir,
+        project_root=PROJECT_ROOT,
+    )
+    min_score = int(filter_ctx.get("min_llm_fit_score", 6))
+
+    primary_client = tailor_llm_client if tailor_llm_client is not None else LLMClient(
+        model=primary_model,
+        timeout_sec=timeout_sec,
+    )
+    fb_client = None
+    if tailor_fallback_model and tailor_fallback_model.strip() and tailor_fallback_model.strip() != primary_model:
+        fb_client = fallback_llm_client if fallback_llm_client is not None else LLMClient(
+            model=tailor_fallback_model.strip(),
+            timeout_sec=timeout_sec,
         )
-        print(
-            f"Launching Antigravity headless batch ({count} job(s)) with model '{primary_model}'...",
-            flush=True,
-        )
-        try:
-            rc, _ = _invoke_agy(
-                agy_exe=agy_exe,
-                model=primary_model,
-                sandbox_dir=sandbox_dir,
-                resolved_output_dir=resolved_output_dir,
-                resolved_db_path=resolved_db_path,
-                resolved_queue_dir=resolved_queue_dir,
-                prompt=prompt,
-                capture_output=False,
-            )
-            return rc
-        finally:
-            if not keep_sandbox and sandbox_dir.exists():
-                shutil.rmtree(sandbox_dir, ignore_errors=True)
+
+    active_compile_fn = compile_fn or (
+        lambda tex: build_resume.compile_tex_source(tex, work_dir_parent=resolved_output_dir)
+    )
 
     total = len(surviving_jobs)
     pool_workers = min(effective_workers, total)
-    capture_mode = pool_workers > 1
-    skip_per_job_csv = total > 1
     reporter = ProgressReporter("Tailor", total)
     reporter.start(f"workers={pool_workers}, model={primary_model}")
 
@@ -507,110 +559,197 @@ def run_headless_agent(
     rc_lock = threading.Lock()
 
     def _process_one_job(job_path: Path) -> int:
-        job_sandbox_dir = sandbox_dir / job_path.stem
+        if not job_path.is_file():
+            reporter.advance(1, detail=f"{job_path.name} -> skipped (missing)")
+            return 0
+
+        raw_job_text = job_path.read_text(encoding="utf-8", errors="replace")
+        headers = _parse_job_headers(raw_job_text)
+        db_id = headers.get("db_id") or build_resume._infer_db_id(None, str(job_path))
+
+        company = _clean_str(headers.get("company"), "Unknown", 120)
+        role = _clean_str(headers.get("role"), "Unknown", 120)
+        job_id = _clean_str(headers.get("job_id"), "NoID", 80)
+        score = headers.get("fit_score")
+        reason = _clean_str(headers.get("fit_reason"), "Selected via resume bank.", 180)
+
+        prompt = build_selection_prompt(bank, raw_job_text, filter_ctx)
+        raw_selection: Optional[dict[str, Any]] = None
+        last_err: Optional[Exception] = None
+
         try:
-            count = stage_sandbox(
-                PROJECT_ROOT,
-                job_sandbox_dir,
-                base_resume_path=base_resume_path,
-                queue_dir=resolved_queue_dir,
-                job_file=job_path,
-            )
-            if count == 0:
-                reporter.advance(1, detail=f"{job_path.name} -> skipped (missing)")
-                return 0
-
-            prompt = build_agent_prompt(
-                build_script,
-                queue_dir=queue_dir,
-                db_path=db_path,
-                output_dir=output_dir,
-                job_filename=job_path.name,
-                skip_csv=skip_per_job_csv,
-            )
-            if not capture_mode:
-                reporter.log(
-                    f"Launching isolated job {job_path.name} in '{job_sandbox_dir.name}/' "
-                    f"with model '{primary_model}'..."
-                )
-
-            rc, out_text = _invoke_agy_with_backoff(
-                agy_exe=agy_exe,
-                model=primary_model,
-                sandbox_dir=job_sandbox_dir,
-                resolved_output_dir=resolved_output_dir,
-                resolved_db_path=resolved_db_path,
-                resolved_queue_dir=resolved_queue_dir,
-                prompt=prompt,
-                capture_output=capture_mode,
+            cand = _invoke_selection_with_backoff(
+                primary_client,
+                prompt,
                 cooldown=cooldown,
                 retry_base_delay_sec=retry_base_delay_sec,
             )
+            if _has_usable_selection_ids(bank, cand) or (
+                score is None and cand.get("score") is not None and int(cand["score"]) < min_score
+            ):
+                raw_selection = cand
+            else:
+                last_err = ValueError("Selection JSON contained zero valid bank IDs.")
+        except (LLMClientError, ValueError, json.JSONDecodeError, TypeError) as exc:
+            last_err = exc
 
-            db_id = build_resume._infer_db_id(None, str(job_path))
-            with db_sync_lock:
-                _sync_completed_job_file(db_id, resolved_db_path, job_path, job_sandbox_dir)
-                needs_fallback = bool(
-                    tailor_fallback_model
-                    and tailor_fallback_model != primary_model
-                    and _should_retry_with_fallback(db_id, resolved_db_path, job_path)
-                )
-
-            if needs_fallback:
-                reporter.log(
-                    f"Retrying failed job {job_path.name} with fallback model '{tailor_fallback_model}'..."
-                )
-                stage_sandbox(
-                    PROJECT_ROOT,
-                    job_sandbox_dir,
-                    base_resume_path=base_resume_path,
-                    queue_dir=resolved_queue_dir,
-                    job_file=job_path,
-                )
-                rc, out_text = _invoke_agy_with_backoff(
-                    agy_exe=agy_exe,
-                    model=tailor_fallback_model,
-                    sandbox_dir=job_sandbox_dir,
-                    resolved_output_dir=resolved_output_dir,
-                    resolved_db_path=resolved_db_path,
-                    resolved_queue_dir=resolved_queue_dir,
-                    prompt=prompt,
-                    capture_output=capture_mode,
+        if raw_selection is None and fb_client is not None:
+            try:
+                cand = _invoke_selection_with_backoff(
+                    fb_client,
+                    prompt,
                     cooldown=cooldown,
                     retry_base_delay_sec=retry_base_delay_sec,
                 )
-                with db_sync_lock:
-                    _sync_completed_job_file(db_id, resolved_db_path, job_path, job_sandbox_dir)
+                if _has_usable_selection_ids(bank, cand) or (
+                    score is None and cand.get("score") is not None and int(cand["score"]) < min_score
+                ):
+                    raw_selection = cand
+                    last_err = None
+                else:
+                    last_err = ValueError("Fallback selection JSON contained zero valid bank IDs.")
+            except (LLMClientError, ValueError, json.JSONDecodeError, TypeError) as exc:
+                last_err = exc
 
+        if raw_selection is None:
+            err_msg = f"SELECTION_ERROR: {last_err}"
             with db_sync_lock:
-                detail = _summarize_job_outcome(job_path, db_id, resolved_db_path, rc, out_text)
-            reporter.advance(1, detail=detail)
-            return rc
-        finally:
-            if not keep_sandbox and job_sandbox_dir.exists():
-                shutil.rmtree(job_sandbox_dir, ignore_errors=True)
+                build_resume.mark_tailoring_failed(
+                    db_id=db_id,
+                    job_file=job_path,
+                    company=company,
+                    role=role,
+                    job_id=job_id,
+                    score=int(score) if score is not None else 0,
+                    reason=err_msg[:180],
+                    note=err_msg[:240],
+                    db_path=resolved_db_path,
+                    output_dir=resolved_output_dir,
+                    skip_csv=True,
+                )
+            reporter.advance(1, detail=f"{job_path.name} -> FAILED ({str(last_err)[:50]})")
+            return 1
 
-    try:
-        if pool_workers > 1:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=pool_workers) as executor:
-                futures = [executor.submit(_process_one_job, jp) for jp in surviving_jobs]
-                for fut in concurrent.futures.as_completed(futures):
-                    rc = fut.result()
-                    if rc != 0:
-                        with rc_lock:
-                            overall_rc = rc
-        else:
-            for jp in surviving_jobs:
-                rc = _process_one_job(jp)
-                if rc != 0:
-                    overall_rc = rc
-    finally:
-        if not keep_sandbox and sandbox_dir.exists():
+        if headers.get("company") is None and raw_selection.get("company"):
+            company = _clean_str(raw_selection.get("company"), company, 120)
+        if headers.get("role") is None and raw_selection.get("role"):
+            role = _clean_str(raw_selection.get("role"), role, 120)
+        if headers.get("job_id") is None and raw_selection.get("job_id"):
+            job_id = _clean_str(raw_selection.get("job_id"), job_id, 80)
+        if headers.get("fit_reason") is None and raw_selection.get("reason"):
+            reason = _clean_str(raw_selection.get("reason"), reason, 180)
+        if score is None:
             try:
-                if not any(sandbox_dir.iterdir()):
-                    sandbox_dir.rmdir()
-            except OSError:
-                pass
+                score = max(1, min(10, int(raw_selection.get("score", min_score))))
+            except (TypeError, ValueError):
+                score = min_score
+
+        if int(score) < min_score:
+            skip_argv = ["skip"]
+            if db_id is not None:
+                skip_argv.extend(["--db-id", str(db_id)])
+            skip_argv.extend(
+                [
+                    "--job-file",
+                    str(job_path),
+                    "--company",
+                    company,
+                    "--role",
+                    role,
+                    "--job-id",
+                    job_id,
+                    "--score",
+                    str(int(score)),
+                    "--reason",
+                    reason,
+                    "--db-path",
+                    str(resolved_db_path),
+                    "--output-dir",
+                    str(resolved_output_dir),
+                    "--no-csv",
+                ]
+            )
+            with db_sync_lock:
+                build_resume.main(skip_argv)
+            reporter.advance(1, detail=f"{job_path.name} -> REJECTED_LLM fit={score}")
+            return 0
+
+        resolved = resume_bank.resolve_selection(bank, raw_selection)
+        final_tex, compile_res, _final_sel = fit_and_compile_selection(
+            bank,
+            resolved,
+            compile_fn=active_compile_fn,
+        )
+
+        if not compile_res.ok or compile_res.pdf_bytes is None:
+            err_reason = compile_res.error or "LATEX_ERROR: compilation failed"
+            with db_sync_lock:
+                build_resume.mark_tailoring_failed(
+                    db_id=db_id,
+                    job_file=job_path,
+                    company=company,
+                    role=role,
+                    job_id=job_id,
+                    score=int(score),
+                    reason=err_reason[:180],
+                    note=err_reason[:240],
+                    db_path=resolved_db_path,
+                    output_dir=resolved_output_dir,
+                    skip_csv=True,
+                )
+            reporter.advance(1, detail=f"{job_path.name} -> FAILED ({err_reason[:50]})")
+            return 1
+
+        if compile_res.pages > 1:
+            ov_reason = f"OVERFLOW: Compiled PDF is {compile_res.pages} pages after trimming optional items"
+            with db_sync_lock:
+                build_resume.mark_tailoring_failed(
+                    db_id=db_id,
+                    job_file=job_path,
+                    company=company,
+                    role=role,
+                    job_id=job_id,
+                    score=int(score),
+                    reason=ov_reason,
+                    note=ov_reason,
+                    db_path=resolved_db_path,
+                    output_dir=resolved_output_dir,
+                    skip_csv=True,
+                )
+            reporter.advance(1, detail=f"{job_path.name} -> FAILED (overflow {compile_res.pages}p)")
+            return 1
+
+        with db_sync_lock:
+            build_resume.save_compiled_resume(
+                tex_source=final_tex,
+                pdf_bytes=compile_res.pdf_bytes,
+                db_id=db_id,
+                job_file=job_path,
+                company=company,
+                role=role,
+                job_id=job_id,
+                score=int(score),
+                reason=reason,
+                db_path=resolved_db_path,
+                output_dir=resolved_output_dir,
+                skip_csv=True,
+            )
+        reporter.advance(1, detail=f"{job_path.name} -> TAILORED fit={score}")
+        return 0
+
+    if pool_workers > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=pool_workers) as executor:
+            futures = [executor.submit(_process_one_job, jp) for jp in surviving_jobs]
+            for fut in concurrent.futures.as_completed(futures):
+                rc = fut.result()
+                if rc != 0:
+                    with rc_lock:
+                        overall_rc = rc
+    else:
+        for jp in surviving_jobs:
+            rc = _process_one_job(jp)
+            if rc != 0:
+                overall_rc = rc
 
     if resolved_db_path.exists():
         db.export_summary_csv(
@@ -623,17 +762,17 @@ def run_headless_agent(
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Isolated Sandbox Launcher for Resume Tailoring Agent")
+    parser = argparse.ArgumentParser(description="JSON-Selection Resume Bank Tailoring & Fitting Runner")
     parser.add_argument("--model", default=None, help="Alias/override for --tailor-model")
     parser.add_argument(
         "--tailor-model",
         default=None,
-        help=f"Primary Antigravity model for 1-job LaTeX tailoring (default: {DEFAULT_AGENT_MODEL})",
+        help=f"Primary model for JSON ID selection (default: {DEFAULT_AGENT_MODEL})",
     )
     parser.add_argument(
         "--tailor-fallback-model",
         default=DEFAULT_TAILOR_FALLBACK_MODEL,
-        help=f"Fallback Antigravity model on FAILED (LATEX_ERROR/OVERFLOW) (default: {DEFAULT_TAILOR_FALLBACK_MODEL})",
+        help=f"Fallback model on invalid JSON selection (default: {DEFAULT_TAILOR_FALLBACK_MODEL})",
     )
     parser.add_argument(
         "--fit-model",
@@ -643,20 +782,18 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     parser.add_argument(
         "--skip-fit-prepass",
         action="store_true",
-        help="Skip the batched fit-scoring pre-pass before launching tailoring",
+        help="Skip the batched fit-scoring pre-pass before tailoring",
     )
     parser.add_argument(
         "--workers",
         type=int,
         default=None,
-        help=f"Max parallel per-job tailoring sandboxes (default: operations.yaml tailor_max_workers or {DEFAULT_TAILOR_WORKERS})",
+        help=f"Max parallel tailoring workers (default: operations.yaml tailor_max_workers or {DEFAULT_TAILOR_WORKERS})",
     )
-    parser.add_argument("--sandbox-dir", default=str(DEFAULT_SANDBOX_DIR), help="Path to temporary sandbox directory")
-    parser.add_argument("--keep-sandbox", action="store_true", help="Preserve sandbox/ after completion for debugging")
     parser.add_argument(
-        "--base-resume-path",
+        "--resume-bank-dir",
         default=None,
-        help="Path to base_resume.tex (default: user_data/base_resume.tex)",
+        help="Path to resume_bank/ directory (default: user_data/resume_bank/)",
     )
     parser.add_argument(
         "--queue-dir",
@@ -682,9 +819,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         fit_model=args.fit_model,
         skip_fit_prepass=args.skip_fit_prepass,
         workers=args.workers,
-        sandbox_dir=Path(args.sandbox_dir),
-        keep_sandbox=args.keep_sandbox,
-        base_resume_path=args.base_resume_path,
+        resume_bank_dir=args.resume_bank_dir,
         queue_dir=args.queue_dir,
         db_path=args.db_path,
         output_dir=args.output_dir,
@@ -692,4 +827,4 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

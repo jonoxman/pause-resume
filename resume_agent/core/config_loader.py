@@ -29,8 +29,8 @@ def get_user_config_dir() -> Path:
     return get_user_data_dir() / "config"
 
 
-def get_default_base_resume_path() -> Path:
-    return get_user_data_dir() / "base_resume.tex"
+def get_default_resume_bank_dir() -> Path:
+    return get_user_data_dir() / "resume_bank"
 
 
 def get_default_jobs_file() -> Path:
@@ -59,7 +59,7 @@ def get_default_operations_path() -> Path:
 
 _DYNAMIC_DEFAULT_PATH_GETTERS: dict[str, Callable[[], Path]] = {
     "DEFAULT_USER_DATA_DIR": get_user_data_dir,
-    "DEFAULT_BASE_RESUME_PATH": get_default_base_resume_path,
+    "DEFAULT_RESUME_BANK_DIR": get_default_resume_bank_dir,
     "DEFAULT_JOBS_FILE": get_default_jobs_file,
     "DEFAULT_PROFILE_PATH": get_default_profile_path,
     "DEFAULT_FILTERS_PATH": get_default_filters_path,

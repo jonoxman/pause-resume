@@ -1,14 +1,14 @@
 # Resume Tailoring & HITL Apply Agent
 
-Automated job discovery, resume-grounded BM25 prefiltering, sandboxed LaTeX resume tailoring, grounded answer drafting, and human-in-the-loop (HITL) application prefill for Windows 10/11.
+Automated job discovery, resume-grounded BM25 prefiltering, JSON-ID modular resume bank tailoring with deterministic 1-page LaTeX rendering, grounded answer drafting, and human-in-the-loop (HITL) application prefill for Windows 10/11.
 
 ## Project Layout
 - Root (`*.bat`, `README.md`, `requirements.txt`): user-facing Windows CLI entrypoints.
 - `.githooks/`: local `pre-commit` privacy hook blocking accidental commits of `user_data/` paths or personal contact tokens.
 - `resume_agent/`: internal Python package grouped into `core/`, `discovery/`, `tailoring/`, `apply/`, and `ops/`.
-- `docs/`: developer and agentic reference docs ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), `docs/AGENT_PROMPT.md`).
-- `templates/` (tracked): sanitized `base_resume.example.tex`, `jobs.example.txt`, and `templates/config/*.example.yaml`.
-- `user_data/` (gitignored): your private `base_resume.tex`, `jobs.txt`, and live `user_data/config/*.yaml` (override location via `RESUME_AGENT_USER_DIR`).
+- `docs/`: developer reference docs ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+- `templates/` (tracked): sanitized `resume_bank/`, `jobs.example.txt`, and `templates/config/*.example.yaml`.
+- `user_data/` (gitignored): your private `resume_bank/`, `jobs.txt`, and live `user_data/config/*.yaml` (override location via `RESUME_AGENT_USER_DIR`).
 - `data/`, `queue/`, `sandbox/`, `tailored_resumes/`: gitignored runtime directories.
 
 ## Prerequisites (Windows 10 / Windows 11)
@@ -18,11 +18,15 @@ Automated job discovery, resume-grounded BM25 prefiltering, sandboxed LaTeX resu
 4. Patchright browser binaries (`patchright install chromium`, optionally Google Chrome or Microsoft Edge)
 
 ## First-Time Setup
-1. Run `setup_init.bat` to create `user_data/` and `user_data/config/`, copy missing files from `templates/`, enable `.githooks`, and sync your name, contact info, links, education, and skills from `user_data/base_resume.tex` into `profile.yaml` and `filters.yaml`:
+1. Run `setup_init.bat` to create `user_data/`, `user_data/resume_bank/`, and `user_data/config/`, copy missing files from `templates/`, enable `.githooks`, and sync your name, contact info, links, education, and skills from `user_data/resume_bank/` into `profile.yaml` and `filters.yaml`:
    ```bat
    setup_init.bat
    ```
-2. Edit `user_data/base_resume.tex` and review any remaining `FILL_ME` or `PAUSE_FOR_HUMAN` values in `user_data/config/*.yaml`, then verify your setup:
+   Or import an existing single-column `.tex` resume (including `%`-commented project pools) verbatim:
+   ```bat
+   setup_init.bat --import-resume path\to\your_resume.tex
+   ```
+2. Edit `user_data/resume_bank/` and review any remaining `FILL_ME` or `PAUSE_FOR_HUMAN` values in `user_data/config/*.yaml`, then verify your setup:
    ```bat
    setup_init.bat --check
    run_daily.bat --dry-run
@@ -38,19 +42,20 @@ Run `.bat` commands from Command Prompt inside this project folder (double-click
 
 ### 1. Initialize & Sync Workspace (`setup_init.bat`)
 
-Creates missing `user_data/` files from `templates/`, activates the `.githooks` privacy guard, and copies your contact details, links, education, and skills from `user_data/base_resume.tex` into `profile.yaml` and `filters.yaml`.
+Creates missing `user_data/` files from `templates/`, activates the `.githooks` privacy guard, imports `.tex` resumes into `resume_bank/`, and copies your contact details, links, education, and skills from `user_data/resume_bank/` into `profile.yaml` and `filters.yaml`.
 
-- Initialize missing files and sync from your resume:
+- Initialize missing files and sync from your resume bank:
   ```bat
   setup_init.bat
   ```
 - Common options:
-  - `setup_init.bat --sync-from-resume` (re-sync `profile.yaml` and `filters.yaml` after editing `user_data/base_resume.tex`)
-  - `setup_init.bat --check` (read-only check of Python, MiKTeX, `agy`, Patchright, and remaining `FILL_ME` fields)
+  - `setup_init.bat --import-resume <tex_path> [--output <dir>] [--smart]` (convert a single-column `.tex` resume verbatim into `resume_bank/` YAML files; add `--smart` for a single LLM structural pass on unfamiliar templates)
+  - `setup_init.bat --sync-from-resume` (re-sync `profile.yaml` and `filters.yaml` after editing `user_data/resume_bank/`)
+  - `setup_init.bat --check` (read-only check of Python, MiKTeX, `agy`, Patchright, `resume_bank/` validity, and remaining `FILL_ME` fields)
   - `setup_init.bat --force` (overwrite existing `user_data/` files with fresh templates)
   - `setup_init.bat --no-git-hooks` (skip configuring local `.githooks`)
 - Files in `user_data/` to review:
-  - `base_resume.tex`: Your full resume. Extra projects at the bottom can stay commented out with `%` as swap options.
+  - `resume_bank/`: Modular YAML resume bank (`bank.yaml`, optional `template.tex` falling back to `templates/resume_bank/template.tex`, `experience.yaml`, `education.yaml`, `skills.yaml`, and `projects/*.yaml`).
   - `jobs.txt`: Optional manual job links or pasted descriptions separated by `===JOB===`.
   - `config/profile.yaml`: Contact info, links, education, work authorization, Equal Employment defaults, and `never_auto_fill` topics. Replace any remaining `FILL_ME` values. Keep `PAUSE_FOR_HUMAN` on fields you always want to answer yourself.
   - `config/filters.yaml`: Role titles, required skills, blocked words, max years of experience, allowed/disallowed locations (`allowed_locations`, optional `disallowed_locations`), geo-locked remote filtering, degree check (`enforce_degree_match`), resume match threshold (`min_resume_match_score`), and minimum fit score (`1`-`10`).
@@ -86,7 +91,7 @@ Runs your daily workflow in one step: backs up data, finds jobs, filters and ran
 
 ### 3. Find & Filter Jobs (`discover_and_prep.bat`)
 
-Finds jobs from company boards (Greenhouse global & EU, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, and Workday feeds) and job search sites (with optional `proxies`, automatic LinkedIn pacing/429 circuit-breaker, and search-engine fallback), discovers new company boards, filters out sponsorship/clearance, PhD, and geo-locked remote knockouts, scores how closely each job matches `user_data/base_resume.tex` (`min_resume_match_score`), streams unbuffered stage progress/ETA, and queues matching jobs for tailoring.
+Finds jobs from company boards (Greenhouse global & EU, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, and Workday feeds) and job search sites (with optional `proxies`, automatic LinkedIn pacing/429 circuit-breaker, and search-engine fallback), discovers new company boards, filters out sponsorship/clearance, PhD, and geo-locked remote knockouts, scores how closely each job matches `user_data/resume_bank/` (`min_resume_match_score`), streams unbuffered stage progress/ETA, and queues matching jobs for tailoring.
 
 - Run discovery and queue matches:
   ```bat
@@ -125,14 +130,14 @@ Loads job links (including Greenhouse, Lever, Ashby, and company career pages) o
 
 ### 5. Tailor Resumes (`run_agent.bat`)
 
-Scores queued jobs in concurrent 10-job batches against `user_data/base_resume.tex`, enforces hard geo-residency checks, skips low-scoring jobs, and builds verified 1-page tailored PDF resumes in parallel isolated per-job sandboxes (checked against banned AI cliches and repeated bullet starters) with live progress and rolling ETA.
+Scores queued jobs in concurrent 10-job batches against `user_data/resume_bank/`, enforces hard geo-residency checks, skips low-scoring jobs, and selects priority-ordered experience/project/bullet/skill IDs in JSON, then deterministically renders `.tex` (preserving original YAML bullet order) and fits verified 1-page PDFs with live progress and rolling ETA.
 
 - Tailor all queued jobs:
   ```bat
   run_agent.bat
   ```
 - Common options:
-  - `run_agent.bat --workers 4` (override `tailor_max_workers` parallel sandboxes, default `3`)
+  - `run_agent.bat --workers 4` (override `tailor_max_workers` parallel workers, default `3`)
   - `run_agent.bat --skip-fit-prepass` (skip batch fit pre-scoring and score during tailoring)
 - Results are saved in `tailored_resumes/` alongside `batch_summary.csv`.
 
@@ -261,7 +266,7 @@ Creates or removes a daily Windows Task Scheduler job that runs `run_daily.bat` 
 
 ### 11. Reset Pipeline Data (`reset_data.bat`)
 
-Safely deletes all pipeline-generated runtime artifacts (`data/jobs.db`, backups, digests, logs, error screenshots, lockfiles, `queue/`, `sandbox/`, `tailored_resumes/`, and stray root LaTeX build files) while keeping all pipeline source code, `user_data/` (`base_resume.tex`, `jobs.txt`, `config/*.yaml`), and your Patchright `data/browser_profile/` login session intact by default.
+Safely deletes all pipeline-generated runtime artifacts (`data/jobs.db`, backups, digests, logs, error screenshots, lockfiles, `queue/`, `sandbox/`, `tailored_resumes/`, and stray root LaTeX build files) while keeping all pipeline source code, `user_data/` (`resume_bank/`, `jobs.txt`, `config/*.yaml`), and your Patchright `data/browser_profile/` login session intact by default.
 
 - Preview what would be deleted without changing disk:
   ```bat
