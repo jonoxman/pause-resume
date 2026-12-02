@@ -11,6 +11,11 @@ Most LLM resume tools rewrite your bullets from scratch, producing generic AI ph
 * **Two-Stage Filtering Funnel:** Discovery pulls from direct company ATS feeds, remote boards, and aggregators, then runs fast deterministic filters (titles, keywords, location, experience) before spending tokens on LLM fit scoring. Only high-scoring matches proceed to resume assembly.
 * **Local Job Board (Human-in-the-Loop):** Every matched listing lands in a local dashboard with its fit score, direct posting link, and tailored PDF ready on hand. You review and submit on your own terms instead of blindly spamming applications.
 
+## Quota Usage
+This project hooks into your own Google Antigravity CLI to use its agentic AI - it is designed to be used with a monthly Gemini plan. Therefore, running the agentic portions of the project will consume some of your Gemini quota. It is hard to quantify exactly how many tokens are used, and how this impacts your quota. If you rely on Gemini in Antigravity for other work, you should keep in mind that running this tool could interfere with your usage limits.
+
+By default, the model used is Gemini 4 Hydrogen (Low), which consumes very little AI quota. In one test run, fit-scoring about 450 jobs and tailoring resumes for the resulting 130 good-fit jobs consumed about 20% of the 5-hour Gemini quota on a Pro plan as of December 2, 2026, which was less than 5% of the total weekly limit. This is no guarantee of performance, but can be used as a general reference point.
+
 ## Project Layout
 - Root (`*.bat`, `README.md`, `requirements.txt`): user-facing Windows CLI entrypoints.
 - `.githooks/`: local `pre-commit` privacy hook blocking accidental commits of `user_data/` paths or personal contact tokens.
