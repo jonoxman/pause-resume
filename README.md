@@ -2,6 +2,15 @@
 
 Automated job discovery, resume-grounded BM25 prefiltering, JSON-ID modular resume bank tailoring with deterministic 1-page LaTeX rendering, grounded answer drafting, and human-in-the-loop (HITL) application prefill for Windows 10/11.
 
+## Why Use This?
+
+Most LLM resume tools rewrite your bullets from scratch, producing generic AI phrasing, hallucinated metrics, and broken layouts. This pipeline treats resume tailoring as a **selection and layout problem**, not a text-generation problem.
+
+* **Zero AI Slop (100% Human Prose):** Instead of maintaining one static resume, you build a modular bank of roles, projects, tiered skills, and multiple angle-specific bullets per entry through a local web UI (or by importing an existing `.tex` file). The LLM never edits your words. It only returns IDs selecting the best subset for each role.
+* **Deterministic 1-Page LaTeX:** Python renders the chosen entries into a fixed template (the default single-column layout or your own custom `.tex`) and compiles with `pdflatex`. If a resume overflows or leaves excess whitespace, the fitter deterministically trims or promotes backup bullets and core skills to guarantee a clean single page.
+* **Two-Stage Filtering Funnel:** Discovery pulls from direct company ATS feeds, remote boards, and aggregators, then runs fast deterministic filters (titles, keywords, location, experience) before spending tokens on LLM fit scoring. Only high-scoring matches proceed to resume assembly.
+* **Local Job Board (Human-in-the-Loop):** Every matched listing lands in a local dashboard with its fit score, direct posting link, and tailored PDF ready on hand. You review and submit on your own terms instead of blindly spamming applications.
+
 ## Project Layout
 - Root (`*.bat`, `README.md`, `requirements.txt`): user-facing Windows CLI entrypoints.
 - `.githooks/`: local `pre-commit` privacy hook blocking accidental commits of `user_data/` paths or personal contact tokens.
@@ -32,6 +41,28 @@ Automated job discovery, resume-grounded BM25 prefiltering, JSON-ID modular resu
    run_daily.bat --dry-run
    apply_batch.bat --dry-run
    launch_dashboard.bat --check
+   ```
+
+---
+
+## Quick Start
+
+Once `user_data/` is configured, run the full pipeline from Command Prompt inside the project folder and open the interactive web GUI:
+
+1. **Initialize and verify your workspace** (skip if already verified; run `reset_data.bat --dry-run` and `reset_data.bat` first if clearing prior test/runtime data):
+   ```bat
+   setup_init.bat
+   setup_init.bat --check
+   ```
+2. **Preview and run the end-to-end pipeline** (backup, job discovery, prefiltering, stale-link check, 1-page resume tailoring, question harvesting and answer pre-drafting, ghost check, and daily digest):
+   ```bat
+   run_daily.bat --dry-run
+   run_daily.bat
+   ```
+   *(Or run stages individually: `discover_and_prep.bat`, then `run_agent.bat`, then `draft_answers.bat`.)*
+3. **Review outcomes and launch applications in the web dashboard** (`http://127.0.0.1:8765`, or use `apply_batch.bat` for CLI apply):
+   ```bat
+   launch_dashboard.bat
    ```
 
 ---
