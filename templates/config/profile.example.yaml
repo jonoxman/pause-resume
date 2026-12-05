@@ -1,28 +1,27 @@
 # Candidate Fact Vault Template (Safe to Commit)
 # Copy this file to user_data/config/profile.yaml (or run setup_init.bat) and review.
-# `setup_init.bat --sync-from-resume` auto-fills personal contact details, links, and education from your resume bank.
+# Personal contact details, links, and education are inherited from user_data/resume_bank/ at runtime;
+# set any of those fields below only if you want to override your resume bank.
 # Use "PAUSE_FOR_HUMAN" for any field that form-fillers must never guess.
 
 personal:
-  full_name: "Jane Doe"
-  email: "jane.doe@example.com"
-  phone: "(555) 000-0000"
-  city: "Anytown"
-  province_state: "CA"
   country: "United States"
   postal_code: "FILL_ME"
+  # Optional overrides (omitted or "" inherits from user_data/resume_bank/):
+  full_name: ""
+  email: ""
+  phone: ""
+  city: ""
+  province_state: ""
 
 links:
-  github: "https://github.com/username"
-  linkedin: "FILL_ME"
-  portfolio_url: ""                 # Optional; leave blank if you do not have a portfolio site
+  # Optional overrides (omitted or "" inherits from user_data/resume_bank/):
+  github: ""
+  linkedin: ""
+  portfolio_url: ""
 
-education:
-  - institution: "Example University"
-    degree: "Bachelor of Science"
-    field: "Computer Science"
-    graduation_date: "2026-05"
-    location: "Anytown, CA"
+# Optional override (omitted or [] inherits from user_data/resume_bank/):
+education: []
 
 work_authorization:
   # List of countries where you hold unrestricted work authorization, or ["PAUSE_FOR_HUMAN"]
@@ -37,12 +36,6 @@ work_authorization:
     - "Hybrid"
     - "Remote"
     - "On-site"
-
-preferences:
-  # Minimum acceptable base salary (integer) or null to leave unspecified
-  target_salary_min: null
-  earliest_start_date: "Immediately"
-  notice_period: "2 weeks"
 
 eeo_defaults:
   gender: "Decline to answer"

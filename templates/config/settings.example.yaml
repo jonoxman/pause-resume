@@ -1,6 +1,27 @@
-# HITL Apply & Dashboard Configuration Template (Safe to Commit)
-# Copy this file to user_data/config/apply.yaml and customize as needed.
+# Unified Settings Configuration Template (Safe to Commit)
+# Copy this file to user_data/config/settings.yaml (or run setup_init.bat) and customize as needed.
 # Note: browser.headless must remain false and safety.never_auto_submit must remain true.
+
+llm:
+  cli_command: "agy"
+  default_model: "gemini-4-hydrogen-low"
+  fit_model: null
+  tailor_model: null
+  tailor_fallback_model: "gemini-4-hydrogen-medium"
+  answer_drafting_model: null
+  custom_site_assist_model: null
+
+pipeline:
+  max_tailor_per_run: 5              # Daily tailoring cap (0 disables auto-tailoring)
+  tailor_batch_size: 3               # Jobs per batched tailoring prompt (>= 1)
+  tailor_timeout_sec: 900
+  tailor_max_workers: 3              # Parallel tailoring workers
+  fit_batch_size: 10                 # Jobs per batched fit-scorer prompt
+  fit_max_workers: 2                 # Concurrent fit-scorer batch workers
+  run_stale_check_before_tailor: true
+  run_answer_drafting: true
+  lockfile_path: "data/pipeline.lock"
+  digest_dir: "data/digests"
 
 browser:
   channel: "chrome"                  # Uses system Google Chrome; auto-falls back to bundled chromium
@@ -52,8 +73,6 @@ eligibility_guard:
 answer_drafting:
   enabled: true
   auto_draft_on_apply: true
-  model: "gemini-4-hydrogen-low"
-  cli_command: "agy"
   timeout_sec: 90
   max_words_default: 120
   similarity_reuse_threshold: 0.88
@@ -62,8 +81,6 @@ answer_drafting:
 custom_site_assist:
   enabled: true
   allow_authenticated_portals: false
-  model: "gemini-4-hydrogen-low"
-  cli_command: "agy"
   timeout_sec: 90
   allowed_ats_types:
     - "custom"
@@ -76,3 +93,24 @@ dashboard:
   host: "127.0.0.1"                  # Must remain 127.0.0.1 or localhost
   port: 8765
   auto_open_browser: true
+
+lifecycle:
+  stale_review_days: 7               # Flag TAILORED/READY_FOR_REVIEW jobs older than N days
+  followup_after_days: 10            # Flag SUBMITTED jobs with no follow-up/update after N days
+  ghosted_after_days: 30             # Auto-mark SUBMITTED jobs with no update as GHOSTED
+
+maintenance:
+  backup_dir: "data/backups"
+  backup_keep_count: 14
+  log_dir: "data/logs"
+  log_max_bytes: 2097152             # 2 MB rotating log
+  log_backup_count: 5
+  screenshot_retention_days: 30
+  digest_retention_days: 60          # Days to keep daily Markdown digests (null disables pruning)
+  link_check_timeout_sec: 12
+  link_check_max_workers: 6
+
+scheduler:
+  task_name: "ResumeAgentDailyPipeline"
+  run_time: "08:00"                  # 24h HH:MM local time
+  default_args: "--trigger scheduled"

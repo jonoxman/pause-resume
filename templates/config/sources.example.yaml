@@ -88,7 +88,7 @@ ats_boards:
     ats: "greenhouse"
     slug: "recursionpharmaceuticals"
     enabled: true
-- company: "Benchling"
+  - company: "Benchling"
     ats: "ashby"
     slug: "benchling"
     enabled: true
