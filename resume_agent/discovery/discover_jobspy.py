@@ -613,6 +613,31 @@ def run_jobspy_discovery(
                 location = _clean_str(row, "location")
 
                 clean_desc = _clean_description(row.get("description"))
+                if site == "linkedin" and (not company or company.lower() == "unknown"):
+                    title_truncated = not title or title.endswith(("...", "…"))
+                    recovered_role, recovered_company, recovered_loc = (
+                        linkedin_search_fallback.recover_from_snippet(
+                            clean_desc,
+                            current_role=title,
+                            current_company=company or "Unknown",
+                            current_location=location,
+                            title_truncated=title_truncated,
+                        )
+                    )
+                    if recovered_company and recovered_company.lower() != "unknown":
+                        company = recovered_company
+                    if recovered_role and title_truncated:
+                        title = recovered_role
+                    if recovered_loc and not location:
+                        location = recovered_loc
+                    if not company or company.lower() == "unknown":
+                        raw_job_url = _clean_str(row, "job_url") or _clean_str(row, "job_url_direct")
+                        url_company = linkedin_search_fallback.extract_company_from_linkedin_url(
+                            raw_job_url
+                        )
+                        if url_company:
+                            company = url_company
+
                 if (
                     site == "linkedin"
                     and (

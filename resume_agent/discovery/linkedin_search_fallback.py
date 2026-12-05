@@ -18,10 +18,19 @@ logger = logging.getLogger(__name__)
 _LINKEDIN_JOB_PATH_RE = re.compile(r"^/jobs/view/([^/?#]+)", re.IGNORECASE)
 _LINKEDIN_DIRECT_ID_RE = re.compile(r"^/jobs/view/(\d+)(?:[/?#]|$)", re.IGNORECASE)
 _LINKEDIN_TRAILING_ID_RE = re.compile(r"-(\d{6,})(?:[/?#]|$)")
-_TRAILING_LINKEDIN_RE = re.compile(r"\s*[|\-]\s*LinkedIn\s*$", re.IGNORECASE)
+_TRAILING_LINKEDIN_RE = re.compile(r"\s*[|\-–—]\s*LinkedIn\s*$", re.IGNORECASE)
+_SERP_SEGMENT_SPLIT_RE = re.compile(r"\s+[-–—|]\s+")
+_TRAILING_ELLIPSIS_RE = re.compile(r"(?:\.{3}|…)+\s*$")
 _HIRING_IN_RE = re.compile(r"^(.+?)\s+hiring\s+(.+)\s+in\s+(.+)$", re.IGNORECASE)
 _HIRING_RE = re.compile(r"^(.+?)\s+hiring\s+(.+)$", re.IGNORECASE)
 _ROLE_AT_COMPANY_RE = re.compile(r"^(.+?)\s+at\s+(.+)$", re.IGNORECASE)
+_SNIPPET_APPLY_FOR_RE = re.compile(
+    r"Apply for (?P<role>.+?) at (?P<company>.+?) in (?P<loc>[^.]+)\.",
+    re.IGNORECASE,
+)
+_SNIPPET_IS_SEEKING_RE = re.compile(
+    r"(?:^|\bJob Description\s+)(?P<company>[A-Z][A-Za-z0-9&.,'() -]{1,60}?)\s+is\s+seeking\b"
+)
 
 
 def _normalize_whitespace(value: Any) -> str:
@@ -126,6 +135,71 @@ def _parse_linkedin_job_url(raw_url: str) -> Optional[tuple[str, str]]:
     return job_id, canonical_url
 
 
+def _strip_trailing_ellipsis(value: str) -> str:
+    return _TRAILING_ELLIPSIS_RE.sub("", value).strip()
+
+
+def _is_unknown_or_empty(value: Optional[str]) -> bool:
+    cleaned = str(value or "").strip()
+    return not cleaned or cleaned.lower() == "unknown"
+
+
+def extract_company_from_linkedin_url(raw_url: str) -> str:
+    """Extracts a fallback company name from /jobs/view/<role-slug>-at-<company-slug>-<job_id>."""
+    cleaned = str(raw_url or "").strip()
+    if not cleaned:
+        return ""
+    try:
+        path = urlsplit(cleaned).path or ""
+    except ValueError:
+        return ""
+    path_match = _LINKEDIN_JOB_PATH_RE.match(path)
+    if not path_match:
+        return ""
+    slug = path_match.group(1)
+    slug = _LINKEDIN_TRAILING_ID_RE.sub("", slug)
+    at_idx = slug.rfind("-at-")
+    if at_idx == -1:
+        return ""
+    company_slug = slug[at_idx + 4 :].strip("-")
+    if not company_slug:
+        return ""
+    return _normalize_whitespace(company_slug.replace("-", " ")).title()
+
+
+def recover_from_snippet(
+    snippet: str,
+    *,
+    current_role: str = "",
+    current_company: str = "Unknown",
+    current_location: str = "",
+    title_truncated: bool = False,
+) -> tuple[str, str, str]:
+    """Recovers company, un-truncated role, and location from a SERP snippet."""
+    role = current_role
+    company = current_company
+    location = current_location
+    clean_snippet = _normalize_whitespace(snippet)
+    if not clean_snippet:
+        return (role, company, location)
+
+    apply_match = _SNIPPET_APPLY_FOR_RE.search(clean_snippet)
+    if apply_match:
+        if _is_unknown_or_empty(company):
+            company = apply_match.group("company").strip()
+        if not role or title_truncated:
+            role = apply_match.group("role").strip()
+        if not location:
+            location = apply_match.group("loc").strip()
+
+    if _is_unknown_or_empty(company):
+        seeking_match = _SNIPPET_IS_SEEKING_RE.search(clean_snippet)
+        if seeking_match:
+            company = seeking_match.group("company").strip()
+
+    return (role, company, location)
+
+
 def _parse_serp_title(raw_title: str) -> tuple[str, str, str]:
     """Parses a LinkedIn SERP title into (role, company, parsed_location)."""
     cleaned = _TRAILING_LINKEDIN_RE.sub("", _normalize_whitespace(raw_title)).strip()
@@ -134,18 +208,22 @@ def _parse_serp_title(raw_title: str) -> tuple[str, str, str]:
 
     match_hiring_in = _HIRING_IN_RE.match(cleaned)
     if match_hiring_in:
-        company = match_hiring_in.group(1).strip()
-        role = match_hiring_in.group(2).strip()
-        parsed_location = match_hiring_in.group(3).strip()
-        return (role, company, parsed_location)
+        company = _strip_trailing_ellipsis(match_hiring_in.group(1).strip())
+        role = _strip_trailing_ellipsis(match_hiring_in.group(2).strip())
+        parsed_location = _strip_trailing_ellipsis(match_hiring_in.group(3).strip())
+        return (role, company or "Unknown", parsed_location)
 
     match_hiring = _HIRING_RE.match(cleaned)
     if match_hiring:
-        company = match_hiring.group(1).strip()
-        role = match_hiring.group(2).strip()
-        return (role, company, "")
+        company = _strip_trailing_ellipsis(match_hiring.group(1).strip())
+        role = _strip_trailing_ellipsis(match_hiring.group(2).strip())
+        return (role, company or "Unknown", "")
 
-    dash_parts = [part.strip() for part in cleaned.split(" - ") if part.strip()]
+    dash_parts = [
+        _strip_trailing_ellipsis(part.strip())
+        for part in _SERP_SEGMENT_SPLIT_RE.split(cleaned)
+        if _strip_trailing_ellipsis(part.strip())
+    ]
     if len(dash_parts) >= 3:
         return (dash_parts[0], dash_parts[1], " - ".join(dash_parts[2:]))
     if len(dash_parts) == 2:
@@ -153,11 +231,11 @@ def _parse_serp_title(raw_title: str) -> tuple[str, str, str]:
 
     match_at = _ROLE_AT_COMPANY_RE.match(cleaned)
     if match_at:
-        role = match_at.group(1).strip()
-        company = match_at.group(2).strip()
-        return (role, company, "")
+        role = _strip_trailing_ellipsis(match_at.group(1).strip())
+        company = _strip_trailing_ellipsis(match_at.group(2).strip())
+        return (role, company or "Unknown", "")
 
-    return (cleaned, "Unknown", "")
+    return (_strip_trailing_ellipsis(cleaned), "Unknown", "")
 
 
 def search_linkedin_jobs_via_ddgs(
@@ -211,9 +289,23 @@ def search_linkedin_jobs_via_ddgs(
                 continue
             seen_keys.add(dedup_key)
 
-            role, company, parsed_location = _parse_serp_title(str(item.get("title") or ""))
-            resolved_location = parsed_location or fallback_location or ("Remote" if is_remote else "")
+            raw_title = str(item.get("title") or "")
+            cleaned_title = _TRAILING_LINKEDIN_RE.sub("", _normalize_whitespace(raw_title)).strip()
+            title_truncated = not cleaned_title or cleaned_title.endswith(("...", "…"))
+            role, company, parsed_location = _parse_serp_title(raw_title)
             snippet = _normalize_whitespace(item.get("body") or item.get("snippet") or "")
+            role, company, parsed_location = recover_from_snippet(
+                snippet,
+                current_role=role,
+                current_company=company,
+                current_location=parsed_location,
+                title_truncated=title_truncated,
+            )
+            if _is_unknown_or_empty(company):
+                url_company = extract_company_from_linkedin_url(raw_url)
+                if url_company:
+                    company = url_company
+            resolved_location = parsed_location or fallback_location or ("Remote" if is_remote else "")
 
             if snippet:
                 description = f"{role} at {company} ({resolved_location}). {snippet}"
