@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import importlib.util
 import shutil
 import subprocess
@@ -201,6 +202,67 @@ def _sync_filters_from_parsed(
     return True
 
 
+def _prune_disabled_sources_sections(loaded: Any) -> Any:
+    """Returns a copy of sources.yaml with disabled sections and items removed before FILL_ME checks."""
+    if not isinstance(loaded, dict):
+        return loaded
+    data = copy.deepcopy(loaded)
+
+    if isinstance(data.get("ats_boards"), list):
+        data["ats_boards"] = [
+            entry
+            for entry in data["ats_boards"]
+            if not (isinstance(entry, dict) and entry.get("enabled") is False)
+        ]
+
+    bh = data.get("board_harvesting")
+    if isinstance(bh, dict):
+        if bh.get("enabled") is False:
+            data.pop("board_harvesting", None)
+        elif bh.get("harvest_from_search") is False:
+            bh.pop("search_queries", None)
+
+    pf = data.get("public_feeds")
+    if isinstance(pf, dict):
+        if pf.get("enabled") is False:
+            data.pop("public_feeds", None)
+        else:
+            for sub_key in list(pf.keys()):
+                sub_val = pf[sub_key]
+                if isinstance(sub_val, dict) and sub_val.get("enabled") is False:
+                    pf.pop(sub_key, None)
+
+    aa = data.get("api_aggregators")
+    if isinstance(aa, dict):
+        if aa.get("enabled") is False:
+            data.pop("api_aggregators", None)
+        else:
+            for prov_key in list(aa.keys()):
+                prov_val = aa[prov_key]
+                if isinstance(prov_val, dict):
+                    if prov_val.get("enabled") is False:
+                        aa.pop(prov_key, None)
+                    elif isinstance(prov_val.get("queries"), list):
+                        prov_val["queries"] = [
+                            q
+                            for q in prov_val["queries"]
+                            if not (isinstance(q, dict) and q.get("enabled") is False)
+                        ]
+
+    js = data.get("jobspy_searches")
+    if isinstance(js, dict):
+        if js.get("enabled") is False:
+            data.pop("jobspy_searches", None)
+        elif isinstance(js.get("queries"), list):
+            js["queries"] = [
+                q
+                for q in js["queries"]
+                if not (isinstance(q, dict) and q.get("enabled") is False)
+            ]
+
+    return data
+
+
 def _find_fill_me_fields(obj: Any, prefix: str = "") -> list[str]:
     hits: list[str] = []
     if isinstance(obj, dict):
@@ -274,7 +336,12 @@ def run_check(
             except yaml.YAMLError as exc:
                 fill_me_fields.append(f"{yaml_file.name}: <YAML parse error: {exc}>")
                 continue
-            for field_path in _find_fill_me_fields(loaded):
+            target_obj = (
+                _prune_disabled_sources_sections(loaded)
+                if yaml_file.name == "sources.yaml"
+                else loaded
+            )
+            for field_path in _find_fill_me_fields(target_obj):
                 fill_me_fields.append(f"{yaml_file.name}: {field_path}")
 
     ok = (
@@ -322,7 +389,8 @@ def init_workspace(
     sync_from_resume: bool = False,
     no_git_hooks: bool = False,
 ) -> dict[str, Any]:
-    """Idempotently initializes user_data/ from templates and syncs facts from resume_bank/."""
+    """Idempotently initializes user_data/ from the 4 config templates and resume_bank/ templates."""
+    _ = sync_from_resume  # Accepted as a harmless no-op; runtime inheritance replaces file-writing sync.
     root, templates_dir, resolved_user_dir = _resolve_workspace_paths(project_root, user_dir)
     config_dir = resolved_user_dir / "config"
     resolved_user_dir.mkdir(parents=True, exist_ok=True)
@@ -342,30 +410,13 @@ def init_workspace(
     if not no_git_hooks:
         git_hooks_configured = _configure_git_hooks(root)
 
-    profile_synced = False
-    filters_synced = False
-    bank_dir = resolved_user_dir / "resume_bank"
-    if (bank_dir / "bank.yaml").is_file():
-        bank = resume_bank.load_resume_bank(bank_dir, validate_latex=False)
-        parsed = resume_bank.bank_to_profile_sync_dict(bank)
-        profile_synced = _sync_profile_from_parsed(
-            config_dir / "profile.yaml",
-            parsed,
-            overwrite_existing=sync_from_resume,
-        )
-        filters_synced = _sync_filters_from_parsed(
-            config_dir / "filters.yaml",
-            parsed,
-            overwrite_existing=sync_from_resume,
-        )
-
     return {
         "user_dir": str(resolved_user_dir),
         "copied": copied,
         "skipped": skipped,
         "git_hooks_configured": git_hooks_configured,
-        "profile_synced": profile_synced,
-        "filters_synced": filters_synced,
+        "profile_synced": False,
+        "filters_synced": False,
     }
 
 
@@ -391,7 +442,7 @@ def _print_check_report(report: dict[str, Any]) -> None:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Initialize user_data/ from templates, import .tex resumes, and sync facts from resume_bank/.",
+        description="Initialize user_data/ from templates and import .tex resumes into resume_bank/.",
     )
     parser.add_argument("--project-root", type=Path, default=None, help="Override repository root.")
     parser.add_argument("--user-dir", type=Path, default=None, help="Override user_data directory.")
@@ -399,7 +450,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--sync-from-resume",
         action="store_true",
-        help="Force re-sync of profile.yaml and filters.yaml from user_data/resume_bank/.",
+        help="Deprecated no-op (profile.yaml and filters.yaml now inherit from resume_bank/ at runtime).",
     )
     parser.add_argument(
         "--import-resume",

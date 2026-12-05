@@ -641,7 +641,9 @@ def evaluate_job(
 
     # 6. Minimum domain/tech keyword hits (soft rule: exempted for preferred_companies)
     min_kw = profile.get("min_keyword_matches", 0)
-    keywords_any = profile.get("keywords_any", [])
+    keywords_any = profile.get("keywords_any") or []
+    if not keywords_any and parsed_resume is not None and parsed_resume.skills:
+        keywords_any = sorted(parsed_resume.skills)
     matched_kws = [kw for kw in keywords_any if term_matches(kw, body_text)]
     if min_kw > 0 and not matched_preferred:
         if len(matched_kws) < min_kw:
@@ -759,22 +761,22 @@ def load_effective_filter_profile(
     *,
     profile_override: Optional[str] = None,
     db_path: Path | str = db.DEFAULT_DB_PATH,
+    include_db_overrides: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """
-    Loads the active filter profile from filters.yaml and merges SQLite company_overrides
-    in-memory when `db_path` already exists on disk (avoiding creating empty DBs on dry-runs).
+    Loads the active filter profile from filters.yaml (the single source of truth).
+    SQLite company_overrides are ignored by default unless include_db_overrides=True.
     """
     profile_name, profile = config_loader.get_active_filter_profile(
         filters_path,
         profile_override=profile_override,
     )
-    resolved_db = Path(db_path)
-    if resolved_db.exists():
-        overrides = db.list_company_overrides(db_path=resolved_db)
-        effective_profile = merge_company_overrides(profile, overrides)
-    else:
-        effective_profile = merge_company_overrides(profile, ())
-    return profile_name, effective_profile
+    if include_db_overrides:
+        resolved_db = Path(db_path)
+        if resolved_db.exists():
+            overrides = db.list_company_overrides(db_path=resolved_db)
+            return profile_name, merge_company_overrides(profile, overrides)
+    return profile_name, copy.deepcopy(profile)
 
 
 def _load_optional_prefilter_context(
@@ -782,8 +784,9 @@ def _load_optional_prefilter_context(
     resume_bank_dir: Optional[Path | str] = None,
     profile_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
+    settings_path: Optional[Path | str] = None,
 ) -> tuple[Optional[resume_parser.ParsedResume], Optional[dict[str, Any]], Sequence[str]]:
-    """Loads optional resume_bank/, profile.yaml, and apply.yaml knockout phrases."""
+    """Loads optional resume_bank/, profile.yaml, and settings.yaml knockout phrases."""
     resolved_bank = (
         Path(resume_bank_dir) if resume_bank_dir is not None else config_loader.get_default_resume_bank_dir()
     )
@@ -800,23 +803,23 @@ def _load_optional_prefilter_context(
     candidate_profile: Optional[dict[str, Any]] = None
     if resolved_profile.exists():
         try:
-            candidate_profile = config_loader.load_profile(resolved_profile)
+            candidate_profile = config_loader.load_profile(
+                resolved_profile,
+                resume_bank_dir=resolved_bank,
+            )
         except Exception:
             candidate_profile = None
 
-    resolved_apply = (
-        Path(apply_config_path) if apply_config_path is not None else config_loader.get_default_apply_path()
-    )
+    resolved_settings = settings_path if settings_path is not None else apply_config_path
     knockout_phrases: Sequence[str] = DEFAULT_KNOCKOUT_PHRASES
-    if resolved_apply.exists():
-        try:
-            apply_cfg = config_loader.load_apply_config(resolved_apply)
-            guard = apply_cfg.get("eligibility_guard") or {}
-            phrases = [str(p).strip() for p in (guard.get("flag_knockout_phrases") or []) if str(p).strip()]
-            if phrases:
-                knockout_phrases = phrases
-        except Exception:
-            pass
+    try:
+        settings_cfg = config_loader.load_settings(resolved_settings, missing_ok=True)
+        guard = settings_cfg.get("eligibility_guard") or {}
+        phrases = [str(p).strip() for p in (guard.get("flag_knockout_phrases") or []) if str(p).strip()]
+        if phrases:
+            knockout_phrases = phrases
+    except Exception:
+        pass
 
     return parsed_resume, candidate_profile, knockout_phrases
 
@@ -830,6 +833,7 @@ def run_prefilter(
     resume_bank_dir: Optional[Path | str] = None,
     profile_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
+    settings_path: Optional[Path | str] = None,
 ) -> dict[str, int]:
     """
     Evaluates jobs in SQLite against the selected filter profile.
@@ -845,6 +849,7 @@ def run_prefilter(
         resume_bank_dir=resume_bank_dir,
         profile_path=profile_path,
         apply_config_path=apply_config_path,
+        settings_path=settings_path,
     )
 
     target_statuses = (
@@ -902,6 +907,12 @@ def main(argv: Optional[Iterable[str]] = None) -> None:
     parser = argparse.ArgumentParser(description="Deterministic Zero-Token Job Prefilter")
     parser.add_argument("--db-path", default=str(db.DEFAULT_DB_PATH), help="Path to SQLite jobs.db")
     parser.add_argument("--filters-path", default=None, help="Path to user_data/config/filters.yaml")
+    parser.add_argument("--settings-path", default=None, help="Path to user_data/config/settings.yaml")
+    parser.add_argument(
+        "--apply-config-path",
+        default=None,
+        help="Deprecated alias for --settings-path.",
+    )
     parser.add_argument("--profile", default=None, help="Override active_profile in filters.yaml")
     parser.add_argument(
         "--recheck",
@@ -915,6 +926,8 @@ def main(argv: Optional[Iterable[str]] = None) -> None:
         filters_path=args.filters_path,
         profile_override=args.profile,
         recheck=args.recheck,
+        settings_path=args.settings_path,
+        apply_config_path=args.apply_config_path,
     )
     print(
         f"Prefilter complete | Evaluated: {stats['evaluated']} | "
