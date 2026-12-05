@@ -413,3 +413,15 @@ def test_api_aggregators_adzuna_jsearch_redirects_soft_dedupe_and_dry_run(
     assert "super-secret-id-999" not in caplog.text
     assert "super-secret-key-888" not in caplog.text
     assert "super-secret-rapid-777" not in caplog.text
+
+
+def test_extract_himalayas_location_joins_multiple_restrictions_with_semicolon():
+    item = {
+        "locationRestrictions": [
+            "United States",
+            {"name": "Canada"},
+            {"countryName": "United Kingdom"},
+            "United States",
+        ]
+    }
+    assert discover_feeds._extract_himalayas_location(item) == "United States; Canada; United Kingdom"

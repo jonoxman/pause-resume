@@ -114,7 +114,7 @@ def test_greenhouse_html_unescape_script_style_removal_and_formatting(tmp_path: 
     assert len(captured_calls) == 1
     assert captured_calls[0][0] == "https://boards-api.greenhouse.io/v1/boards/anthropic/jobs?content=true"
     assert captured_calls[0][1]["impersonate"] == "chrome"
-    assert captured_calls[0][1]["timeout"] == 15.0
+    assert captured_calls[0][1]["timeout"] == 60.0
 
     jobs = db.fetch_all_jobs(db_file)
     assert len(jobs) == 1
@@ -392,8 +392,8 @@ def test_per_board_error_isolation_and_rate_delay(tmp_path: Path, caplog):
                 stats = discover_ats.run_ats_discovery(sources_path=sources, db_path=db_file)
 
     assert stats == {"fetched": 1, "inserted": 1, "duplicates": 0, "skipped_stale": 0, "errors": 4}
-    assert mock_sleep.call_count == 2
-    assert all(0 < c.args[0] <= 0.5 for c in mock_sleep.call_args_list)
+    assert mock_sleep.call_count == 6
+    assert all(0 < c.args[0] <= 1.0 for c in mock_sleep.call_args_list)
     assert len(caplog.records) == 4
     assert len(db.fetch_all_jobs(db_file)) == 1
 
@@ -876,7 +876,7 @@ def test_poll_pinpoint_breezy_personio_and_teamtailor_boards(tmp_path: Path):
     assert "Train PyTorch models at BreezyCo." in by_ats["breezy"]["raw_text"]
     assert "Menu" not in by_ats["breezy"]["raw_text"]
 
-    assert by_ats["personio"]["location"] == "Munich, Remote"
+    assert by_ats["personio"]["location"] == "Munich; Remote"
     assert by_ats["personio"]["canonical_url"] == "https://personioco.jobs.personio.de/job/per-10"
     assert "Computational biology pipelines." in by_ats["personio"]["raw_text"]
 
@@ -972,3 +972,71 @@ def test_workday_bounded_pagination_stops_at_cap_and_total(tmp_path: Path):
     assert offsets_seen == [0, 20]
     assert stats2["fetched"] == 23
     assert stats2["inserted"] == 23
+
+
+def test_fetch_board_jobs_retries_transient_curl28_and_503_with_bulk_timeout():
+    board = {"company": "Cloudflare", "ats": "greenhouse", "slug": "cloudflare", "enabled": True}
+    attempts = {"count": 0}
+    seen_timeouts: list[float] = []
+    sleep_delays: list[float] = []
+
+    def fake_get(url, **kwargs):
+        attempts["count"] += 1
+        seen_timeouts.append(kwargs["timeout"])
+        if attempts["count"] == 1:
+            raise RuntimeError(
+                "curl: (28) Operation timed out after 20174 milliseconds with 1962447 bytes received"
+            )
+        if attempts["count"] == 2:
+            return _FakeResponse({}, status_code=503)
+        return _FakeResponse(
+            {
+                "jobs": [
+                    {
+                        "id": 101,
+                        "title": "Systems Engineer",
+                        "absolute_url": "https://boards.greenhouse.io/cloudflare/jobs/101",
+                        "location": {"name": "Remote"},
+                        "content": "<p>Systems</p>",
+                    }
+                ]
+            }
+        )
+
+    with (
+        patch("resume_agent.discovery.discover_ats.requests.get", side_effect=fake_get),
+        patch("resume_agent.discovery.discover_ats.time.sleep", side_effect=sleep_delays.append),
+    ):
+        jobs = discover_ats._fetch_board_jobs(board, timeout_sec=20.0)
+
+    assert attempts["count"] == 3
+    assert seen_timeouts == [60.0, 60.0, 60.0]
+    assert sleep_delays == [0.5, 1.0]
+    assert len(jobs) == 1
+    assert jobs[0]["role"] == "Systems Engineer"
+
+
+def test_fetch_board_jobs_does_not_retry_404_422_and_preserves_sub_5s_timeout():
+    board = {"company": "NoRetryCo", "ats": "lever", "slug": "noretryco", "enabled": True}
+    for status in (404, 422):
+        attempts = {"count": 0}
+        seen_timeouts: list[float] = []
+
+        def fake_get(url, **kwargs):
+            attempts["count"] += 1
+            seen_timeouts.append(kwargs["timeout"])
+            return _FakeResponse({}, status_code=status)
+
+        with (
+            patch("resume_agent.discovery.discover_ats.requests.get", side_effect=fake_get),
+            patch("resume_agent.discovery.discover_ats.time.sleep") as mock_sleep,
+        ):
+            try:
+                discover_ats._fetch_board_jobs(board, timeout_sec=2.5)
+                raise AssertionError(f"Expected RuntimeError for HTTP {status}")
+            except RuntimeError as exc:
+                assert f"HTTP {status}" in str(exc)
+
+        assert attempts["count"] == 1
+        assert seen_timeouts == [2.5]
+        mock_sleep.assert_not_called()
