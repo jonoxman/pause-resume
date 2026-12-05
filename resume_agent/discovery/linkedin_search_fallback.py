@@ -29,7 +29,7 @@ _SNIPPET_APPLY_FOR_RE = re.compile(
     re.IGNORECASE,
 )
 _SNIPPET_IS_SEEKING_RE = re.compile(
-    r"(?:^|\bJob Description\s+)(?P<company>[A-Z][A-Za-z0-9&.,'() -]{1,60}?)\s+is\s+seeking\b"
+    r"(?:\bJob Description\s+|^)(?P<company>[A-Z][A-Za-z0-9&.,'() -]{1,60}?)\s+is\s+seeking\b"
 )
 
 

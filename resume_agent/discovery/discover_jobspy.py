@@ -14,6 +14,7 @@ import pandas as pd
 from jobspy import scrape_jobs
 
 from resume_agent.discovery import ats_classifier
+from resume_agent.discovery import linkedin_search_fallback
 from resume_agent.core import config_loader
 from resume_agent.core import db
 from resume_agent.core.progress import ProgressReporter

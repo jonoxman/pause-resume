@@ -166,3 +166,46 @@ def test_csv_export_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert rows[0]["Status"] == "TAILORED"
     assert rows[0]["ATS_Type"] == "ashby"
     assert rows[0]["DB_ID"] == str(jid)
+
+
+def test_upsert_job_backfills_unknown_company_and_role(tmp_path: Path):
+    db_file = tmp_path / "test_backfill.db"
+    db.init_db(db_file)
+
+    # 1. dedupe_key match: existing Unknown company & NULL role -> backfilled
+    jid, inserted = db.upsert_job(
+        raw_text="Job posting text",
+        canonical_url="https://www.linkedin.com/jobs/view/123456",
+        company="Unknown",
+        role=None,
+        source="jobspy:li",
+        db_path=db_file,
+    )
+    assert inserted is True
+
+    jid2, inserted2 = db.upsert_job(
+        raw_text="Job posting text",
+        canonical_url="https://www.linkedin.com/jobs/view/123456",
+        company="Acme Corp",
+        role="AI Engineer",
+        source="jobspy:li",
+        db_path=db_file,
+    )
+    assert inserted2 is False
+    assert jid2 == jid
+    row = db.get_job(jid, db_path=db_file)
+    assert row["company"] == "Acme Corp"
+    assert row["role"] == "AI Engineer"
+
+    # 2. Do not overwrite valid company with "unknown"
+    db.upsert_job(
+        raw_text="Job posting text",
+        canonical_url="https://www.linkedin.com/jobs/view/123456",
+        company="unknown",
+        role="",
+        source="jobspy:li",
+        db_path=db_file,
+    )
+    row_after = db.get_job(jid, db_path=db_file)
+    assert row_after["company"] == "Acme Corp"
+    assert row_after["role"] == "AI Engineer"

@@ -338,3 +338,78 @@ def test_fail_open_on_exception(caplog: pytest.LogCaptureFixture):
         )
     assert rows == []
     assert any("LinkedIn ddgs search fallback failed" in rec.message for rec in caplog.records)
+
+
+def test_parse_serp_title_splits_dashes_pipes_and_strips_ellipsis():
+    role, company, loc = lsf._parse_serp_title("AI Engineer - BuzzClan — Toronto ...")
+    assert role == "AI Engineer"
+    assert company == "BuzzClan"
+    assert loc == "Toronto"
+
+    role2, company2, loc2 = lsf._parse_serp_title(
+        "ML Engineer | Centraprise — Toronto, Ontario … | LinkedIn"
+    )
+    assert role2 == "ML Engineer"
+    assert company2 == "Centraprise"
+    assert loc2 == "Toronto, Ontario"
+
+
+def test_recover_from_snippet_apply_for_and_is_seeking():
+    role, company, loc = lsf.recover_from_snippet(
+        "Apply for Senior Machine Learning Engineer at Acme AI in Toronto, ON. Full-time role.",
+        current_role="Senior Machine Learning...",
+        current_company="Unknown",
+        current_location="",
+        title_truncated=True,
+    )
+    assert role == "Senior Machine Learning Engineer"
+    assert company == "Acme AI"
+    assert loc == "Toronto, ON"
+
+    role2, company2, _ = lsf.recover_from_snippet(
+        "Job Description Vertex Labs is seeking a Staff Engineer to join our team.",
+        current_role="Staff Engineer",
+        current_company="Unknown",
+        title_truncated=False,
+    )
+    assert role2 == "Staff Engineer"
+    assert company2 == "Vertex Labs"
+
+
+def test_extract_company_from_linkedin_url():
+    assert (
+        lsf.extract_company_from_linkedin_url(
+            "https://www.linkedin.com/jobs/view/senior-ai-engineer-at-google-deepmind-4123456789"
+        )
+        == "Google Deepmind"
+    )
+    assert (
+        lsf.extract_company_from_linkedin_url(
+            "https://www.linkedin.com/jobs/view/4123456789"
+        )
+        == ""
+    )
+
+
+def test_ddgs_recovers_company_from_snippet_and_url_slug():
+    fake_items = [
+        {
+            "title": "Senior AI...",
+            "href": "https://www.linkedin.com/jobs/view/senior-ai-engineer-at-ignored-co-111222333",
+            "body": "Apply for Senior AI Engineer at SnippetCorp in Remote. Great benefits.",
+        },
+        {
+            "title": "Staff Data Scientist",
+            "href": "https://www.linkedin.com/jobs/view/staff-data-scientist-at-cloud-nine-ai-444555666",
+            "body": "Build cool models.",
+        },
+    ]
+    with patch.object(lsf.harvest_boards, "_search_query_with_fallback", return_value=fake_items):
+        rows = lsf.search_linkedin_jobs_via_ddgs(
+            search_term="AI",
+            ddgs_client=object(),
+        )
+    assert len(rows) == 2
+    assert rows[0]["title"] == "Senior AI Engineer"
+    assert rows[0]["company"] == "SnippetCorp"
+    assert rows[1]["company"] == "Cloud Nine Ai"
