@@ -1380,7 +1380,7 @@ def create_app(
             resolved_sources_cfg,
             yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
         )
-        blocked_boards = (validated.get("board_harvesting") or {}).get("blocked_boards") or []
+        blocked_boards = validated.get("blocked_boards") or []
         db.reconcile_manual_boards(
             validated.get("ats_boards") or [],
             blocked_boards=blocked_boards,
@@ -1496,8 +1496,7 @@ def create_app(
         reg_norm = (body.region or "").strip().lower() if body.region and body.region.strip() else None
 
         sources_data = _load_sources_or_default()
-        harvesting = dict(sources_data.get("board_harvesting") or {})
-        blocked_list = list(harvesting.get("blocked_boards") or [])
+        blocked_list = list(sources_data.get("blocked_boards") or [])
         filtered_blocked: list[dict[str, Any]] = []
         for item in blocked_list:
             b_ats = str(item.get("ats") or "").strip().lower()
@@ -1507,8 +1506,7 @@ def create_app(
                 if reg_norm is None or b_reg is None or b_reg == reg_norm:
                     continue
             filtered_blocked.append(item)
-        harvesting["blocked_boards"] = filtered_blocked
-        sources_data["board_harvesting"] = harvesting
+        sources_data["blocked_boards"] = filtered_blocked
 
         try:
             validated = config_loader.validate_sources_data(
@@ -1528,7 +1526,7 @@ def create_app(
             "ats": ats_norm,
             "slug": slug_norm,
             "region": reg_norm,
-            "blocked_boards": (validated.get("board_harvesting") or {}).get("blocked_boards") or [],
+            "blocked_boards": validated.get("blocked_boards") or [],
         }
 
     @app.post("/api/boards/{board_id}/toggle")
@@ -1633,8 +1631,7 @@ def create_app(
                 and str(entry.get("region") or "global").strip().lower() == ex_reg
             )
         ]
-        harvesting = dict(sources_data.get("board_harvesting") or {})
-        blocked_list = list(harvesting.get("blocked_boards") or [])
+        blocked_list = list(sources_data.get("blocked_boards") or [])
         already_blocked = any(
             str(b.get("ats") or "").strip().lower() == ex_ats
             and db._normalize_board_slug(b.get("slug") or "", ats_type=ex_ats) == ex_slug
@@ -1647,11 +1644,9 @@ def create_app(
                     "ats": ex_ats,
                     "slug": ex_slug,
                     "region": ex_reg,
-                    "reason": "Blocked via dashboard",
                 }
             )
-        harvesting["blocked_boards"] = blocked_list
-        sources_data["board_harvesting"] = harvesting
+        sources_data["blocked_boards"] = blocked_list
 
         try:
             validated = config_loader.validate_sources_data(
@@ -1668,7 +1663,7 @@ def create_app(
         )
         db.reconcile_manual_boards(
             validated.get("ats_boards") or [],
-            blocked_boards=(validated.get("board_harvesting") or {}).get("blocked_boards") or [],
+            blocked_boards=validated.get("blocked_boards") or [],
             db_path=resolved_db,
         )
         return {
