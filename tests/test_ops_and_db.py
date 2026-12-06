@@ -437,7 +437,7 @@ def test_company_overrides_and_prefilter_precedence(tmp_path: Path):
         role="Research Scientist",
         db_path=db_file,
     )
-    stats = prefilter.run_prefilter(db_path=db_file, filters_path=filters_file)
+    stats = prefilter.run_prefilter(db_path=db_file, filters_path=filters_file, include_db_overrides=True)
     assert stats["evaluated"] == 2
     assert db.get_job(j_dream, db_path=db_file)["status"] == "REJECTED_RULES"
     assert db.get_job(j_bad, db_path=db_file)["status"] == "PREFILTER_PASSED"

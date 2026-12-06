@@ -600,7 +600,7 @@ def test_greenhouse_eu_board_url_and_cli_enforces_company_overrides(tmp_path: Pa
         "    keywords_exclude: []\n"
         "    max_years_experience: 5\n"
         "    allowed_locations: []\n"
-        "    blocked_companies: []\n"
+        "    blocked_companies: ['BlockedCo']\n"
         "    preferred_companies: []\n"
         "    min_llm_fit_score: 6\n"
         "    custom_llm_notes: 'test'\n",
