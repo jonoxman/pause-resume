@@ -830,6 +830,7 @@ def run_prefilter(
     filters_path: Optional[Path | str] = None,
     profile_override: Optional[str] = None,
     recheck: bool = False,
+    include_db_overrides: bool = False,
     resume_bank_dir: Optional[Path | str] = None,
     profile_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
@@ -844,6 +845,7 @@ def run_prefilter(
         filters_path,
         profile_override=profile_override,
         db_path=db_path,
+        include_db_overrides=include_db_overrides,
     )
     parsed_resume, candidate_profile, knockout_phrases = _load_optional_prefilter_context(
         resume_bank_dir=resume_bank_dir,

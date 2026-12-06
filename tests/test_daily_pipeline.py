@@ -21,9 +21,16 @@ from resume_agent.discovery import prep_queue
 from resume_agent.ops import setup_scheduler
 
 
-def _write_filters(path: Path) -> Path:
+def _write_filters(
+    path: Path,
+    *,
+    blocked_companies: list[str] | None = None,
+    preferred_companies: list[str] | None = None,
+) -> Path:
+    blocked = blocked_companies if blocked_companies is not None else []
+    preferred = preferred_companies if preferred_companies is not None else ["PrefYamlCo"]
     path.write_text(
-        """
+        f"""
 active_profile: "default"
 profiles:
   default:
@@ -35,8 +42,8 @@ profiles:
     keywords_exclude: []
     max_years_experience: 5
     allowed_locations: ["Toronto", "Remote"]
-    blocked_companies: []
-    preferred_companies: ["PrefYamlCo"]
+    blocked_companies: {blocked!r}
+    preferred_companies: {preferred!r}
     min_llm_fit_score: 7
     custom_llm_notes: "Prioritize Python."
 """.strip()
@@ -260,7 +267,10 @@ def test_daily_pipeline_end_to_end_cap_ordering_backup_and_digest(
     monkeypatch.setenv("RESUME_AGENT_USER_DIR", str(tmp_path))
     db_path = tmp_path / "jobs.db"
     db.init_db(db_path)
-    filters_path = _write_filters(tmp_path / "filters.yaml")
+    filters_path = _write_filters(
+        tmp_path / "filters.yaml",
+        preferred_companies=["PrefYamlCo", "PrefDbCo"],
+    )
     sources_path = _write_sources(tmp_path / "sources.yaml")
     ops_path = _write_operations(tmp_path / "operations.yaml", tmp_path, max_tailor=2)
     apply_path, profile_path = _write_apply_and_profile(tmp_path)
@@ -400,6 +410,8 @@ def test_daily_pipeline_end_to_end_cap_ordering_backup_and_digest(
         str(queue_dir),
         "--db-path",
         str(db_path),
+        "--operations-path",
+        str(ops_path),
         "--fit-model",
         "gemini-4-hydrogen-low",
         "--tailor-model",
@@ -441,7 +453,10 @@ def test_daily_pipeline_end_to_end_cap_ordering_backup_and_digest(
 def test_daily_pipeline_partial_failure_isolation(tmp_path: Path):
     db_path = tmp_path / "jobs.db"
     db.init_db(db_path)
-    filters_path = _write_filters(tmp_path / "filters.yaml")
+    filters_path = _write_filters(
+        tmp_path / "filters.yaml",
+        preferred_companies=["PrefYamlCo", "PrefDbCo"],
+    )
     sources_path = _write_sources(tmp_path / "sources.yaml")
     ops_path = _write_operations(tmp_path / "operations.yaml", tmp_path, max_tailor=2)
     apply_path, profile_path = _write_apply_and_profile(tmp_path)
@@ -520,7 +535,7 @@ def test_discover_merges_sqlite_blocked_company_override(tmp_path: Path):
     db_path = tmp_path / "jobs.db"
     db.init_db(db_path)
     db.upsert_company_override("BlockedCo", "blocked", reason="Not interested", db_path=db_path)
-    filters_path = _write_filters(tmp_path / "filters.yaml")
+    filters_path = _write_filters(tmp_path / "filters.yaml", blocked_companies=["BlockedCo"])
     sources_path = _write_sources(tmp_path / "sources.yaml")
 
     captured_blocked: list[str] = []
@@ -705,7 +720,10 @@ def test_daily_pipeline_reverts_failed_queued_jobs_and_appends_same_day_digest(
 def test_daily_pipeline_harvests_questions_before_step4_drafting(tmp_path: Path, monkeypatch):
     db_path = tmp_path / "jobs.db"
     db.init_db(db_path)
-    filters_path = _write_filters(tmp_path / "filters.yaml")
+    filters_path = _write_filters(
+        tmp_path / "filters.yaml",
+        preferred_companies=["PrefYamlCo", "PrefDbCo"],
+    )
     sources_path = _write_sources(tmp_path / "sources.yaml")
     ops_path = _write_operations(tmp_path / "operations.yaml", tmp_path, max_tailor=2)
     apply_path, profile_path = _write_apply_and_profile(tmp_path)

@@ -641,13 +641,15 @@ def _run_dry_run(
         print_fn(f"Database not found: {resolved_db} (dry-run; no files modified).")
         return 0
 
-    cfg_override = settings_path if settings_path is not None else apply_config_path
     apply_config: dict[str, Any] = {}
-    if cfg_override is not None:
-        if Path(cfg_override).is_file():
-            apply_config = config_loader.load_settings(cfg_override)
+    if settings_path is not None:
+        if Path(settings_path).is_file():
+            apply_config = config_loader.load_settings(settings_path)
+    elif apply_config_path is not None:
+        if Path(apply_config_path).is_file():
+            apply_config = config_loader.load_apply_config(apply_config_path)
     elif config_loader.get_default_settings_path().is_file() or config_loader.get_default_apply_path().is_file():
-        apply_config = config_loader.load_settings(missing_ok=True)
+        apply_config = config_loader.load_apply_config(None)
 
     jobs = db.get_jobs_for_apply(
         ats_filter=ats_filter,
@@ -710,15 +712,16 @@ def run_apply_jobs(
     if parallel_tabs <= 0:
         raise ValueError(f"--parallel-tabs must be a positive integer, got {parallel_tabs}.")
 
-    cfg_override = settings_path if settings_path is not None else apply_config_path
-
     if dry_run:
         dry_cfg: dict[str, Any] = {}
-        if cfg_override is not None:
-            if Path(cfg_override).is_file():
-                dry_cfg = config_loader.load_settings(cfg_override)
+        if settings_path is not None:
+            if Path(settings_path).is_file():
+                dry_cfg = config_loader.load_settings(settings_path)
+        elif apply_config_path is not None:
+            if Path(apply_config_path).is_file():
+                dry_cfg = config_loader.load_apply_config(apply_config_path)
         elif config_loader.get_default_settings_path().is_file() or config_loader.get_default_apply_path().is_file():
-            dry_cfg = config_loader.load_settings(missing_ok=True)
+            dry_cfg = config_loader.load_apply_config(None)
         effective_ats = _resolve_default_ats_arg(ats, dry_cfg, enable_custom_ai)
         ats_filter = resolve_ats_filter(effective_ats, include_manual=include_manual)
         return _run_dry_run(
@@ -734,7 +737,10 @@ def run_apply_jobs(
             print_fn=print_fn,
         )
 
-    apply_config = config_loader.load_settings(cfg_override, missing_ok=(cfg_override is None))
+    if settings_path is not None:
+        apply_config = config_loader.load_settings(settings_path, missing_ok=False)
+    else:
+        apply_config = config_loader.load_apply_config(apply_config_path)
     validate_apply_safety(apply_config)
     profile = config_loader.load_profile(profile_path)
     effective_ats = _resolve_default_ats_arg(ats, apply_config, enable_custom_ai)
