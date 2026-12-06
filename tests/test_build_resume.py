@@ -261,3 +261,177 @@ def test_run_agent_forwards_custom_dir_flags_and_compiles_json_selection(tmp_pat
     assert (out_dir / "Acme_Backend_Eng_AC-42.pdf").is_file()
     assert (out_dir / "Acme_Backend_Eng_AC-42.tex").is_file()
     assert not (q_dir / f"job_{jid}.txt").exists()
+
+
+def test_run_agent_batched_selection_shares_llm_call_and_falls_back_on_omitted_item(tmp_path: Path):
+    bank_dir = tmp_path / "resume_bank"
+    shutil.copytree(TEMPLATE_BANK_DIR, bank_dir)
+    q_dir = tmp_path / "queue"
+    q_dir.mkdir(parents=True)
+    (q_dir / "filter_context.txt").write_text("MIN_LLM_FIT_SCORE: 6\n", encoding="utf-8")
+    db_file = tmp_path / "data" / "jobs.db"
+    out_dir = tmp_path / "tailored_resumes"
+
+    jids: list[int] = []
+    for idx in range(1, 4):
+        jid, _ = db.upsert_job(
+            raw_text=f"Python Backend Engineer {idx}",
+            canonical_url=f"https://jobs.lever.co/acme/{idx}",
+            company=f"Acme{idx}",
+            role="Backend Eng",
+            ats_type="lever",
+            status="PREFILTER_PASSED",
+            db_path=db_file,
+        )
+        jids.append(jid)
+        (q_dir / f"job_{jid}.txt").write_text(f"DB_ID: {jid}\n\nPython Backend Engineer {idx}\n", encoding="utf-8")
+
+    prompts_seen: list[str] = []
+    base_ids = {
+        "experience_ids": ["exp_example_corp", "exp_example_uni_ta"],
+        "project_ids": ["proj_workflow_task_runner"],
+        "bullet_ids": ["exp_example_etl", "exp_example_cache_perf"],
+        "skill_ids": ["python", "sql", "fastapi"],
+    }
+
+    def fake_llm(prompt: str) -> str:
+        prompts_seen.append(prompt)
+        if "=== JOB key=" in prompt:
+            assert prompt.count("CANDIDATE RESUME BANK (JSON):") == 1
+            return json.dumps(
+                [
+                    {"key": str(jids[0]), "company": "Acme1", "role": "Backend Eng", "job_id": "A1", "score": 8, "reason": "fit", **base_ids},
+                    {"key": str(jids[1]), "company": "Acme2", "role": "Backend Eng", "job_id": "A2", "score": 8, "reason": "fit", **base_ids},
+                ]
+            )
+        return json.dumps({"company": "Acme3", "role": "Backend Eng", "job_id": "A3", "score": 7, "reason": "fallback", **base_ids})
+
+    def fake_compile(_tex: str, **_kwargs) -> build_resume.CompileResult:
+        return build_resume.CompileResult(ok=True, pages=1, fill_ratio=0.92, pdf_bytes=b"%PDF-1.4 ok")
+
+    rc = run_agent.run_headless_agent(
+        skip_fit_prepass=True,
+        resume_bank_dir=bank_dir,
+        queue_dir=q_dir,
+        db_path=db_file,
+        output_dir=out_dir,
+        batch_size=3,
+        tailor_llm_client=fake_llm,
+        compile_fn=fake_compile,
+    )
+    assert rc == 0
+    assert len(prompts_seen) == 2
+    for jid in jids:
+        assert db.get_job(jid, db_path=db_file)["status"] == "TAILORED"
+
+
+def test_tailor_single_job_bypasses_min_fit_score_and_preserves_queue(tmp_path: Path):
+    bank_dir = tmp_path / "resume_bank"
+    shutil.copytree(TEMPLATE_BANK_DIR, bank_dir)
+    q_dir = tmp_path / "queue"
+    q_dir.mkdir(parents=True)
+    sentinel = q_dir / "job_999.txt"
+    sentinel.write_text("keep me", encoding="utf-8")
+    db_file = tmp_path / "data" / "jobs.db"
+    out_dir = tmp_path / "tailored_resumes"
+
+    jid, _ = db.upsert_job(
+        raw_text="Low fit score role",
+        canonical_url="https://jobs.lever.co/lowco/1",
+        company="LowCo",
+        role="SWE",
+        ats_type="lever",
+        status="REJECTED_LLM",
+        db_path=db_file,
+    )
+
+    def fake_llm(_prompt: str) -> str:
+        return json.dumps(
+            {
+                "company": "LowCo",
+                "role": "SWE",
+                "job_id": "LC-1",
+                "score": 2,
+                "reason": "Low fit but requested",
+                "experience_ids": ["exp_example_corp"],
+                "project_ids": ["proj_workflow_task_runner"],
+                "bullet_ids": ["exp_example_etl"],
+                "skill_ids": ["python", "sql"],
+            }
+        )
+
+    def fake_compile(_tex: str) -> build_resume.CompileResult:
+        return build_resume.CompileResult(ok=True, pages=1, fill_ratio=0.9, pdf_bytes=b"%PDF-1.4 ok")
+
+    detail = run_agent.tailor_single_job(
+        jid,
+        db_path=db_file,
+        resume_bank_dir=bank_dir,
+        output_dir=out_dir,
+        tailor_llm_client=fake_llm,
+        compile_fn=fake_compile,
+    )
+    assert detail["status"] == "TAILORED"
+    assert int(detail["fit_score"]) == 2
+    assert sentinel.exists()
+
+
+def test_tailor_single_job_submitted_confirmation_and_cli_yes(tmp_path: Path):
+    bank_dir = tmp_path / "resume_bank"
+    shutil.copytree(TEMPLATE_BANK_DIR, bank_dir)
+    db_file = tmp_path / "data" / "jobs.db"
+    out_dir = tmp_path / "tailored_resumes"
+
+    jid, _ = db.upsert_job(
+        raw_text="Submitted role",
+        canonical_url="https://jobs.lever.co/subco/1",
+        company="SubCo",
+        role="SWE",
+        ats_type="lever",
+        status="SUBMITTED",
+        db_path=db_file,
+    )
+
+    try:
+        run_agent.tailor_single_job(jid, db_path=db_file, resume_bank_dir=bank_dir, output_dir=out_dir)
+        raise AssertionError("Expected SubmittedJobConfirmationError")
+    except run_agent.SubmittedJobConfirmationError as exc:
+        assert exc.job_id == jid
+        assert exc.current_status == "SUBMITTED"
+
+    def fake_complete(_self, _prompt: str) -> str:
+        return json.dumps(
+            {
+                "company": "SubCo",
+                "role": "SWE",
+                "job_id": "SC-1",
+                "score": 8,
+                "reason": "Good fit",
+                "experience_ids": ["exp_example_corp"],
+                "project_ids": ["proj_workflow_task_runner"],
+                "bullet_ids": ["exp_example_etl"],
+                "skill_ids": ["python", "sql"],
+            }
+        )
+
+    def fake_compile(_tex: str, **_kwargs) -> build_resume.CompileResult:
+        return build_resume.CompileResult(ok=True, pages=1, fill_ratio=0.9, pdf_bytes=b"%PDF-1.4 ok")
+
+    with patch("resume_agent.tailoring.run_agent.LLMClient.complete", new=fake_complete), patch(
+        "resume_agent.tailoring.run_agent.build_resume.compile_tex_source", side_effect=fake_compile
+    ):
+        rc = run_agent.main(
+            [
+                "--job-id",
+                str(jid),
+                "--yes",
+                "--db-path",
+                str(db_file),
+                "--resume-bank-dir",
+                str(bank_dir),
+                "--output-dir",
+                str(out_dir),
+            ]
+        )
+    assert rc == 0
+    assert db.get_job(jid, db_path=db_file)["status"] == "TAILORED"

@@ -1093,8 +1093,8 @@ def tailor_single_job(
         raise RuntimeError(f"LATEX_COMPILE_ERROR: {compile_res.error or 'compile failed'}")
 
     build_resume.save_compiled_resume(
-        rendered_tex,
-        compile_res.pdf_bytes,
+        tex_source=rendered_tex,
+        pdf_bytes=compile_res.pdf_bytes,
         db_id=job_id,
         job_file=None,
         company=company,
