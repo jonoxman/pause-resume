@@ -78,26 +78,24 @@ Run `.bat` commands from Command Prompt inside this project folder (double-click
 
 ### 1. Initialize & Sync Workspace (`setup_init.bat`)
 
-Creates missing `user_data/` files from `templates/`, activates the `.githooks` privacy guard, imports `.tex` resumes into `resume_bank/`, and copies your contact details, links, education, and skills from `user_data/resume_bank/` into `profile.yaml` and `filters.yaml`.
+Creates missing `user_data/` files from `templates/`, activates the `.githooks` privacy guard, and imports `.tex` resumes into `resume_bank/`. Contact details, links, education, and skills are inherited directly from `user_data/resume_bank/` at runtime unless overridden in `profile.yaml` or `filters.yaml`.
 
-- Initialize missing files and sync from your resume bank:
+- Initialize missing files:
   ```bat
   setup_init.bat
   ```
 - Common options:
   - `setup_init.bat --import-resume <tex_path> [--output <dir>] [--smart]` (convert a single-column `.tex` resume verbatim into `resume_bank/` YAML files; add `--smart` for a single LLM structural pass on unfamiliar templates)
-  - `setup_init.bat --sync-from-resume` (re-sync `profile.yaml` and `filters.yaml` after editing `user_data/resume_bank/`)
-  - `setup_init.bat --check` (read-only check of Python, MiKTeX, `agy`, Patchright, `resume_bank/` validity, and remaining `FILL_ME` fields)
+  - `setup_init.bat --check` (read-only check of Python, MiKTeX, `agy`, Patchright, `resume_bank/` validity, and remaining `FILL_ME` fields in enabled config sections)
   - `setup_init.bat --force` (overwrite existing `user_data/` files with fresh templates)
   - `setup_init.bat --no-git-hooks` (skip configuring local `.githooks`)
 - Files in `user_data/` to review:
   - `resume_bank/`: Modular YAML resume bank (`bank.yaml`, optional `template.tex` falling back to `templates/resume_bank/template.tex`, `experience.yaml`, `education.yaml`, `skills.yaml`, and `projects/*.yaml`).
   - `jobs.txt`: Optional manual job links or pasted descriptions separated by `===JOB===`.
-  - `config/profile.yaml`: Contact info, links, education, work authorization, Equal Employment defaults, and `never_auto_fill` topics. Replace any remaining `FILL_ME` values. Keep `PAUSE_FOR_HUMAN` on fields you always want to answer yourself.
-  - `config/filters.yaml`: Role titles, required skills, blocked words, max years of experience, allowed/disallowed locations (`allowed_locations`, optional `disallowed_locations`), geo-locked remote filtering, degree check (`enforce_degree_match`), resume match threshold (`min_resume_match_score`), and minimum fit score (`1`-`10`).
+  - `config/profile.yaml`: Country/postal code, work authorization, Equal Employment defaults, `never_auto_fill` topics, and optional overrides for contact info, links, and education (omitted or blank fields inherit from `user_data/resume_bank/` at runtime). Replace any remaining `FILL_ME` values. Keep `PAUSE_FOR_HUMAN` on fields you always want to answer yourself.
+  - `config/filters.yaml`: Role titles, required skills (empty `keywords_any: []` defaults to `resume_bank/skills.yaml` at runtime), blocked words, max years of experience, allowed/disallowed locations (`allowed_locations`, optional `disallowed_locations`), geo-locked remote filtering, degree check (`enforce_degree_match`), resume match threshold (`min_resume_match_score`), and minimum fit score (`1`-`10`).
   - `config/sources.yaml`: Company job boards (Greenhouse global/EU, Lever global/EU, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, Workday with bounded pagination, Pinpoint, Breezy HR, Personio `.de`/`.com`, and Teamtailor), free remote JSON feeds (`public_feeds`: Himalayas, Remotive, Jobicy), optional env-var API aggregators (`api_aggregators`: Adzuna `ADZUNA_APP_ID`/`ADZUNA_APP_KEY`, JSearch `JSEARCH_API_KEY`), board harvesting, and multi-site JobSpy queries (with optional `proxies` and LinkedIn pacing/fallback settings).
-  - `config/apply.yaml`: Browser typing speed, warning/closed phrases, auto-drafting during apply (`auto_draft_on_apply`), multi-step wizard limit (`max_wizard_steps`), and optional `allow_authenticated_portals` (`workday`/`icims`/`taleo` sign-in prefill).
-  - `config/operations.yaml`: Daily resume cap, parallel tailoring/scoring worker settings (`tailor_max_workers`, `fit_batch_size`, `fit_max_workers`), model settings, follow-up reminders, backup count, retention days, and daily schedule time.
+  - `config/settings.yaml`: Unified runtime settings for `llm` (centralized `cli_command` and `default_model` with optional stage overrides), `pipeline` (daily tailoring cap `max_tailor_per_run`, `tailor_batch_size`, parallel worker counts), `browser` & `pacing`, `safety`, `eligibility_guard`, `answer_drafting`, `custom_site_assist` (including `allow_authenticated_portals`), `dashboard`, `lifecycle`, `maintenance`, and `scheduler`.
 
 ---
 
@@ -208,7 +206,7 @@ Opens a visible browser window, uploads your tailored PDF (plus a short grounded
 Safety rules:
 - It **never** clicks final Submit for you, and stops immediately if a CAPTCHA appears.
 - LinkedIn always opens as a quick-copy info sheet (and copies your PDF path to the clipboard) without browser automation.
-- Login-gated portals (`workday`, `icims`, `taleo`) stay manual unless you set `allow_authenticated_portals: true` in `apply.yaml` and pass `--include-login-required` (or `--job-id <id>`), in which case it pauses for you to sign in inside the browser before prefilling.
+- Login-gated portals (`workday`, `icims`, `taleo`) stay manual unless you set `allow_authenticated_portals: true` under `custom_site_assist` in `settings.yaml` and pass `--include-login-required` (or `--job-id <id>`), in which case it pauses for you to sign in inside the browser before prefilling.
 
 - Start applying (up to 10 jobs by default):
   ```bat

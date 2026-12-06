@@ -218,7 +218,7 @@ def test_validate_loopback_host_and_config_rejection():
 
     base_cfg = copy.deepcopy(
         config_loader.load_apply_config(
-            config_loader.PROJECT_ROOT / "templates" / "config" / "apply.example.yaml"
+            config_loader.PROJECT_ROOT / "templates" / "config" / "settings.example.yaml"
         )
     )
     base_cfg["dashboard"] = {"host": "0.0.0.0", "port": 8765, "auto_open_browser": True}

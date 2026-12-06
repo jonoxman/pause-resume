@@ -198,7 +198,7 @@ def test_user_data_env_override_and_missing_setup_errors(
     # Populate custom_user and confirm end-to-end resolution
     (custom_user / "config").mkdir(parents=True, exist_ok=True)
     shutil.copytree(TEMPLATE_RESUME_BANK, custom_user / "resume_bank")
-    for name in ("profile", "filters", "sources", "apply", "operations"):
+    for name in ("profile", "filters", "sources", "settings"):
         shutil.copy2(
             TEMPLATE_CONFIG_DIR / f"{name}.example.yaml",
             custom_user / "config" / f"{name}.yaml",
@@ -289,12 +289,10 @@ def test_paths_with_spaces_across_build_scheduler_sandbox_and_dashboard(tmp_path
     assert (spaced / "user_data" / "resume_bank" / "bank.yaml").is_file()
 
     # 3d. dashboard launch-apply with cmd.exe /k call for spaced batch path
-    apply_cfg = spaced / "apply.yaml"
-    shutil.copy2(TEMPLATE_CONFIG_DIR / "apply.example.yaml", apply_cfg)
+    settings_cfg = spaced / "settings.yaml"
+    shutil.copy2(TEMPLATE_CONFIG_DIR / "settings.example.yaml", settings_cfg)
     profile_cfg = spaced / "profile.yaml"
     shutil.copy2(TEMPLATE_CONFIG_DIR / "profile.example.yaml", profile_cfg)
-    ops_cfg = spaced / "operations.yaml"
-    shutil.copy2(TEMPLATE_CONFIG_DIR / "operations.example.yaml", ops_cfg)
 
     recorded_popen: list[list[str]] = []
 
@@ -304,11 +302,11 @@ def test_paths_with_spaces_across_build_scheduler_sandbox_and_dashboard(tmp_path
 
     app = dashboard.create_app(
         db_path=db_file,
-        apply_config_path=apply_cfg,
+        apply_config_path=settings_cfg,
         profile_path=profile_cfg,
         tailored_dir=out_dir,
         project_root=spaced,
-        operations_path=ops_cfg,
+        operations_path=settings_cfg,
         popen_fn=fake_popen,
     )
     client = TestClient(app)
@@ -354,7 +352,7 @@ def test_repo_has_no_tracked_pii_user_paths_or_legacy_specs():
         encoding="utf-8",
     ).splitlines()
 
-    allowed_root_non_bat = {".gitignore", "requirements.txt"}
+    allowed_root_non_bat = {".gitignore", "requirements.txt", "bugs_and_features.txt"}
 
     for rel in tracked:
         assert not rel.startswith("user_data/"), f"Personal file must not be tracked: {rel}"
@@ -384,10 +382,9 @@ def test_repo_has_no_tracked_pii_user_paths_or_legacy_specs():
         "templates/resume_bank/projects/workflow_task_runner.yaml",
         "templates/resume_bank/projects/model_evaluation_harness.yaml",
         "templates/jobs.example.txt",
-        "templates/config/apply.example.yaml",
         "templates/config/filters.example.yaml",
-        "templates/config/operations.example.yaml",
         "templates/config/profile.example.yaml",
+        "templates/config/settings.example.yaml",
         "templates/config/sources.example.yaml",
     }
     assert expected_templates.issubset(set(tracked))

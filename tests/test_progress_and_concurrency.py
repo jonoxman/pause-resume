@@ -64,7 +64,7 @@ def test_optional_config_keys_have_backward_compatible_defaults():
     assert ops_default["pipeline"]["fit_batch_size"] == 10
     assert ops_default["pipeline"]["fit_max_workers"] == 2
 
-    ops_tpl = config_loader.load_operations_config(PROJECT_ROOT / "templates" / "config" / "operations.example.yaml")
+    ops_tpl = config_loader.load_operations_config(PROJECT_ROOT / "templates" / "config" / "settings.example.yaml")
     assert ops_tpl["pipeline"]["tailor_max_workers"] == 3
     assert ops_tpl["pipeline"]["fit_batch_size"] == 10
     assert ops_tpl["pipeline"]["fit_max_workers"] == 2

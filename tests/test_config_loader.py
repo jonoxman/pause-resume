@@ -14,7 +14,7 @@ def test_real_workspace_configs_are_valid():
     filters = config_loader.load_filters(PROJECT_ROOT / "templates" / "config" / "filters.example.yaml")
 
     assert example_prof["personal"]["full_name"] == "Jane Doe"
-    assert len(example_prof["education"]) == 1
+    assert len(example_prof["education"]) == 2
     assert "clearance" in example_prof["never_auto_fill"]
 
     name, active = config_loader.get_active_filter_profile(
@@ -37,10 +37,15 @@ def test_profile_validation_rejects_missing_and_wrong_types(tmp_path: Path):
     with pytest.raises(ConfigValidationError, match="never_auto_fill"):
         config_loader.validate_profile_data(empty_never)
 
-    bool_salary = copy.deepcopy(base)
-    bool_salary["preferences"]["target_salary_min"] = True
-    with pytest.raises(ConfigValidationError, match="target_salary_min"):
-        config_loader.validate_profile_data(bool_salary)
+    empty_country = copy.deepcopy(base)
+    empty_country["personal"]["country"] = ""
+    with pytest.raises(ConfigValidationError, match="country"):
+        config_loader.validate_profile_data(empty_country)
+
+    legacy_prefs = copy.deepcopy(base)
+    legacy_prefs["preferences"] = {"target_salary_min": "invalid_not_validated"}
+    validated_legacy = config_loader.validate_profile_data(legacy_prefs)
+    assert validated_legacy["personal"]["country"] == "United States"
 
     missing_file = tmp_path / "does_not_exist.yaml"
     with pytest.raises(ConfigValidationError, match="not found"):
@@ -95,3 +100,74 @@ def test_default_path_constants_track_resume_agent_user_dir(monkeypatch: pytest.
     monkeypatch.delenv(config_loader.USER_DATA_ENV_VAR, raising=False)
     assert config_loader.DEFAULT_USER_DATA_DIR == PROJECT_ROOT / "user_data"
     assert prep_queue.DEFAULT_JOBS_FILE == PROJECT_ROOT / "user_data" / "jobs.txt"
+
+
+def test_settings_defaults_validation_and_legacy_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    tpl = config_loader.load_settings(PROJECT_ROOT / "templates" / "config" / "settings.example.yaml")
+    assert tpl["llm"]["cli_command"] == "agy"
+    assert tpl["llm"]["default_model"] == "gemini-4-hydrogen-low"
+    assert tpl["pipeline"]["max_tailor_per_run"] == 5
+    assert tpl["pipeline"]["tailor_batch_size"] == 3
+    assert tpl["pipeline"]["fit_model"] == "gemini-4-hydrogen-low"
+    assert tpl["pipeline"]["tailor_fallback_model"] == "gemini-4-hydrogen-medium"
+
+    defaults = config_loader.validate_settings_data({})
+    assert defaults["pipeline"]["max_tailor_per_run"] == 5
+    assert defaults["pipeline"]["tailor_batch_size"] == 3
+    assert defaults["answer_drafting"]["cli_command"] == "agy"
+
+    zero_cap = config_loader.validate_settings_data({"pipeline": {"max_tailor_per_run": 0}})
+    assert zero_cap["pipeline"]["max_tailor_per_run"] == 0
+
+    with pytest.raises(ConfigValidationError, match="max_tailor_per_run"):
+        config_loader.validate_settings_data({"pipeline": {"max_tailor_per_run": -1}})
+    with pytest.raises(ConfigValidationError, match="tailor_batch_size"):
+        config_loader.validate_settings_data({"pipeline": {"tailor_batch_size": 0}})
+
+    # Legacy fallback: when settings.yaml is absent, load_settings() merges apply.yaml + operations.yaml
+    user_dir = tmp_path / "user_data"
+    cfg_dir = user_dir / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "apply.yaml").write_text(
+        "browser:\n  headless: false\n  channel: chrome\n  user_data_dir: data/browser_profile\n"
+        "  no_viewport: true\n  navigation_timeout_ms: 30000\n  action_timeout_ms: 10000\n"
+        "safety:\n  never_auto_submit: true\n",
+        encoding="utf-8",
+    )
+    (cfg_dir / "operations.yaml").write_text(
+        "pipeline:\n  max_tailor_per_run: 0\n  tailor_batch_size: 4\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(config_loader.USER_DATA_ENV_VAR, str(user_dir))
+    merged = config_loader.load_settings()
+    assert merged["pipeline"]["max_tailor_per_run"] == 0
+    assert merged["pipeline"]["tailor_batch_size"] == 4
+    assert merged["safety"]["never_auto_submit"] is True
+
+
+def test_profile_runtime_resume_bank_inheritance_and_overrides(tmp_path: Path):
+    import shutil
+    import yaml
+
+    bank_dir = tmp_path / "resume_bank"
+    shutil.copytree(PROJECT_ROOT / "templates" / "resume_bank", bank_dir)
+    tpl_data = yaml.safe_load(
+        (PROJECT_ROOT / "templates" / "config" / "profile.example.yaml").read_text(encoding="utf-8")
+    )
+    tpl_data["personal"]["full_name"] = ""
+    tpl_data["personal"]["email"] = "override@example.com"
+    tpl_data["personal"]["country"] = "Canada"
+    tpl_data["personal"]["postal_code"] = "M5V 2T6"
+    tpl_data["links"] = {"github": ""}
+    tpl_data["education"] = []
+    profile_path = tmp_path / "profile.yaml"
+    profile_path.write_text(yaml.safe_dump(tpl_data, sort_keys=False), encoding="utf-8")
+    raw = config_loader.load_raw_profile(profile_path)
+    assert raw["personal"]["full_name"] == ""
+    assert raw["education"] == []
+
+    loaded = config_loader.load_profile(profile_path, resume_bank_dir=bank_dir)
+    assert loaded["personal"]["full_name"] == "Jane Doe"
+    assert loaded["personal"]["email"] == "override@example.com"
+    assert loaded["links"]["github"] == "https://github.com/janedoe"
+    assert len(loaded["education"]) == 2

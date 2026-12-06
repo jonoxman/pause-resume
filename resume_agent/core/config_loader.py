@@ -1,3 +1,4 @@
+import copy
 import math
 import os
 import re
@@ -49,6 +50,10 @@ def get_default_sources_path() -> Path:
     return get_user_config_dir() / "sources.yaml"
 
 
+def get_default_settings_path() -> Path:
+    return get_user_config_dir() / "settings.yaml"
+
+
 def get_default_apply_path() -> Path:
     return get_user_config_dir() / "apply.yaml"
 
@@ -64,6 +69,7 @@ _DYNAMIC_DEFAULT_PATH_GETTERS: dict[str, Callable[[], Path]] = {
     "DEFAULT_PROFILE_PATH": get_default_profile_path,
     "DEFAULT_FILTERS_PATH": get_default_filters_path,
     "DEFAULT_SOURCES_PATH": get_default_sources_path,
+    "DEFAULT_SETTINGS_PATH": get_default_settings_path,
     "DEFAULT_APPLY_PATH": get_default_apply_path,
     "DEFAULT_OPERATIONS_PATH": get_default_operations_path,
 }
@@ -171,16 +177,38 @@ def _load_yaml_file(path: Path | str, *, template_rel: Optional[str] = None) -> 
     return _require_dict(data, str(resolved))
 
 
+_TEMPLATE_PROFILE_PLACEHOLDERS = frozenset(
+    {
+        "jane doe",
+        "jane.doe@example.com",
+        "(555) 000-0000",
+        "anytown",
+        "https://github.com/username",
+        "example university",
+        "fill_me",
+    }
+)
+
+
+def _is_profile_placeholder(val: Any) -> bool:
+    if val is None:
+        return True
+    if not isinstance(val, str):
+        return False
+    cleaned = val.strip()
+    if not cleaned:
+        return True
+    low = cleaned.lower()
+    return low in _TEMPLATE_PROFILE_PLACEHOLDERS or "fill_me" in low
+
+
 def validate_profile_data(data: Any, source_label: str = "profile.yaml") -> dict[str, Any]:
     """Validates candidate profile dictionary structure and field types."""
     root = _require_dict(data, source_label)
 
     required_sections = (
         "personal",
-        "links",
-        "education",
         "work_authorization",
-        "preferences",
         "eeo_defaults",
         "standard_answers",
         "never_auto_fill",
@@ -190,26 +218,43 @@ def validate_profile_data(data: Any, source_label: str = "profile.yaml") -> dict
             raise ConfigValidationError(f"{source_label}: missing required section '{sec}'.")
 
     personal = _require_dict(root["personal"], f"{source_label}.personal")
-    for key in ("full_name", "email", "phone", "city", "province_state", "country", "postal_code"):
+    for key in ("country", "postal_code"):
         if key not in personal:
             raise ConfigValidationError(f"{source_label}.personal: missing required key '{key}'.")
         _require_str(personal[key], f"{source_label}.personal.{key}")
+    for key in ("full_name", "email", "phone", "city", "province_state"):
+        if key not in personal or personal[key] is None:
+            personal[key] = ""
+        else:
+            _require_str(personal[key], f"{source_label}.personal.{key}", allow_empty=True)
 
-    links = _require_dict(root["links"], f"{source_label}.links")
+    if "links" not in root or root["links"] is None:
+        links: dict[str, Any] = {}
+        root["links"] = links
+    else:
+        links = _require_dict(root["links"], f"{source_label}.links")
     for key in ("github", "linkedin", "portfolio_url"):
-        if key not in links:
-            raise ConfigValidationError(f"{source_label}.links: missing required key '{key}'.")
-        _require_str(links[key], f"{source_label}.links.{key}", allow_empty=True)
+        if key not in links or links[key] is None:
+            links[key] = ""
+        else:
+            _require_str(links[key], f"{source_label}.links.{key}", allow_empty=True)
 
+    if "education" not in root or root["education"] is None:
+        root["education"] = []
     edu_list = root["education"]
     if not isinstance(edu_list, list):
         raise ConfigValidationError(f"{source_label}.education: expected list, got {type(edu_list).__name__}.")
     for idx, entry in enumerate(edu_list):
         entry_dict = _require_dict(entry, f"{source_label}.education[{idx}]")
-        for key in ("institution", "degree", "field", "graduation_date", "location"):
+        for key in ("institution", "degree"):
             if key not in entry_dict:
                 raise ConfigValidationError(f"{source_label}.education[{idx}]: missing required key '{key}'.")
             _require_str(entry_dict[key], f"{source_label}.education[{idx}].{key}")
+        for key in ("field", "graduation_date", "location"):
+            if key not in entry_dict or entry_dict[key] is None:
+                entry_dict[key] = ""
+            else:
+                _require_str(entry_dict[key], f"{source_label}.education[{idx}].{key}", allow_empty=True)
 
     work_auth = _require_dict(root["work_authorization"], f"{source_label}.work_authorization")
     for key in ("authorized_countries", "requires_sponsorship_by_country", "willing_to_relocate", "preferred_work_modes"):
@@ -233,18 +278,6 @@ def validate_profile_data(data: Any, source_label: str = "profile.yaml") -> dict
             f"expected bool or string, got {type(work_auth['willing_to_relocate']).__name__}."
         )
     _require_str_list(work_auth["preferred_work_modes"], f"{source_label}.work_authorization.preferred_work_modes")
-
-    prefs = _require_dict(root["preferences"], f"{source_label}.preferences")
-    for key in ("target_salary_min", "earliest_start_date", "notice_period"):
-        if key not in prefs:
-            raise ConfigValidationError(f"{source_label}.preferences: missing required key '{key}'.")
-    sal = prefs["target_salary_min"]
-    if sal is not None and (isinstance(sal, bool) or not isinstance(sal, (int, float)) or sal < 0):
-        raise ConfigValidationError(
-            f"{source_label}.preferences.target_salary_min: expected non-negative number or null, got {sal!r}."
-        )
-    _require_str(prefs["earliest_start_date"], f"{source_label}.preferences.earliest_start_date", allow_empty=True)
-    _require_str(prefs["notice_period"], f"{source_label}.preferences.notice_period", allow_empty=True)
 
     eeo = _require_dict(root["eeo_defaults"], f"{source_label}.eeo_defaults")
     for key in ("gender", "race_ethnicity", "veteran_status", "disability_status"):
@@ -286,7 +319,7 @@ def _validate_single_filter_profile(profile: Any, path_label: str) -> dict[str, 
     _require_str(prof["target_role_summary"], f"{path_label}.target_role_summary")
     _require_str_list(prof["title_include"], f"{path_label}.title_include")
     _require_str_list(prof["title_exclude"], f"{path_label}.title_exclude")
-    _require_str_list(prof["keywords_any"], f"{path_label}.keywords_any")
+    _require_str_list(prof["keywords_any"], f"{path_label}.keywords_any", allow_empty_list=True)
 
     min_kw = prof["min_keyword_matches"]
     if not _is_int_not_bool(min_kw) or min_kw < 0:
@@ -1104,11 +1137,93 @@ def validate_sources_data(data: Any, source_label: str = "sources.yaml") -> dict
     return root
 
 
-def load_profile(path: Optional[Path | str] = None) -> dict[str, Any]:
-    """Loads and validates user_data/config/profile.yaml."""
+def load_raw_profile(path: Optional[Path | str] = None) -> dict[str, Any]:
+    """Loads and validates user_data/config/profile.yaml without resume_bank/ runtime merge."""
     target = Path(path) if path is not None else get_default_profile_path()
     raw = _load_yaml_file(target, template_rel="config/profile.example.yaml")
     return validate_profile_data(raw, str(target))
+
+
+def _resolve_profile_bank_dir(
+    profile_path: Optional[Path | str],
+    resume_bank_dir: Optional[Path | str],
+) -> Path:
+    if resume_bank_dir is not None:
+        return Path(resume_bank_dir)
+    if profile_path is None:
+        return get_default_resume_bank_dir()
+    resolved = Path(profile_path).resolve()
+    base = resolved.parent.parent if resolved.parent.name == "config" else resolved.parent
+    return base / "resume_bank"
+
+
+def _merge_profile_with_resume_bank(profile: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
+    """Fills omitted, blank, or template-placeholder profile fields from resume_bank data."""
+    merged = copy.deepcopy(profile)
+    personal = merged.setdefault("personal", {})
+    parsed_personal = parsed.get("personal") or {}
+    city_was_placeholder = _is_profile_placeholder(personal.get("city"))
+    for key in ("full_name", "email", "phone", "city", "province_state"):
+        bank_val = str(parsed_personal.get(key) or "").strip()
+        if not bank_val:
+            continue
+        allow_state_with_city = key == "province_state" and city_was_placeholder
+        if _is_profile_placeholder(personal.get(key)) or allow_state_with_city:
+            personal[key] = bank_val
+
+    links = merged.setdefault("links", {})
+    parsed_links = parsed.get("links") or {}
+    for key in ("github", "linkedin", "portfolio_url"):
+        bank_val = str(parsed_links.get(key) or "").strip()
+        if not bank_val:
+            continue
+        if _is_profile_placeholder(links.get(key)):
+            links[key] = bank_val
+
+    parsed_edu = parsed.get("education") or []
+    if parsed_edu:
+        existing_edu = merged.get("education") or []
+        first_existing = existing_edu[0] if existing_edu and isinstance(existing_edu[0], dict) else {}
+        edu_is_placeholder = not existing_edu or _is_profile_placeholder(first_existing.get("institution"))
+        if edu_is_placeholder:
+            normalized_edu: list[dict[str, str]] = []
+            for entry in parsed_edu:
+                normalized_edu.append(
+                    {
+                        "institution": entry.get("institution") or str(first_existing.get("institution") or "Unknown"),
+                        "degree": entry.get("degree") or str(first_existing.get("degree") or "Degree"),
+                        "field": entry.get("field") or str(first_existing.get("field") or ""),
+                        "graduation_date": entry.get("graduation_date")
+                        or str(first_existing.get("graduation_date") or ""),
+                        "location": entry.get("location") or str(first_existing.get("location") or ""),
+                    }
+                )
+            merged["education"] = normalized_edu
+
+    return merged
+
+
+def load_profile(
+    path: Optional[Path | str] = None,
+    *,
+    resume_bank_dir: Optional[Path | str] = None,
+) -> dict[str, Any]:
+    """
+    Loads and validates profile.yaml and automatically inherits omitted/blank/placeholder
+    personal contact details, links, and education from resume_bank/ at runtime.
+    """
+    profile = load_raw_profile(path)
+    bank_dir = _resolve_profile_bank_dir(path, resume_bank_dir)
+    if (bank_dir / "bank.yaml").is_file():
+        try:
+            from resume_agent.core import resume_bank
+
+            bank = resume_bank.load_resume_bank(bank_dir, validate_latex=False)
+            parsed = resume_bank.bank_to_profile_sync_dict(bank)
+            profile = _merge_profile_with_resume_bank(profile, parsed)
+        except (FileNotFoundError, OSError, ConfigValidationError):
+            pass
+    return profile
 
 
 def load_filters(path: Optional[Path | str] = None) -> dict[str, Any]:
@@ -1125,6 +1240,166 @@ def load_sources(path: Optional[Path | str] = None) -> dict[str, Any]:
     return validate_sources_data(raw, str(target))
 
 
+_DEFAULT_DETECT_CLOSED_PHRASES: tuple[str, ...] = (
+    "no longer open",
+    "position has been filled",
+    "no longer accepting applications",
+    "this job is closed",
+    "job not found",
+    "this position is no longer available",
+    "job posting has expired",
+    "job has expired",
+    "position is closed",
+    "application deadline has passed",
+)
+
+_DEFAULT_FLAG_KNOCKOUT_PHRASES: tuple[str, ...] = (
+    "unable to sponsor",
+    "cannot sponsor",
+    "will not sponsor",
+    "no visa sponsorship",
+    "without sponsorship",
+    "not eligible for sponsorship",
+    "cannot provide sponsorship",
+    "must not require sponsorship",
+    "citizens only",
+    "active security clearance",
+    "ts/sci",
+    "top secret clearance",
+    "polygraph",
+)
+
+
+def _validate_optional_str(val: Any, path_label: str) -> Optional[str]:
+    if val is None:
+        return None
+    return _require_str(val, path_label).strip()
+
+
+def _validate_browser_section(
+    raw_cfg: Any,
+    path_label: str,
+    *,
+    require_all_keys: bool,
+) -> dict[str, Any]:
+    cfg = copy.deepcopy(_require_dict(raw_cfg, path_label))
+    defaults: dict[str, Any] = {
+        "channel": "chrome",
+        "headless": False,
+        "user_data_dir": "data/browser_profile",
+        "no_viewport": True,
+        "navigation_timeout_ms": 30000,
+        "action_timeout_ms": 10000,
+    }
+    for key, default_val in defaults.items():
+        if key not in cfg:
+            if require_all_keys:
+                raise ConfigValidationError(f"{path_label}: missing required key '{key}'.")
+            cfg[key] = default_val
+
+    _require_str(cfg["channel"], f"{path_label}.channel")
+    headless = _require_bool(cfg["headless"], f"{path_label}.headless")
+    if headless is not False:
+        raise ConfigValidationError(f"{path_label}.headless: must be false for HITL review.")
+    _require_str(cfg["user_data_dir"], f"{path_label}.user_data_dir")
+    _require_bool(cfg["no_viewport"], f"{path_label}.no_viewport")
+
+    for timeout_key in ("navigation_timeout_ms", "action_timeout_ms"):
+        val = cfg[timeout_key]
+        if not _is_int_not_bool(val) or val <= 0:
+            raise ConfigValidationError(
+                f"{path_label}.{timeout_key}: expected positive integer (> 0), got {val!r}."
+            )
+    return cfg
+
+
+def _validate_pacing_section(
+    raw_cfg: Any,
+    path_label: str,
+    *,
+    require_all_keys: bool,
+) -> dict[str, Any]:
+    cfg = copy.deepcopy(_require_dict(raw_cfg, path_label))
+    defaults = {
+        "typing_delay_min_ms": 25,
+        "typing_delay_max_ms": 85,
+        "field_pause_min_ms": 150,
+        "field_pause_max_ms": 450,
+    }
+    for key, default_val in defaults.items():
+        if key not in cfg:
+            if require_all_keys:
+                raise ConfigValidationError(f"{path_label}: missing required key '{key}'.")
+            cfg[key] = default_val
+        val = cfg[key]
+        if not _is_int_not_bool(val) or val < 0:
+            raise ConfigValidationError(
+                f"{path_label}.{key}: expected non-negative integer (>= 0), got {val!r}."
+            )
+
+    if cfg["typing_delay_min_ms"] > cfg["typing_delay_max_ms"]:
+        raise ConfigValidationError(
+            f"{path_label}: typing_delay_min_ms ({cfg['typing_delay_min_ms']}) "
+            f"must be <= typing_delay_max_ms ({cfg['typing_delay_max_ms']})."
+        )
+    if cfg["field_pause_min_ms"] > cfg["field_pause_max_ms"]:
+        raise ConfigValidationError(
+            f"{path_label}: field_pause_min_ms ({cfg['field_pause_min_ms']}) "
+            f"must be <= field_pause_max_ms ({cfg['field_pause_max_ms']})."
+        )
+    return cfg
+
+
+def _validate_safety_section(
+    raw_cfg: Any,
+    path_label: str,
+    *,
+    require_all_keys: bool,
+) -> dict[str, Any]:
+    cfg = copy.deepcopy(_require_dict(raw_cfg, path_label))
+    defaults: dict[str, Any] = {
+        "never_auto_submit": True,
+        "block_linkedin_automation": True,
+        "screenshot_on_error": True,
+        "screenshot_dir": "data/apply_screenshots",
+    }
+    for key, default_val in defaults.items():
+        if key not in cfg:
+            if require_all_keys:
+                raise ConfigValidationError(f"{path_label}: missing required key '{key}'.")
+            cfg[key] = default_val
+
+    never_auto_submit = _require_bool(cfg["never_auto_submit"], f"{path_label}.never_auto_submit")
+    if never_auto_submit is not True:
+        raise ConfigValidationError(
+            f"{path_label}.never_auto_submit: must be true; auto-submit is prohibited."
+        )
+    _require_bool(cfg["block_linkedin_automation"], f"{path_label}.block_linkedin_automation")
+    _require_bool(cfg["screenshot_on_error"], f"{path_label}.screenshot_on_error")
+    _require_str(cfg["screenshot_dir"], f"{path_label}.screenshot_dir")
+    return cfg
+
+
+def _validate_eligibility_guard_section(
+    raw_cfg: Any,
+    path_label: str,
+    *,
+    require_all_keys: bool,
+) -> dict[str, Any]:
+    cfg = copy.deepcopy(_require_dict(raw_cfg, path_label))
+    defaults = {
+        "detect_closed_phrases": list(_DEFAULT_DETECT_CLOSED_PHRASES),
+        "flag_knockout_phrases": list(_DEFAULT_FLAG_KNOCKOUT_PHRASES),
+    }
+    for key, default_val in defaults.items():
+        if key not in cfg:
+            if require_all_keys:
+                raise ConfigValidationError(f"{path_label}: missing required key '{key}'.")
+            cfg[key] = default_val
+        _require_str_list(cfg[key], f"{path_label}.{key}", allow_empty_list=True)
+    return cfg
+
+
 def validate_apply_data(data: Any, source_label: str = "apply.yaml") -> dict[str, Any]:
     """Validates apply.yaml structure, types, positive timeouts, pacing ranges, and safety flags."""
     root = _require_dict(data, source_label)
@@ -1132,91 +1407,17 @@ def validate_apply_data(data: Any, source_label: str = "apply.yaml") -> dict[str
         if sec not in root:
             raise ConfigValidationError(f"{source_label}: missing required section '{sec}'.")
 
-    browser = _require_dict(root["browser"], f"{source_label}.browser")
-    for key in (
-        "channel",
-        "headless",
-        "user_data_dir",
-        "no_viewport",
-        "navigation_timeout_ms",
-        "action_timeout_ms",
-    ):
-        if key not in browser:
-            raise ConfigValidationError(f"{source_label}.browser: missing required key '{key}'.")
-
-    _require_str(browser["channel"], f"{source_label}.browser.channel")
-    headless = _require_bool(browser["headless"], f"{source_label}.browser.headless")
-    if headless is not False:
-        raise ConfigValidationError(
-            f"{source_label}.browser.headless: must be false for HITL review."
-        )
-    _require_str(browser["user_data_dir"], f"{source_label}.browser.user_data_dir")
-    _require_bool(browser["no_viewport"], f"{source_label}.browser.no_viewport")
-
-    for timeout_key in ("navigation_timeout_ms", "action_timeout_ms"):
-        val = browser[timeout_key]
-        if not _is_int_not_bool(val) or val <= 0:
-            raise ConfigValidationError(
-                f"{source_label}.browser.{timeout_key}: expected positive integer (> 0), got {val!r}."
-            )
-
-    pacing = _require_dict(root["pacing"], f"{source_label}.pacing")
-    for key in (
-        "typing_delay_min_ms",
-        "typing_delay_max_ms",
-        "field_pause_min_ms",
-        "field_pause_max_ms",
-    ):
-        if key not in pacing:
-            raise ConfigValidationError(f"{source_label}.pacing: missing required key '{key}'.")
-        val = pacing[key]
-        if not _is_int_not_bool(val) or val < 0:
-            raise ConfigValidationError(
-                f"{source_label}.pacing.{key}: expected non-negative integer (>= 0), got {val!r}."
-            )
-
-    if pacing["typing_delay_min_ms"] > pacing["typing_delay_max_ms"]:
-        raise ConfigValidationError(
-            f"{source_label}.pacing: typing_delay_min_ms ({pacing['typing_delay_min_ms']}) "
-            f"must be <= typing_delay_max_ms ({pacing['typing_delay_max_ms']})."
-        )
-    if pacing["field_pause_min_ms"] > pacing["field_pause_max_ms"]:
-        raise ConfigValidationError(
-            f"{source_label}.pacing: field_pause_min_ms ({pacing['field_pause_min_ms']}) "
-            f"must be <= field_pause_max_ms ({pacing['field_pause_max_ms']})."
-        )
-
-    safety = _require_dict(root["safety"], f"{source_label}.safety")
-    for key in (
-        "never_auto_submit",
-        "block_linkedin_automation",
-        "screenshot_on_error",
-        "screenshot_dir",
-    ):
-        if key not in safety:
-            raise ConfigValidationError(f"{source_label}.safety: missing required key '{key}'.")
-
-    never_auto_submit = _require_bool(
-        safety["never_auto_submit"], f"{source_label}.safety.never_auto_submit"
+    root["browser"] = _validate_browser_section(root["browser"], f"{source_label}.browser", require_all_keys=True)
+    root["pacing"] = _validate_pacing_section(root["pacing"], f"{source_label}.pacing", require_all_keys=True)
+    root["safety"] = _validate_safety_section(root["safety"], f"{source_label}.safety", require_all_keys=True)
+    root["eligibility_guard"] = _validate_eligibility_guard_section(
+        root["eligibility_guard"], f"{source_label}.eligibility_guard", require_all_keys=True
     )
-    if never_auto_submit is not True:
-        raise ConfigValidationError(
-            f"{source_label}.safety.never_auto_submit: must be true; auto-submit is prohibited."
-        )
-    _require_bool(safety["block_linkedin_automation"], f"{source_label}.safety.block_linkedin_automation")
-    _require_bool(safety["screenshot_on_error"], f"{source_label}.safety.screenshot_on_error")
-    _require_str(safety["screenshot_dir"], f"{source_label}.safety.screenshot_dir")
-
-    guard = _require_dict(root["eligibility_guard"], f"{source_label}.eligibility_guard")
-    for key in ("detect_closed_phrases", "flag_knockout_phrases"):
-        if key not in guard:
-            raise ConfigValidationError(
-                f"{source_label}.eligibility_guard: missing required key '{key}'."
-            )
-        _require_str_list(guard[key], f"{source_label}.eligibility_guard.{key}", allow_empty_list=True)
 
     if "answer_drafting" in root:
-        _validate_answer_drafting(root["answer_drafting"], f"{source_label}.answer_drafting")
+        root["answer_drafting"] = _validate_answer_drafting(
+            root["answer_drafting"], f"{source_label}.answer_drafting"
+        )
     else:
         root["answer_drafting"] = {
             "enabled": True,
@@ -1230,7 +1431,9 @@ def validate_apply_data(data: Any, source_label: str = "apply.yaml") -> dict[str
         }
 
     if "custom_site_assist" in root:
-        _validate_custom_site_assist(root["custom_site_assist"], f"{source_label}.custom_site_assist")
+        root["custom_site_assist"] = _validate_custom_site_assist(
+            root["custom_site_assist"], f"{source_label}.custom_site_assist"
+        )
     else:
         root["custom_site_assist"] = {
             "enabled": False,
@@ -1245,7 +1448,7 @@ def validate_apply_data(data: Any, source_label: str = "apply.yaml") -> dict[str
         }
 
     if "dashboard" in root:
-        _validate_dashboard(root["dashboard"], f"{source_label}.dashboard")
+        root["dashboard"] = _validate_dashboard(root["dashboard"], f"{source_label}.dashboard")
     else:
         root["dashboard"] = {
             "host": "127.0.0.1",
@@ -1256,9 +1459,16 @@ def validate_apply_data(data: Any, source_label: str = "apply.yaml") -> dict[str
     return root
 
 
-def _validate_answer_drafting(raw_cfg: Any, path_label: str) -> dict[str, Any]:
+def _validate_answer_drafting(
+    raw_cfg: Any,
+    path_label: str,
+    *,
+    default_auto_draft: bool = False,
+    default_model: str = "gemini-4-hydrogen-low",
+    default_cli_command: str = "agy",
+) -> dict[str, Any]:
     """Validates optional answer_drafting config and populates defaults for omitted keys."""
-    cfg = _require_dict(raw_cfg, path_label)
+    cfg = copy.deepcopy(_require_dict(raw_cfg, path_label))
 
     if "enabled" in cfg:
         _require_bool(cfg["enabled"], f"{path_label}.enabled")
@@ -1268,10 +1478,10 @@ def _validate_answer_drafting(raw_cfg: Any, path_label: str) -> dict[str, Any]:
     if "auto_draft_on_apply" in cfg:
         _require_bool(cfg["auto_draft_on_apply"], f"{path_label}.auto_draft_on_apply")
     else:
-        cfg["auto_draft_on_apply"] = False
+        cfg["auto_draft_on_apply"] = default_auto_draft
 
-    for key, default_val in (("model", "gemini-4-hydrogen-low"), ("cli_command", "agy")):
-        if key in cfg:
+    for key, default_val in (("model", default_model), ("cli_command", default_cli_command)):
+        if key in cfg and cfg[key] is not None:
             _require_str(cfg[key], f"{path_label}.{key}")
         else:
             cfg[key] = default_val
@@ -1311,9 +1521,15 @@ def _validate_answer_drafting(raw_cfg: Any, path_label: str) -> dict[str, Any]:
     return cfg
 
 
-def _validate_custom_site_assist(raw_cfg: Any, path_label: str) -> dict[str, Any]:
+def _validate_custom_site_assist(
+    raw_cfg: Any,
+    path_label: str,
+    *,
+    default_model: str = "gemini-4-hydrogen-low",
+    default_cli_command: str = "agy",
+) -> dict[str, Any]:
     """Validates optional custom_site_assist config and enforces ATS safety allowlist."""
-    cfg = _require_dict(raw_cfg, path_label)
+    cfg = copy.deepcopy(_require_dict(raw_cfg, path_label))
 
     if "enabled" in cfg:
         _require_bool(cfg["enabled"], f"{path_label}.enabled")
@@ -1325,8 +1541,8 @@ def _validate_custom_site_assist(raw_cfg: Any, path_label: str) -> dict[str, Any
     else:
         cfg["allow_authenticated_portals"] = False
 
-    for key, default_val in (("model", "gemini-4-hydrogen-low"), ("cli_command", "agy")):
-        if key in cfg:
+    for key, default_val in (("model", default_model), ("cli_command", default_cli_command)):
+        if key in cfg and cfg[key] is not None:
             _require_str(cfg[key], f"{path_label}.{key}")
         else:
             cfg[key] = default_val
@@ -1374,7 +1590,7 @@ def _validate_custom_site_assist(raw_cfg: Any, path_label: str) -> dict[str, Any
 
 def _validate_dashboard(raw_cfg: Any, path_label: str) -> dict[str, Any]:
     """Validates optional dashboard config and enforces loopback-only host binding."""
-    cfg = _require_dict(raw_cfg, path_label)
+    cfg = copy.deepcopy(_require_dict(raw_cfg, path_label))
 
     if "host" in cfg:
         host = _require_str(cfg["host"], f"{path_label}.host")
@@ -1402,10 +1618,33 @@ def _validate_dashboard(raw_cfg: Any, path_label: str) -> dict[str, Any]:
     return cfg
 
 
+def _looks_like_settings_dict(raw: dict[str, Any]) -> bool:
+    return any(k in raw for k in ("llm", "pipeline", "lifecycle", "maintenance", "scheduler"))
+
+
 def load_apply_config(path: Optional[Path | str] = None) -> dict[str, Any]:
-    """Loads and validates user_data/config/apply.yaml."""
-    target = Path(path) if path is not None else get_default_apply_path()
-    raw = _load_yaml_file(target, template_rel="config/apply.example.yaml")
+    """
+    Compatibility shim for apply.yaml: reads settings.yaml when path is None (or points to
+    missing default apply.yaml while settings.yaml exists), or validates an explicit file.
+    """
+    if path is None:
+        settings_path = get_default_settings_path()
+        apply_path = get_default_apply_path()
+        if settings_path.exists() or not apply_path.exists():
+            return load_settings(missing_ok=True)
+        raw = _load_yaml_file(apply_path, template_rel="config/settings.example.yaml")
+        return validate_apply_data(raw, str(apply_path))
+
+    target = Path(path)
+    if not target.exists():
+        if target == get_default_apply_path() and get_default_settings_path().exists():
+            return load_settings(get_default_settings_path())
+        raise ConfigValidationError(
+            _missing_config_message(target, template_rel="config/settings.example.yaml")
+        )
+    raw = _load_yaml_file(target, template_rel="config/settings.example.yaml")
+    if target.name in ("settings.yaml", "settings.example.yaml") or _looks_like_settings_dict(raw):
+        return validate_settings_data(raw, str(target))
     return validate_apply_data(raw, str(target))
 
 
@@ -1447,12 +1686,12 @@ def _validate_section_fields(
     path_label: str,
     specs: dict[str, tuple[Any, Any]],
 ) -> dict[str, Any]:
-    cfg = _require_dict(raw_cfg, path_label)
+    cfg = copy.deepcopy(_require_dict(raw_cfg, path_label))
     for key, (default_val, validator) in specs.items():
         if key in cfg:
-            validator(cfg[key], f"{path_label}.{key}")
+            cfg[key] = validator(cfg[key], f"{path_label}.{key}")
         else:
-            cfg[key] = default_val
+            cfg[key] = copy.deepcopy(default_val)
     return cfg
 
 
@@ -1467,7 +1706,7 @@ def _validate_run_time(val: Any, path_label: str) -> str:
 
 _OPERATIONS_SECTION_SPECS: dict[str, dict[str, tuple[Any, Any]]] = {
     "pipeline": {
-        "max_tailor_per_run": (12, _require_pos_int),
+        "max_tailor_per_run": (12, _require_nonneg_int),
         "tailor_timeout_sec": (900, _require_pos_number),
         "tailor_max_workers": (3, _require_pos_int),
         "fit_batch_size": (10, _require_pos_int),
@@ -1525,19 +1764,199 @@ def load_operations_config(
     *,
     missing_ok: bool = False,
 ) -> dict[str, Any]:
-    """Loads and validates user_data/config/operations.yaml, optionally defaulting if missing."""
-    resolved = Path(path) if path is not None else get_default_operations_path()
+    """
+    Compatibility shim for operations.yaml: reads settings.yaml when path is None (or points to
+    missing default operations.yaml while settings.yaml exists), or validates an explicit file.
+    """
+    if path is None:
+        settings_path = get_default_settings_path()
+        ops_path = get_default_operations_path()
+        if settings_path.exists() or not ops_path.exists():
+            return load_settings(missing_ok=missing_ok)
+        raw = _load_yaml_file(ops_path, template_rel="config/settings.example.yaml")
+        return validate_operations_data(raw, str(ops_path))
+
+    resolved = Path(path)
     if not resolved.exists():
+        if resolved == get_default_operations_path() and get_default_settings_path().exists():
+            return load_settings(get_default_settings_path(), missing_ok=missing_ok)
         if missing_ok:
-            return validate_operations_data({}, str(resolved))
+            return validate_settings_data({}, str(resolved))
         raise ConfigValidationError(
-            _missing_config_message(resolved, template_rel="config/operations.example.yaml")
+            _missing_config_message(resolved, template_rel="config/settings.example.yaml")
         )
-    raw = _load_yaml_file(resolved, template_rel="config/operations.example.yaml")
+    raw = _load_yaml_file(resolved, template_rel="config/settings.example.yaml")
+    if resolved.name in ("settings.yaml", "settings.example.yaml") or any(
+        k in raw for k in ("llm", "browser", "pacing", "safety", "eligibility_guard", "answer_drafting", "custom_site_assist", "dashboard")
+    ):
+        return validate_settings_data(raw, str(resolved))
     return validate_operations_data(raw, str(resolved))
 
 
 load_operations = load_operations_config
+
+
+_SETTINGS_LLM_SPECS: dict[str, tuple[Any, Any]] = {
+    "cli_command": ("agy", _require_str),
+    "default_model": ("gemini-4-hydrogen-low", _require_str),
+    "fit_model": (None, _validate_optional_str),
+    "tailor_model": (None, _validate_optional_str),
+    "tailor_fallback_model": ("gemini-4-hydrogen-medium", _validate_optional_str),
+    "answer_drafting_model": (None, _validate_optional_str),
+    "custom_site_assist_model": (None, _validate_optional_str),
+}
+
+_SETTINGS_PIPELINE_SPECS: dict[str, tuple[Any, Any]] = {
+    "max_tailor_per_run": (5, _require_nonneg_int),
+    "tailor_batch_size": (3, _require_pos_int),
+    "tailor_timeout_sec": (900, _require_pos_number),
+    "tailor_max_workers": (3, _require_pos_int),
+    "fit_batch_size": (10, _require_pos_int),
+    "fit_max_workers": (2, _require_pos_int),
+    "run_stale_check_before_tailor": (True, _require_bool),
+    "run_answer_drafting": (True, _require_bool),
+    "lockfile_path": ("data/pipeline.lock", _require_str),
+    "digest_dir": ("data/digests", _require_str),
+}
+
+
+def validate_settings_data(data: Any, source_label: str = "settings.yaml") -> dict[str, Any]:
+    """
+    Validates unified settings.yaml structure, populates defaults for all omitted sections/keys,
+    and resolves per-stage LLM model and cli_command overrides.
+    """
+    root = copy.deepcopy(_require_dict(data, source_label))
+
+    raw_llm = {} if root.get("llm") is None else root["llm"]
+    llm_cfg = _validate_section_fields(raw_llm, f"{source_label}.llm", _SETTINGS_LLM_SPECS)
+    root["llm"] = llm_cfg
+
+    raw_pipe = {} if root.get("pipeline") is None else root["pipeline"]
+    pipe_raw_dict = _require_dict(raw_pipe, f"{source_label}.pipeline")
+    pipe_cfg = _validate_section_fields(pipe_raw_dict, f"{source_label}.pipeline", _SETTINGS_PIPELINE_SPECS)
+
+    # Resolve effective pipeline models (legacy pipeline.* override -> llm.* -> llm.default_model)
+    for stage_key, llm_key in (
+        ("fit_model", "fit_model"),
+        ("tailor_model", "tailor_model"),
+        ("tailor_fallback_model", "tailor_fallback_model"),
+    ):
+        override = _validate_optional_str(pipe_raw_dict.get(stage_key), f"{source_label}.pipeline.{stage_key}")
+        pipe_cfg[stage_key] = override or llm_cfg.get(llm_key) or llm_cfg["default_model"]
+    root["pipeline"] = pipe_cfg
+
+    raw_browser = {} if root.get("browser") is None else root["browser"]
+    root["browser"] = _validate_browser_section(
+        raw_browser, f"{source_label}.browser", require_all_keys=False
+    )
+
+    raw_pacing = {} if root.get("pacing") is None else root["pacing"]
+    root["pacing"] = _validate_pacing_section(
+        raw_pacing, f"{source_label}.pacing", require_all_keys=False
+    )
+
+    raw_safety = {} if root.get("safety") is None else root["safety"]
+    root["safety"] = _validate_safety_section(
+        raw_safety, f"{source_label}.safety", require_all_keys=False
+    )
+
+    raw_guard = {} if root.get("eligibility_guard") is None else root["eligibility_guard"]
+    root["eligibility_guard"] = _validate_eligibility_guard_section(
+        raw_guard, f"{source_label}.eligibility_guard", require_all_keys=False
+    )
+
+    raw_drafting = {} if root.get("answer_drafting") is None else root["answer_drafting"]
+    root["answer_drafting"] = _validate_answer_drafting(
+        raw_drafting,
+        f"{source_label}.answer_drafting",
+        default_auto_draft=True,
+        default_model=llm_cfg.get("answer_drafting_model") or llm_cfg["default_model"],
+        default_cli_command=llm_cfg["cli_command"],
+    )
+
+    raw_csa = {} if root.get("custom_site_assist") is None else root["custom_site_assist"]
+    root["custom_site_assist"] = _validate_custom_site_assist(
+        raw_csa,
+        f"{source_label}.custom_site_assist",
+        default_model=llm_cfg.get("custom_site_assist_model") or llm_cfg["default_model"],
+        default_cli_command=llm_cfg["cli_command"],
+    )
+
+    raw_dash = {} if root.get("dashboard") is None else root["dashboard"]
+    root["dashboard"] = _validate_dashboard(raw_dash, f"{source_label}.dashboard")
+
+    raw_life = {} if root.get("lifecycle") is None else root["lifecycle"]
+    root["lifecycle"] = _validate_section_fields(
+        raw_life,
+        f"{source_label}.lifecycle",
+        _OPERATIONS_SECTION_SPECS["lifecycle"],
+    )
+
+    maint_specs = dict(_OPERATIONS_SECTION_SPECS["maintenance"])
+    maint_specs["digest_retention_days"] = (60, _validate_optional_pos_int)
+    raw_maint = {} if root.get("maintenance") is None else root["maintenance"]
+    root["maintenance"] = _validate_section_fields(
+        raw_maint,
+        f"{source_label}.maintenance",
+        maint_specs,
+    )
+
+    raw_sched = {} if root.get("scheduler") is None else root["scheduler"]
+    root["scheduler"] = _validate_section_fields(
+        raw_sched,
+        f"{source_label}.scheduler",
+        _OPERATIONS_SECTION_SPECS["scheduler"],
+    )
+
+    return root
+
+
+def _merge_legacy_apply_and_operations(apply_path: Path, ops_path: Path) -> dict[str, Any]:
+    merged: dict[str, Any] = {}
+    if apply_path.exists():
+        apply_raw = _load_yaml_file(apply_path, template_rel="config/settings.example.yaml")
+        merged.update(apply_raw)
+    if ops_path.exists():
+        ops_raw = _load_yaml_file(ops_path, template_rel="config/settings.example.yaml")
+        merged.update(ops_raw)
+    return merged
+
+
+def load_settings(
+    path: Optional[Path | str] = None,
+    *,
+    missing_ok: bool = True,
+) -> dict[str, Any]:
+    """
+    Loads and validates user_data/config/settings.yaml.
+    When path is None and settings.yaml is missing, merges legacy apply.yaml + operations.yaml
+    in the same directory if present, or returns built-in defaults when missing_ok=True.
+    """
+    if path is None:
+        resolved = get_default_settings_path()
+        if resolved.exists():
+            raw = _load_yaml_file(resolved, template_rel="config/settings.example.yaml")
+            return validate_settings_data(raw, str(resolved))
+        legacy_apply = resolved.parent / "apply.yaml"
+        legacy_ops = resolved.parent / "operations.yaml"
+        if legacy_apply.exists() or legacy_ops.exists():
+            merged = _merge_legacy_apply_and_operations(legacy_apply, legacy_ops)
+            return validate_settings_data(merged, str(resolved))
+        if missing_ok:
+            return validate_settings_data({}, str(resolved))
+        raise ConfigValidationError(
+            _missing_config_message(resolved, template_rel="config/settings.example.yaml")
+        )
+
+    resolved = Path(path)
+    if not resolved.exists():
+        if missing_ok:
+            return validate_settings_data({}, str(resolved))
+        raise ConfigValidationError(
+            _missing_config_message(resolved, template_rel="config/settings.example.yaml")
+        )
+    raw = _load_yaml_file(resolved, template_rel="config/settings.example.yaml")
+    return validate_settings_data(raw, str(resolved))
 
 
 def get_active_filter_profile(

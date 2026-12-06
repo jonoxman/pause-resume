@@ -631,6 +631,7 @@ def _run_dry_run(
     enable_custom_ai: Optional[bool] = None,
     limit: int,
     db_path: Path | str,
+    settings_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
     print_fn: Callable[[str], None],
 ) -> int:
@@ -640,14 +641,13 @@ def _run_dry_run(
         print_fn(f"Database not found: {resolved_db} (dry-run; no files modified).")
         return 0
 
-    target_apply_cfg = (
-        Path(apply_config_path)
-        if apply_config_path is not None
-        else config_loader.get_default_apply_path()
-    )
+    cfg_override = settings_path if settings_path is not None else apply_config_path
     apply_config: dict[str, Any] = {}
-    if target_apply_cfg.is_file():
-        apply_config = config_loader.load_apply_config(target_apply_cfg)
+    if cfg_override is not None:
+        if Path(cfg_override).is_file():
+            apply_config = config_loader.load_settings(cfg_override)
+    elif config_loader.get_default_settings_path().is_file() or config_loader.get_default_apply_path().is_file():
+        apply_config = config_loader.load_settings(missing_ok=True)
 
     jobs = db.get_jobs_for_apply(
         ats_filter=ats_filter,
@@ -698,6 +698,7 @@ def run_apply_jobs(
     dry_run: bool = False,
     db_path: Path | str = db.DEFAULT_DB_PATH,
     profile_path: Optional[Path | str] = None,
+    settings_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
     csv_path: Path | str = db.DEFAULT_CSV_PATH,
     input_fn: Callable[[str], str] = input,
@@ -709,15 +710,15 @@ def run_apply_jobs(
     if parallel_tabs <= 0:
         raise ValueError(f"--parallel-tabs must be a positive integer, got {parallel_tabs}.")
 
+    cfg_override = settings_path if settings_path is not None else apply_config_path
+
     if dry_run:
         dry_cfg: dict[str, Any] = {}
-        target_cfg = (
-            Path(apply_config_path)
-            if apply_config_path is not None
-            else config_loader.get_default_apply_path()
-        )
-        if target_cfg.is_file():
-            dry_cfg = config_loader.load_apply_config(target_cfg)
+        if cfg_override is not None:
+            if Path(cfg_override).is_file():
+                dry_cfg = config_loader.load_settings(cfg_override)
+        elif config_loader.get_default_settings_path().is_file() or config_loader.get_default_apply_path().is_file():
+            dry_cfg = config_loader.load_settings(missing_ok=True)
         effective_ats = _resolve_default_ats_arg(ats, dry_cfg, enable_custom_ai)
         ats_filter = resolve_ats_filter(effective_ats, include_manual=include_manual)
         return _run_dry_run(
@@ -728,11 +729,12 @@ def run_apply_jobs(
             enable_custom_ai=enable_custom_ai,
             limit=limit,
             db_path=db_path,
+            settings_path=settings_path,
             apply_config_path=apply_config_path,
             print_fn=print_fn,
         )
 
-    apply_config = config_loader.load_apply_config(apply_config_path)
+    apply_config = config_loader.load_settings(cfg_override, missing_ok=(cfg_override is None))
     validate_apply_safety(apply_config)
     profile = config_loader.load_profile(profile_path)
     effective_ats = _resolve_default_ats_arg(ats, apply_config, enable_custom_ai)
@@ -962,10 +964,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Path to candidate profile YAML (default: user_data/config/profile.yaml).",
     )
     parser.add_argument(
+        "--settings-path",
+        type=Path,
+        default=None,
+        help="Path to unified settings YAML (default: user_data/config/settings.yaml).",
+    )
+    parser.add_argument(
         "--apply-config-path",
         type=Path,
         default=None,
-        help="Path to apply config YAML (default: user_data/config/apply.yaml).",
+        help="Deprecated alias for --settings-path.",
     )
     parser.add_argument(
         "--csv-path",
@@ -990,6 +998,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         dry_run=args.dry_run,
         db_path=args.db_path,
         profile_path=args.profile_path,
+        settings_path=args.settings_path,
         apply_config_path=args.apply_config_path,
         csv_path=args.csv_path,
     )

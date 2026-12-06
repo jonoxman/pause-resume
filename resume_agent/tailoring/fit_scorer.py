@@ -425,6 +425,8 @@ def score_staged_queue(
     project_root: Path = PROJECT_ROOT,
     profile_path: Optional[Path | str] = None,
     filters_path: Optional[Path | str] = None,
+    settings_path: Optional[Path | str] = None,
+    cli_command: Optional[str] = None,
     progress: Optional[ProgressReporter] = None,
     retry_base_delay_sec: float = 2.0,
 ) -> dict[str, Any]:
@@ -459,10 +461,18 @@ def score_staged_queue(
         filters_path=filters_path,
     )
     min_score = int(filter_ctx["min_llm_fit_score"])
-    client = llm_client if llm_client is not None else LLMClient(
-        model=fit_model,
-        timeout_sec=timeout_sec,
-    )
+    if llm_client is not None:
+        client = llm_client
+    else:
+        effective_cli = cli_command
+        if effective_cli is None:
+            settings_cfg = config_loader.load_settings(settings_path, missing_ok=True)
+            effective_cli = str(settings_cfg.get("llm", {}).get("cli_command") or "agy")
+        client = LLMClient(
+            cli_command=effective_cli,
+            model=fit_model,
+            timeout_sec=timeout_sec,
+        )
 
     parsed_items: list[tuple[int, Path, str]] = []
     for jf in job_files:

@@ -12,7 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_load_real_apply_config_and_alias():
-    apply_template = PROJECT_ROOT / "templates" / "config" / "apply.example.yaml"
+    apply_template = PROJECT_ROOT / "templates" / "config" / "settings.example.yaml"
     cfg = config_loader.load_apply_config(apply_template)
     cfg_alias = config_loader.load_apply(apply_template)
     assert cfg == cfg_alias
@@ -28,7 +28,7 @@ def test_load_real_apply_config_and_alias():
 
 
 def test_apply_config_validation_rejects_unsafe_and_invalid_values(tmp_path: Path):
-    base = config_loader.load_apply_config(PROJECT_ROOT / "templates" / "config" / "apply.example.yaml")
+    base = config_loader.load_apply_config(PROJECT_ROOT / "templates" / "config" / "settings.example.yaml")
 
     # Safety: never_auto_submit must strictly be bool True
     false_submit = copy.deepcopy(base)
@@ -462,7 +462,7 @@ def test_fr304_apply_config_defaults_and_disallowed_ats():
         "linkedin_external",
         "linkedin",
     )
-    apply_template = PROJECT_ROOT / "templates" / "config" / "apply.example.yaml"
+    apply_template = PROJECT_ROOT / "templates" / "config" / "settings.example.yaml"
     cfg = config_loader.load_apply_config(apply_template)
     assert cfg["answer_drafting"]["auto_draft_on_apply"] is True
     assert cfg["custom_site_assist"]["allow_authenticated_portals"] is False

@@ -1,6 +1,6 @@
 # Customizable Job Filtering Rules Template (Safe to Commit)
 # Copy this file to user_data/config/filters.yaml (or run setup_init.bat) and customize.
-# `setup_init.bat --sync-from-resume` automatically populates `keywords_any` from your resume bank.
+# When `keywords_any` is empty ([]), prefiltering inherits your skills from user_data/resume_bank/skills.yaml at runtime.
 # Switch active_profile or pass `--profile <name>` to prefilter.py / prep_queue.py / discover_and_prep.bat.
 
 active_profile: "default"
@@ -22,15 +22,10 @@ profiles:
       - "sales"
       - "account executive"
       - "recruiter"
-    keywords_any:
-      - "FILL_ME"
+    keywords_any: []
     min_keyword_matches: 1
-    # Hard body-text knockouts (remove clearance entries if you hold an active clearance).
-    keywords_exclude:
-      - "security clearance"
-      - "ts/sci"
-      - "top secret clearance"
-      - "polygraph"
+    # Optional hard body-text exclusions (sponsorship/clearance phrases are read from settings.yaml -> eligibility_guard).
+    keywords_exclude: []
     max_years_experience: 5
     # Add your target cities, countries, and "Remote" as desired.
     allowed_locations:

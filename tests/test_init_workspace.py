@@ -78,8 +78,8 @@ def test_init_workspace_idempotent_and_force(tmp_path: Path):
 
     res1 = init_workspace.init_workspace(project_root=tmp_path, user_dir=user_dir, no_git_hooks=True)
     expected_count = len(list((PROJECT_ROOT / "templates" / "resume_bank").rglob("*")))
-    expected_files = sum(1 for p in (PROJECT_ROOT / "templates" / "resume_bank").rglob("*") if p.is_file()) + 6
-    assert expected_count >= expected_files - 6
+    expected_files = sum(1 for p in (PROJECT_ROOT / "templates" / "resume_bank").rglob("*") if p.is_file()) + 5
+    assert expected_count >= expected_files - 5
     assert len(res1["copied"]) == expected_files
     assert (user_dir / "resume_bank" / "bank.yaml").is_file()
     assert (user_dir / "resume_bank" / "template.tex").is_file()
@@ -114,13 +114,13 @@ def test_init_workspace_syncs_from_resume_bank_and_validates(tmp_path: Path):
     _write_custom_bank(user_dir / "resume_bank")
 
     res = init_workspace.init_workspace(project_root=tmp_path, user_dir=user_dir, no_git_hooks=True)
-    assert res["profile_synced"] is True
-    assert res["filters_synced"] is True
+    assert res["profile_synced"] is False
+    assert res["filters_synced"] is False
 
     profile_path = user_dir / "config" / "profile.yaml"
     filters_path = user_dir / "config" / "filters.yaml"
 
-    profile = config_loader.load_profile(profile_path)
+    profile = config_loader.load_profile(profile_path, resume_bank_dir=user_dir / "resume_bank")
     filters = config_loader.load_filters(filters_path)
 
     assert profile["personal"]["full_name"] == "Alex Rivera"
@@ -136,17 +136,10 @@ def test_init_workspace_syncs_from_resume_bank_and_validates(tmp_path: Path):
     assert profile["education"][0]["graduation_date"] == "2025-05"
     assert profile["education"][0]["location"] == "Seattle, WA"
 
-    assert filters["profiles"]["default"]["keywords_any"] == [
-        "Python",
-        "SQL",
-        "Go",
-        "Docker",
-        "FastAPI",
-        "PostgreSQL",
-    ]
+    assert filters["profiles"]["default"]["keywords_any"] == []
 
 
-def test_init_workspace_sync_from_resume_flag(tmp_path: Path):
+def test_init_workspace_sync_from_resume_flag_is_harmless_noop(tmp_path: Path):
     _copy_templates_to(tmp_path)
     user_dir = tmp_path / "user_data"
     init_workspace.init_workspace(project_root=tmp_path, user_dir=user_dir, no_git_hooks=True)
@@ -161,18 +154,16 @@ def test_init_workspace_sync_from_resume_flag(tmp_path: Path):
     prof["links"]["portfolio_url"] = "https://custom.dev"
     profile_path.write_text(yaml.safe_dump(prof, sort_keys=False), encoding="utf-8")
 
-    # Without --sync-from-resume, Custom Name is preserved
-    init_workspace.init_workspace(project_root=tmp_path, user_dir=user_dir, no_git_hooks=True)
-    assert config_loader.load_profile(profile_path)["personal"]["full_name"] == "Custom Name"
-
-    # With --sync-from-resume, resume_bank overwrites parsed fields
+    # Even with --sync-from-resume (legacy no-op), explicit overrides in profile.yaml are preserved
     init_workspace.init_workspace(
         project_root=tmp_path,
         user_dir=user_dir,
         sync_from_resume=True,
         no_git_hooks=True,
     )
-    assert config_loader.load_profile(profile_path)["personal"]["full_name"] == "Alex Rivera"
+    loaded = config_loader.load_profile(profile_path, resume_bank_dir=user_dir / "resume_bank")
+    assert loaded["personal"]["full_name"] == "Custom Name"
+    assert loaded["personal"]["email"] == "alex.rivera@example.org"
 
 
 def test_init_workspace_configures_git_hooks(tmp_path: Path):
@@ -210,7 +201,7 @@ def test_check_mode_is_strictly_read_only_and_allows_omitted_template_tex(
     report_missing = init_workspace.run_check(project_root=tmp_path, user_dir=user_dir)
     assert report_missing["ok"] is False
     assert not user_dir.exists()
-    assert len(report_missing["missing_files"]) == 11
+    assert len(report_missing["missing_files"]) == 10
 
     # After init: removing user_data/resume_bank/template.tex still passes because default fallback works
     init_workspace.init_workspace(project_root=tmp_path, user_dir=user_dir, no_git_hooks=True)
@@ -220,6 +211,15 @@ def test_check_mode_is_strictly_read_only_and_allows_omitted_template_tex(
     assert report_ready["missing_files"] == []
     assert report_ready["bank_error"] is None
     assert any("profile.yaml: personal.postal_code" == item for item in report_ready["fill_me_fields"])
+    assert not any(item.startswith("sources.yaml:") for item in report_ready["fill_me_fields"])
+
+    # Enabled sources section with FILL_ME IS reported
+    sources_path = user_dir / "config" / "sources.yaml"
+    sources_data = yaml.safe_load(sources_path.read_text(encoding="utf-8"))
+    sources_data["ats_boards"].append({"ats": "greenhouse", "slug": "FILL_ME", "enabled": True})
+    sources_path.write_text(yaml.safe_dump(sources_data, sort_keys=False), encoding="utf-8")
+    report_enabled_fill_me = init_workspace.run_check(project_root=tmp_path, user_dir=user_dir)
+    assert any(item.startswith("sources.yaml: ats_boards") for item in report_enabled_fill_me["fill_me_fields"])
 
 
 def test_all_bat_files_have_explorer_pause_guard_and_exit_cleanly(tmp_path: Path):
@@ -261,4 +261,4 @@ def test_all_bat_files_have_explorer_pause_guard_and_exit_cleanly(tmp_path: Path
     )
     assert proc.returncode == 0
     assert "--import-resume" in proc.stdout
-    assert "--sync-from-resume" in proc.stdout
+    assert "--check" in proc.stdout

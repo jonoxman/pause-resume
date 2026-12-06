@@ -237,6 +237,7 @@ def run_daily_pipeline(
     trigger: str = "manual",
     dry_run: bool = False,
     db_path: Path | str = db.DEFAULT_DB_PATH,
+    settings_path: Optional[Path | str] = None,
     operations_path: Optional[Path | str] = None,
     sources_path: Optional[Path | str] = None,
     filters_path: Optional[Path | str] = None,
@@ -272,13 +273,16 @@ def run_daily_pipeline(
     if max_tailor is not None and (isinstance(max_tailor, bool) or int(max_tailor) < 0):
         raise ValueError(f"--max-tailor must be an integer >= 0, got {max_tailor!r}.")
 
-    operations_path = Path(operations_path) if operations_path is not None else config_loader.get_default_operations_path()
     sources_path = Path(sources_path) if sources_path is not None else config_loader.get_default_sources_path()
     filters_path = Path(filters_path) if filters_path is not None else config_loader.get_default_filters_path()
-    apply_config_path = Path(apply_config_path) if apply_config_path is not None else config_loader.get_default_apply_path()
     profile_path = Path(profile_path) if profile_path is not None else config_loader.get_default_profile_path()
 
-    ops_cfg = config_loader.load_operations_config(operations_path, missing_ok=True)
+    effective_settings_override = (
+        settings_path
+        if settings_path is not None
+        else (operations_path if operations_path is not None else apply_config_path)
+    )
+    ops_cfg = config_loader.load_settings(effective_settings_override, missing_ok=True)
     pipe_cfg = ops_cfg["pipeline"]
     life_cfg = ops_cfg["lifecycle"]
     maint_cfg = ops_cfg["maintenance"]
@@ -394,6 +398,7 @@ def run_daily_pipeline(
                     maint_mod = _get_maintenance_module()
                     stale_res = maint_mod.check_stale_open_jobs(
                         db_path=resolved_db,
+                        settings_path=settings_path,
                         operations_path=operations_path,
                         apply_config_path=apply_config_path,
                         dry_run=dry_run,
@@ -411,7 +416,7 @@ def run_daily_pipeline(
                     logger.exception("Step 2 (stale check) failed: %s", exc)
 
             # Step 3: Quota-Capped Tailoring
-            if not discover_only and not no_tailor:
+            if not discover_only and not no_tailor and effective_max_tailor > 0:
                 steps_attempted += 1
                 try:
                     profile_name, effective_profile = prefilter.load_effective_filter_profile(
@@ -461,6 +466,10 @@ def run_daily_pipeline(
                             ]
                             if output_dir is not None:
                                 cmd.extend(["--output-dir", str(output_dir)])
+                            if settings_path is not None:
+                                cmd.extend(["--settings-path", str(settings_path)])
+                            elif operations_path is not None:
+                                cmd.extend(["--operations-path", str(operations_path)])
                             if pipe_cfg.get("fit_model"):
                                 cmd.extend(["--fit-model", str(pipe_cfg["fit_model"])])
                             if pipe_cfg.get("tailor_model"):
@@ -564,6 +573,7 @@ def run_daily_pipeline(
                                 jid,
                                 db_path=resolved_db,
                                 profile_path=profile_path,
+                                settings_path=settings_path,
                                 apply_config_path=apply_config_path,
                             )
                             counts = draft_res.get("counts") or {}
@@ -724,10 +734,11 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
 
     # Path overrides for testing and isolated runs
     parser.add_argument("--db-path", default=str(db.DEFAULT_DB_PATH), help="Path to SQLite jobs.db")
-    parser.add_argument("--operations-path", default=None, help="Path to user_data/config/operations.yaml")
+    parser.add_argument("--settings-path", default=None, help="Path to user_data/config/settings.yaml")
+    parser.add_argument("--operations-path", default=None, help="Deprecated alias for --settings-path")
     parser.add_argument("--sources-path", default=None, help="Path to user_data/config/sources.yaml")
     parser.add_argument("--filters-path", default=None, help="Path to user_data/config/filters.yaml")
-    parser.add_argument("--apply-config-path", default=None, help="Path to user_data/config/apply.yaml")
+    parser.add_argument("--apply-config-path", default=None, help="Deprecated alias for --settings-path")
     parser.add_argument("--profile-path", default=None, help="Path to user_data/config/profile.yaml")
     parser.add_argument("--queue-dir", default=str(prep_queue.DEFAULT_QUEUE_DIR), help="Path to queue/ directory")
     parser.add_argument("--csv-path", default=str(db.DEFAULT_CSV_PATH), help="Path to batch_summary.csv")
@@ -751,6 +762,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             trigger=args.trigger,
             dry_run=args.dry_run,
             db_path=args.db_path,
+            settings_path=args.settings_path,
             operations_path=args.operations_path,
             sources_path=args.sources_path,
             filters_path=args.filters_path,

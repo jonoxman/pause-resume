@@ -51,17 +51,29 @@ def _is_valid_http_url(url: Optional[str]) -> bool:
     return parts.scheme.lower() in ("http", "https") and bool(parts.netloc)
 
 
-def _load_closed_phrases(apply_config_path: Optional[Path | str] = None) -> list[str]:
-    resolved = (
-        Path(apply_config_path)
-        if apply_config_path is not None
-        else config_loader.get_default_apply_path()
-    )
-    if resolved.exists():
-        apply_cfg = config_loader.load_apply_config(resolved)
+def _load_closed_phrases(
+    apply_config_path: Optional[Path | str] = None,
+    *,
+    settings_path: Optional[Path | str] = None,
+) -> list[str]:
+    cfg_override = settings_path if settings_path is not None else apply_config_path
+    if cfg_override is not None:
+        resolved = Path(cfg_override)
+        if resolved.exists():
+            apply_cfg = config_loader.load_settings(resolved, missing_ok=True)
+            raw_phrases = apply_cfg.get("eligibility_guard", {}).get("detect_closed_phrases", [])
+        else:
+            raw_phrases = list(_DEFAULT_CLOSED_PHRASES)
+    elif config_loader.get_default_settings_path().exists():
+        apply_cfg = config_loader.load_settings(missing_ok=True)
         raw_phrases = apply_cfg.get("eligibility_guard", {}).get("detect_closed_phrases", [])
     else:
-        raw_phrases = list(_DEFAULT_CLOSED_PHRASES)
+        resolved = config_loader.get_default_apply_path()
+        if resolved.exists():
+            apply_cfg = config_loader.load_apply_config(resolved)
+            raw_phrases = apply_cfg.get("eligibility_guard", {}).get("detect_closed_phrases", [])
+        else:
+            raw_phrases = list(_DEFAULT_CLOSED_PHRASES)
     return [str(p).strip().lower() for p in raw_phrases if str(p).strip()]
 
 
@@ -201,6 +213,7 @@ def _probe_job_url(
 def check_stale_open_jobs(
     *,
     db_path: Path | str = db.DEFAULT_DB_PATH,
+    settings_path: Optional[Path | str] = None,
     operations_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
     timeout_sec: Optional[float] = None,
@@ -223,7 +236,10 @@ def check_stale_open_jobs(
             "skipped_unsupported": 0,
         }
 
-    ops_cfg = config_loader.load_operations_config(operations_path, missing_ok=True)
+    ops_cfg = config_loader.load_settings(
+        settings_path if settings_path is not None else operations_path,
+        missing_ok=True,
+    )
     maint_cfg = ops_cfg["maintenance"]
     resolved_timeout = float(
         timeout_sec if timeout_sec is not None else maint_cfg["link_check_timeout_sec"]
@@ -232,7 +248,7 @@ def check_stale_open_jobs(
         1,
         int(max_workers if max_workers is not None else maint_cfg["link_check_max_workers"]),
     )
-    closed_phrases = _load_closed_phrases(apply_config_path)
+    closed_phrases = _load_closed_phrases(apply_config_path, settings_path=settings_path)
 
     open_jobs = db.fetch_jobs_by_status(OPEN_JOB_STATUSES, db_path=resolved_db)
 
@@ -371,6 +387,7 @@ def run_integrity_and_backup(
     db_path: Path | str = db.DEFAULT_DB_PATH,
     backup_dir: Optional[Path | str] = None,
     keep_count: Optional[int] = None,
+    settings_path: Optional[Path | str] = None,
     operations_path: Optional[Path | str] = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
@@ -385,7 +402,10 @@ def run_integrity_and_backup(
             "dry_run": dry_run,
         }
 
-    ops_cfg = config_loader.load_operations_config(operations_path, missing_ok=True)
+    ops_cfg = config_loader.load_settings(
+        settings_path if settings_path is not None else operations_path,
+        missing_ok=True,
+    )
     maint_cfg = ops_cfg["maintenance"]
     resolved_backup_dir = (
         Path(backup_dir)
@@ -455,24 +475,27 @@ def cleanup_artifacts(
     screenshot_retention_days: Optional[int] = None,
     digest_dir: Optional[Path | str] = None,
     digest_retention_days: Optional[int] = None,
+    settings_path: Optional[Path | str] = None,
     operations_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Removes expired PNG screenshots and optionally expired Markdown digests."""
-    ops_cfg = config_loader.load_operations_config(operations_path, missing_ok=True)
+    ops_cfg = config_loader.load_settings(
+        settings_path if settings_path is not None else operations_path,
+        missing_ok=True,
+    )
     maint_cfg = ops_cfg["maintenance"]
 
     if screenshot_dir is not None:
         resolved_screenshot_dir = Path(screenshot_dir)
     else:
-        apply_path = (
-            Path(apply_config_path)
-            if apply_config_path is not None
-            else config_loader.get_default_apply_path()
-        )
-        if apply_path.exists():
-            apply_cfg = config_loader.load_apply_config(apply_path)
+        cfg_override = settings_path if settings_path is not None else apply_config_path
+        if cfg_override is not None and Path(cfg_override).exists():
+            apply_cfg = config_loader.load_settings(cfg_override, missing_ok=True)
+            raw_ss_dir = apply_cfg.get("safety", {}).get("screenshot_dir", "data/apply_screenshots")
+        elif cfg_override is None:
+            apply_cfg = config_loader.load_settings(missing_ok=True)
             raw_ss_dir = apply_cfg.get("safety", {}).get("screenshot_dir", "data/apply_screenshots")
         else:
             raw_ss_dir = "data/apply_screenshots"
@@ -525,6 +548,7 @@ def run_maintenance(
     cleanup: bool = False,
     dry_run: bool = False,
     db_path: Path | str = db.DEFAULT_DB_PATH,
+    settings_path: Optional[Path | str] = None,
     operations_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
 ) -> dict[str, Any]:
@@ -532,7 +556,10 @@ def run_maintenance(
     if not any((check_links, mark_ghosted, backup, cleanup)):
         check_links = mark_ghosted = backup = cleanup = True
 
-    ops_cfg = config_loader.load_operations_config(operations_path, missing_ok=True)
+    ops_cfg = config_loader.load_settings(
+        settings_path if settings_path is not None else operations_path,
+        missing_ok=True,
+    )
     maint_cfg = ops_cfg["maintenance"]
     lifecycle_cfg = ops_cfg["lifecycle"]
 
@@ -541,6 +568,7 @@ def run_maintenance(
     if check_links:
         summary["links"] = check_stale_open_jobs(
             db_path=db_path,
+            settings_path=settings_path,
             operations_path=operations_path,
             apply_config_path=apply_config_path,
             dry_run=dry_run,
@@ -567,6 +595,7 @@ def run_maintenance(
             db_path=db_path,
             backup_dir=_resolve_project_path(maint_cfg["backup_dir"]),
             keep_count=int(maint_cfg["backup_keep_count"]),
+            settings_path=settings_path,
             operations_path=operations_path,
             dry_run=dry_run,
         )
@@ -574,6 +603,7 @@ def run_maintenance(
     if cleanup:
         summary["cleanup"] = cleanup_artifacts(
             digest_retention_days=maint_cfg.get("digest_retention_days"),
+            settings_path=settings_path,
             operations_path=operations_path,
             apply_config_path=apply_config_path,
             dry_run=dry_run,
@@ -602,14 +632,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true", help="Report planned actions without modifying DB or disk.")
     parser.add_argument("--db-path", default=str(db.DEFAULT_DB_PATH), help="Path to SQLite jobs database.")
     parser.add_argument(
+        "--settings-path",
+        default=None,
+        help="Path to user_data/config/settings.yaml.",
+    )
+    parser.add_argument(
         "--operations-path",
         default=None,
-        help="Path to user_data/config/operations.yaml.",
+        help="Deprecated alias for --settings-path.",
     )
     parser.add_argument(
         "--apply-config-path",
         default=None,
-        help="Path to user_data/config/apply.yaml.",
+        help="Deprecated alias for --settings-path.",
     )
     return parser
 
@@ -626,8 +661,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         cleanup=run_all or args.cleanup,
         dry_run=bool(args.dry_run),
         db_path=Path(args.db_path),
-        operations_path=Path(args.operations_path) if args.operations_path else config_loader.get_default_operations_path(),
-        apply_config_path=Path(args.apply_config_path) if args.apply_config_path else config_loader.get_default_apply_path(),
+        settings_path=Path(args.settings_path) if args.settings_path else None,
+        operations_path=Path(args.operations_path) if args.operations_path else None,
+        apply_config_path=Path(args.apply_config_path) if args.apply_config_path else None,
     )
     print(json.dumps(result, indent=2))
     return 0

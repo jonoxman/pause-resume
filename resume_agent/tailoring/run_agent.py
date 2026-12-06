@@ -423,19 +423,37 @@ def fit_and_compile_selection(
     return tex, res, sel
 
 
-def _load_pipeline_runtime_defaults(operations_path: Optional[Path | str] = None) -> dict[str, int]:
-    """Loads optional concurrency/batch defaults from operations.yaml without failing if missing."""
-    defaults = {
+def _load_pipeline_runtime_defaults(
+    settings_path: Optional[Path | str] = None,
+    *,
+    operations_path: Optional[Path | str] = None,
+) -> dict[str, Any]:
+    """Loads optional concurrency/batch/model defaults from settings.yaml without failing if missing."""
+    defaults: dict[str, Any] = {
         "tailor_max_workers": DEFAULT_TAILOR_WORKERS,
+        "tailor_batch_size": 3,
         "fit_batch_size": fit_scorer.DEFAULT_BATCH_SIZE,
         "fit_max_workers": fit_scorer.DEFAULT_FIT_MAX_WORKERS,
+        "fit_model": DEFAULT_FIT_MODEL,
+        "tailor_model": DEFAULT_AGENT_MODEL,
+        "tailor_fallback_model": DEFAULT_TAILOR_FALLBACK_MODEL,
+        "cli_command": "agy",
     }
     try:
-        ops_cfg = config_loader.load_operations_config(operations_path, missing_ok=True)
-        pipe = ops_cfg.get("pipeline") or {}
+        resolved_cfg = settings_path if settings_path is not None else operations_path
+        settings_cfg = config_loader.load_settings(resolved_cfg, missing_ok=True)
+        pipe = settings_cfg.get("pipeline") or {}
+        llm_cfg = settings_cfg.get("llm") or {}
         defaults["tailor_max_workers"] = int(pipe.get("tailor_max_workers", DEFAULT_TAILOR_WORKERS))
+        defaults["tailor_batch_size"] = int(pipe.get("tailor_batch_size", 3))
         defaults["fit_batch_size"] = int(pipe.get("fit_batch_size", fit_scorer.DEFAULT_BATCH_SIZE))
         defaults["fit_max_workers"] = int(pipe.get("fit_max_workers", fit_scorer.DEFAULT_FIT_MAX_WORKERS))
+        defaults["fit_model"] = str(pipe.get("fit_model") or DEFAULT_FIT_MODEL)
+        defaults["tailor_model"] = str(pipe.get("tailor_model") or DEFAULT_AGENT_MODEL)
+        defaults["tailor_fallback_model"] = str(
+            pipe.get("tailor_fallback_model") or DEFAULT_TAILOR_FALLBACK_MODEL
+        )
+        defaults["cli_command"] = str(llm_cfg.get("cli_command") or "agy")
     except Exception:
         pass
     return defaults
@@ -450,8 +468,8 @@ def run_headless_agent(
     *,
     model: Optional[str] = None,
     tailor_model: Optional[str] = None,
-    tailor_fallback_model: str = DEFAULT_TAILOR_FALLBACK_MODEL,
-    fit_model: str = DEFAULT_FIT_MODEL,
+    tailor_fallback_model: Optional[str] = None,
+    fit_model: Optional[str] = None,
     skip_fit_prepass: bool = False,
     resume_bank_dir: Optional[Path | str] = None,
     queue_dir: Optional[Path | str] = None,
@@ -460,6 +478,7 @@ def run_headless_agent(
     workers: Optional[int] = None,
     fit_batch_size: Optional[int] = None,
     fit_max_workers: Optional[int] = None,
+    settings_path: Optional[Path | str] = None,
     operations_path: Optional[Path | str] = None,
     retry_base_delay_sec: float = 2.0,
     timeout_sec: int | float = DEFAULT_TAILOR_TIMEOUT_SEC,
@@ -486,20 +505,29 @@ def run_headless_agent(
         project_root=PROJECT_ROOT,
         resume_bank_dir=resume_bank_dir,
     )
-    primary_model = (tailor_model or model or DEFAULT_AGENT_MODEL).strip()
-
-    runtime_defaults = _load_pipeline_runtime_defaults(operations_path)
+    effective_settings_path = settings_path if settings_path is not None else operations_path
+    runtime_defaults = _load_pipeline_runtime_defaults(effective_settings_path)
+    primary_model = (tailor_model or model or runtime_defaults["tailor_model"]).strip()
+    effective_fallback_model = (
+        tailor_fallback_model
+        if tailor_fallback_model is not None
+        else runtime_defaults["tailor_fallback_model"]
+    )
+    effective_fit_model = (
+        fit_model if fit_model is not None else runtime_defaults["fit_model"]
+    ).strip()
+    effective_cli = str(runtime_defaults["cli_command"])
     effective_workers = max(
         1,
-        int(workers) if workers is not None else runtime_defaults["tailor_max_workers"],
+        int(workers) if workers is not None else int(runtime_defaults["tailor_max_workers"]),
     )
     effective_fit_batch = max(
         1,
-        int(fit_batch_size) if fit_batch_size is not None else runtime_defaults["fit_batch_size"],
+        int(fit_batch_size) if fit_batch_size is not None else int(runtime_defaults["fit_batch_size"]),
     )
     effective_fit_workers = max(
         1,
-        int(fit_max_workers) if fit_max_workers is not None else runtime_defaults["fit_max_workers"],
+        int(fit_max_workers) if fit_max_workers is not None else int(runtime_defaults["fit_max_workers"]),
     )
 
     bank = resume_bank.load_resume_bank(resolved_bank_dir)
@@ -510,11 +538,13 @@ def run_headless_agent(
             db_path=resolved_db_path,
             output_dir=resolved_output_dir,
             resume_bank_dir=resolved_bank_dir,
-            fit_model=fit_model,
+            fit_model=effective_fit_model,
             batch_size=effective_fit_batch,
             max_workers=effective_fit_workers,
             llm_client=fit_llm_client,
             project_root=PROJECT_ROOT,
+            settings_path=effective_settings_path,
+            cli_command=effective_cli,
             retry_base_delay_sec=retry_base_delay_sec,
         )
 
@@ -534,13 +564,15 @@ def run_headless_agent(
     min_score = int(filter_ctx.get("min_llm_fit_score", 6))
 
     primary_client = tailor_llm_client if tailor_llm_client is not None else LLMClient(
+        cli_command=effective_cli,
         model=primary_model,
         timeout_sec=timeout_sec,
     )
     fb_client = None
-    if tailor_fallback_model and tailor_fallback_model.strip() and tailor_fallback_model.strip() != primary_model:
+    if effective_fallback_model and effective_fallback_model.strip() and effective_fallback_model.strip() != primary_model:
         fb_client = fallback_llm_client if fallback_llm_client is not None else LLMClient(
-            model=tailor_fallback_model.strip(),
+            cli_command=effective_cli,
+            model=effective_fallback_model.strip(),
             timeout_sec=timeout_sec,
         )
 
@@ -758,13 +790,13 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     )
     parser.add_argument(
         "--tailor-fallback-model",
-        default=DEFAULT_TAILOR_FALLBACK_MODEL,
-        help=f"Fallback model on invalid JSON selection (default: {DEFAULT_TAILOR_FALLBACK_MODEL})",
+        default=None,
+        help=f"Fallback model on invalid JSON selection (default: settings.yaml or {DEFAULT_TAILOR_FALLBACK_MODEL})",
     )
     parser.add_argument(
         "--fit-model",
-        default=DEFAULT_FIT_MODEL,
-        help=f"Model for batched JSON fit-scoring pre-pass (default: {DEFAULT_FIT_MODEL})",
+        default=None,
+        help=f"Model for batched JSON fit-scoring pre-pass (default: settings.yaml or {DEFAULT_FIT_MODEL})",
     )
     parser.add_argument(
         "--skip-fit-prepass",
@@ -775,7 +807,17 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         "--workers",
         type=int,
         default=None,
-        help=f"Max parallel tailoring workers (default: operations.yaml tailor_max_workers or {DEFAULT_TAILOR_WORKERS})",
+        help=f"Max parallel tailoring workers (default: settings.yaml tailor_max_workers or {DEFAULT_TAILOR_WORKERS})",
+    )
+    parser.add_argument(
+        "--settings-path",
+        default=None,
+        help="Path to user_data/config/settings.yaml",
+    )
+    parser.add_argument(
+        "--operations-path",
+        default=None,
+        help="Deprecated alias for --settings-path",
     )
     parser.add_argument(
         "--resume-bank-dir",
@@ -810,6 +852,8 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         queue_dir=args.queue_dir,
         db_path=args.db_path,
         output_dir=args.output_dir,
+        settings_path=args.settings_path,
+        operations_path=args.operations_path,
     )
 
 

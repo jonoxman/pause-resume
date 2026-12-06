@@ -764,6 +764,7 @@ def draft_answer_for_question(
     llm_client: Any = None,
     db_path: Path | str = db.DEFAULT_DB_PATH,
     profile_path: Optional[Path | str] = None,
+    settings_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
     profile: Optional[dict[str, Any]] = None,
     apply_config: Optional[dict[str, Any]] = None,
@@ -776,8 +777,11 @@ def draft_answer_for_question(
     (e) grounded LLM drafting + sanitization + persistence.
     """
     loaded_profile = profile if profile is not None else config_loader.load_profile(profile_path)
+    cfg_override = settings_path if settings_path is not None else apply_config_path
     loaded_apply_cfg = (
-        apply_config if apply_config is not None else config_loader.load_apply_config(apply_config_path)
+        apply_config
+        if apply_config is not None
+        else config_loader.load_settings(cfg_override, missing_ok=(cfg_override is None))
     )
     drafting_cfg = _resolve_drafting_config(loaded_apply_cfg)
 
@@ -878,6 +882,7 @@ def draft_for_job(
     llm_client: Any = None,
     db_path: Path | str = db.DEFAULT_DB_PATH,
     profile_path: Optional[Path | str] = None,
+    settings_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
     profile: Optional[dict[str, Any]] = None,
     apply_config: Optional[dict[str, Any]] = None,
@@ -889,8 +894,11 @@ def draft_for_job(
         raise KeyError(f"Job ID {job_db_id} does not exist in {db_path}")
 
     loaded_profile = profile if profile is not None else config_loader.load_profile(profile_path)
+    cfg_override = settings_path if settings_path is not None else apply_config_path
     loaded_apply_cfg = (
-        apply_config if apply_config is not None else config_loader.load_apply_config(apply_config_path)
+        apply_config
+        if apply_config is not None
+        else config_loader.load_settings(cfg_override, missing_ok=(cfg_override is None))
     )
     drafting_cfg = _resolve_drafting_config(loaded_apply_cfg)
     existing_rows = db.list_answers_for_job(job_db_id, db_path=db_path)
