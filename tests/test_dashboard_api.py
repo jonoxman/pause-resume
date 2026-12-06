@@ -65,6 +65,10 @@ def _seed_dashboard_fixture(tmp_path: Path) -> dict[str, Any]:
     outside_pdf.write_bytes(b"%PDF-1.4\n%outside\n%%EOF\n")
 
     apply_cfg_path = _write_test_apply_config(tmp_path / "apply.yaml")
+    profile_cfg_path = tmp_path / "profile.yaml"
+    profile_tpl = Path("templates/config/profile.example.yaml")
+    if profile_tpl.is_file():
+        profile_cfg_path.write_text(profile_tpl.read_text(encoding="utf-8"), encoding="utf-8")
 
     db.init_db(db_path)
 
@@ -199,6 +203,7 @@ def _seed_dashboard_fixture(tmp_path: Path) -> dict[str, Any]:
         "outside_pdf": outside_pdf,
         "valid_pdf": valid_pdf,
         "apply_cfg_path": apply_cfg_path,
+        "profile_cfg_path": profile_cfg_path,
         "job1_id": job1_id,
         "job2_id": job2_id,
         "job3_id": job3_id,
@@ -393,6 +398,7 @@ def test_dashboard_answers_edit_and_mocked_draft(tmp_path: Path):
     app = dashboard.create_app(
         db_path=fx["db_path"],
         apply_config_path=fx["apply_cfg_path"],
+        profile_path=fx["profile_cfg_path"],
         tailored_dir=fx["tailored_dir"],
         csv_path=fx["csv_path"],
         project_root=tmp_path,
@@ -605,3 +611,287 @@ def test_dashboard_localhost_csrf_guard_blocks_cross_origin_and_rebinding(tmp_pa
         encoding="utf-8"
     )
     assert '"X-Resume-Agent-CSRF": "1"' in app_js
+
+
+def test_dashboard_settings_endpoints_and_dynamic_reload(tmp_path: Path, capsys):
+    fx = _seed_dashboard_fixture(tmp_path)
+    settings_path = tmp_path / "settings.yaml"
+    initial_settings = config_loader.validate_settings_data({}, str(settings_path))
+    settings_path.write_text(yaml.safe_dump(initial_settings, sort_keys=False), encoding="utf-8")
+
+    app = dashboard.create_app(
+        db_path=fx["db_path"],
+        settings_path=settings_path,
+        tailored_dir=fx["tailored_dir"],
+        csv_path=fx["csv_path"],
+        project_root=tmp_path,
+    )
+    client = TestClient(app)
+
+    r_get = client.get("/api/settings")
+    assert r_get.status_code == 200
+    data = r_get.json()
+    assert data["locked_safety"]["browser.headless"] is False
+    assert data["locked_safety"]["safety.never_auto_submit"] is True
+    assert data["locked_safety"]["safety.block_linkedin_automation"] is True
+    assert "dashboard" in data["notices"]
+
+    # Reject block_linkedin_automation: false and invalid host
+    bad_safety = copy.deepcopy(data["settings"])
+    bad_safety["safety"]["block_linkedin_automation"] = False
+    assert client.put("/api/settings", json=bad_safety).status_code == 422
+
+    bad_host = copy.deepcopy(data["settings"])
+    bad_host["dashboard"]["host"] = "0.0.0.0"
+    assert client.put("/api/settings", json=bad_host).status_code == 422
+
+    # Update digest_dir & backup_dir dynamically via PUT /api/settings
+    updated = copy.deepcopy(data["settings"])
+    updated["pipeline"]["digest_dir"] = "live_digests"
+    updated["maintenance"]["backup_dir"] = "live_backups"
+    r_put = client.put("/api/settings", json=updated)
+    assert r_put.status_code == 200
+    assert r_put.json()["settings"]["pipeline"]["digest_dir"] == "live_digests"
+
+    # Subsequent digest & backup calls immediately use the new directories
+    live_digest_dir = tmp_path / "live_digests"
+    live_digest_dir.mkdir(parents=True, exist_ok=True)
+    (live_digest_dir / "2026-04-01.md").write_text("# Live Digest", encoding="utf-8")
+    r_dig = client.get("/api/ops/digest/latest")
+    assert r_dig.status_code == 200
+    assert r_dig.json()["filename"] == "2026-04-01.md"
+
+    r_bak = client.post("/api/ops/backup")
+    assert r_bak.status_code == 200
+    assert (tmp_path / "live_backups" / r_bak.json()["filename"]).is_file()
+
+    # CLI --check --settings-path
+    rc = dashboard.main(["--check", "--db-path", str(fx["db_path"]), "--settings-path", str(settings_path)])
+    assert rc == 0
+    assert "Dashboard check OK" in capsys.readouterr().out
+
+
+def test_dashboard_tailor_single_job_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from resume_agent.tailoring import run_agent
+
+    fx = _seed_dashboard_fixture(tmp_path)
+    submitted_id, _ = db.upsert_job(
+        raw_text="Submitted Co SWE role.",
+        canonical_url="https://boards.greenhouse.io/subco/jobs/999",
+        company="Submitted Co",
+        role="SWE",
+        job_id="999",
+        ats_type="greenhouse",
+        source="manual",
+        status="SUBMITTED",
+        db_path=fx["db_path"],
+    )
+
+    calls: list[dict[str, Any]] = []
+
+    def fake_tailor_single_job(job_id: int, **kwargs: Any) -> dict[str, Any]:
+        calls.append({"job_id": job_id, **kwargs})
+        if job_id == 99999:
+            raise KeyError("missing")
+        if job_id == fx["job2_id"]:
+            raise ValueError("bad job input")
+        db.update_tailoring_result(
+            job_id,
+            status="TAILORED",
+            fit_score=9,
+            fit_reason="Tailored via endpoint",
+            tailored_pdf_path="tailored_resumes/acme_swe.pdf",
+            db_path=kwargs["db_path"],
+        )
+        return {"job_id": job_id, "status": "TAILORED"}
+
+    monkeypatch.setattr(run_agent, "tailor_single_job", fake_tailor_single_job, raising=False)
+
+    app = dashboard.create_app(
+        db_path=fx["db_path"],
+        apply_config_path=fx["apply_cfg_path"],
+        tailored_dir=fx["tailored_dir"],
+        csv_path=fx["csv_path"],
+        project_root=tmp_path,
+    )
+    client = TestClient(app)
+
+    assert client.post("/api/jobs/99999/tailor").status_code == 404
+
+    # Submitted job requires confirmation
+    r_conflict = client.post(f"/api/jobs/{submitted_id}/tailor")
+    assert r_conflict.status_code == 409
+    assert r_conflict.json()["detail"]["requires_confirmation"] is True
+    assert len(calls) == 0
+
+    # Confirming regenerates and returns refreshed detail
+    r_ok = client.post(f"/api/jobs/{submitted_id}/tailor", json={"confirm_submitted": True})
+    assert r_ok.status_code == 200
+    assert r_ok.json()["status"] == "TAILORED"
+    assert r_ok.json()["has_pdf"] is True
+    assert len(calls) == 1
+
+    # ValueError maps to 422
+    assert client.post(f"/api/jobs/{fx['job2_id']}/tailor").status_code == 422
+
+
+def test_dashboard_profile_endpoints(tmp_path: Path):
+    import shutil
+
+    fx = _seed_dashboard_fixture(tmp_path)
+    bank_dir = tmp_path / "resume_bank"
+    shutil.copytree(Path("templates/resume_bank"), bank_dir)
+    bank_data = yaml.safe_load((bank_dir / "bank.yaml").read_text(encoding="utf-8"))
+    bank_data["header"]["full_name"] = "Jordan Lee"
+    (bank_dir / "bank.yaml").write_text(yaml.safe_dump(bank_data, sort_keys=False), encoding="utf-8")
+
+    app = dashboard.create_app(
+        db_path=fx["db_path"],
+        apply_config_path=fx["apply_cfg_path"],
+        profile_path=fx["profile_cfg_path"],
+        resume_bank_dir=bank_dir,
+        tailored_dir=fx["tailored_dir"],
+        csv_path=fx["csv_path"],
+        project_root=tmp_path,
+    )
+    client = TestClient(app)
+
+    r_get = client.get("/api/profile")
+    assert r_get.status_code == 200
+    body = r_get.json()
+    assert body["inherited"]["personal"]["full_name"] == "Jordan Lee"
+    assert body["effective"]["personal"]["full_name"] == "Jordan Lee"
+
+    # PUT strips legacy preferences and does NOT reset jobs
+    payload = copy.deepcopy(body["profile"])
+    payload["work_authorization"]["authorized_us"] = True
+    payload["preferences"] = {"legacy_key": True}
+    r_put = client.put("/api/profile", json=payload)
+    assert r_put.status_code == 200
+    assert r_put.json()["profile"]["work_authorization"]["authorized_us"] is True
+    assert "preferences" not in r_put.json()["profile"]
+    assert db.get_job(fx["job1_id"], db_path=fx["db_path"])["status"] == "TAILORED"
+
+    # Invalid payload -> 422
+    assert client.put("/api/profile", json={"email": 12345}).status_code == 422
+
+
+def test_dashboard_filters_and_refilter_endpoints(tmp_path: Path):
+    fx = _seed_dashboard_fixture(tmp_path)
+    filters_path = tmp_path / "filters.yaml"
+    filters_tpl = Path("templates/config/filters.example.yaml")
+    filters_path.write_text(filters_tpl.read_text(encoding="utf-8"), encoding="utf-8")
+
+    app = dashboard.create_app(
+        db_path=fx["db_path"],
+        apply_config_path=fx["apply_cfg_path"],
+        profile_path=fx["profile_cfg_path"],
+        filters_path=filters_path,
+        tailored_dir=fx["tailored_dir"],
+        queue_dir=tmp_path / "queue",
+        csv_path=fx["csv_path"],
+        project_root=tmp_path,
+    )
+    client = TestClient(app)
+
+    r_get = client.get("/api/filters")
+    assert r_get.status_code == 200
+    fdata = r_get.json()
+    assert fdata["active_profile"] in fdata["profiles"]
+    assert isinstance(fdata["default_resume_skills"], list)
+
+    # PUT /api/filters validates and saves without running prefilter
+    updated = {"active_profile": fdata["active_profile"], "profiles": fdata["profiles"]}
+    updated["profiles"][fdata["active_profile"]]["blocked_companies"] = ["BlockedTestCo"]
+    r_put = client.put("/api/filters", json=updated)
+    assert r_put.status_code == 200
+    assert "BlockedTestCo" in r_put.json()["profiles"][fdata["active_profile"]]["blocked_companies"]
+
+    # Invalid filters -> 422
+    assert client.put("/api/filters", json={"active_profile": "missing", "profiles": {}}).status_code == 422
+
+    # POST /api/jobs/refilter
+    r_refilter = client.post("/api/jobs/refilter", json={})
+    assert r_refilter.status_code == 200
+    ref_data = r_refilter.json()
+    for key in ("evaluated", "passed", "rejected", "unchanged", "staged"):
+        assert key in ref_data
+
+
+def test_dashboard_sources_and_unified_boards_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    fx = _seed_dashboard_fixture(tmp_path)
+    sources_path = tmp_path / "sources.yaml"
+    sources_tpl = Path("templates/config/sources.example.yaml")
+    sources_path.write_text(sources_tpl.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setenv("ADZUNA_APP_ID", "dummy_secret_value_never_returned")
+
+    app = dashboard.create_app(
+        db_path=fx["db_path"],
+        apply_config_path=fx["apply_cfg_path"],
+        sources_path=sources_path,
+        tailored_dir=fx["tailored_dir"],
+        csv_path=fx["csv_path"],
+        project_root=tmp_path,
+    )
+    client = TestClient(app)
+
+    r_get = client.get("/api/sources")
+    assert r_get.status_code == 200
+    sdata = r_get.json()
+    assert "allowed_ats" in sdata
+    assert sdata["env_status"].get("ADZUNA_APP_ID") is True
+    assert "dummy_secret_value_never_returned" not in r_get.text
+
+    # Reject literal secret key and invalid *_env var name
+    bad_secret = {
+        "ats_boards": sdata["ats_boards"],
+        "api_aggregators": {"usajobs_api_key": "literal"},
+    }
+    assert client.put("/api/sources", json=bad_secret).status_code == 422
+
+    bad_env = copy.deepcopy(sdata)
+    bad_env.pop("allowed_ats", None)
+    bad_env.pop("env_status", None)
+    bad_env["api_aggregators"]["adzuna_app_id_env"] = "BAD-ENV-NAME!"
+    assert client.put("/api/sources", json=bad_env).status_code == 422
+
+    # Create a new manual board via POST /api/boards
+    r_create = client.post(
+        "/api/boards",
+        json={"company": "NewBoard Co", "ats": "greenhouse", "slug": "newboardco", "region": "global", "enabled": True},
+    )
+    assert r_create.status_code == 200
+    created_board = r_create.json()
+    assert created_board["slug"] == "newboardco"
+    assert created_board["source"] == "manual"
+
+    # Toggle manual board -> updates both SQLite and sources.yaml
+    r_tog = client.post(f"/api/boards/{created_board['id']}/toggle", json={"enabled": False})
+    assert r_tog.status_code == 200
+    assert r_tog.json()["enabled"] == 0
+    saved_sources = config_loader.load_sources(sources_path)
+    matched = [b for b in saved_sources["ats_boards"] if b["slug"] == "newboardco"]
+    assert matched and matched[0]["enabled"] is False
+
+    # Block & unblock board
+    r_blk = client.post(f"/api/boards/{created_board['id']}/block")
+    assert r_blk.status_code == 200
+    assert r_blk.json()["blocked"] is True
+    assert all(b["id"] != created_board["id"] for b in db.fetch_all_boards(include_disabled=True, db_path=fx["db_path"]))
+
+    r_unblk = client.post("/api/boards/unblock", json={"ats": "greenhouse", "slug": "newboardco", "region": "global"})
+    assert r_unblk.status_code == 200
+    assert r_unblk.json()["unblocked"] is True
+
+    # Create & delete manual board
+    r_create2 = client.post(
+        "/api/boards",
+        json={"company": "Temp Co", "ats": "lever", "slug": "tempco", "region": "global", "enabled": True},
+    )
+    assert r_create2.status_code == 200
+    b2_id = r_create2.json()["id"]
+    r_del = client.delete(f"/api/boards/{b2_id}")
+    assert r_del.status_code == 200
+    assert r_del.json()["deleted"] is True
+    saved_after_del = config_loader.load_sources(sources_path)
+    assert all(b["slug"] != "tempco" for b in saved_after_del["ats_boards"])
