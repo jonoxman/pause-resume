@@ -26,7 +26,24 @@ DEFAULT_TAILOR_FALLBACK_MODEL = os.environ.get(
     "gemini-4-hydrogen-medium",
 )
 DEFAULT_TAILOR_WORKERS = 3
+DEFAULT_TAILOR_BATCH_SIZE = 3
 DEFAULT_TAILOR_TIMEOUT_SEC = 120
+
+SUBMITTED_STATUSES = frozenset(
+    {"SUBMITTED", "SCREENING", "INTERVIEWING", "OFFER", "REJECTED", "GHOSTED"}
+)
+
+
+class SubmittedJobConfirmationError(RuntimeError):
+    """Raised when regenerating a resume for an already-submitted job without confirmation."""
+
+    def __init__(self, job_id: int, current_status: str) -> None:
+        self.job_id = int(job_id)
+        self.current_status = str(current_status or "SUBMITTED")
+        super().__init__(
+            f"Job #{self.job_id} is already marked as {self.current_status}. "
+            "Pass confirm_submitted=True (or --yes) to regenerate and reset status to TAILORED."
+        )
 
 _RATE_LIMIT_RE = re.compile(
     r"(?:\b429\b|rate[\s_-]*limit|too\s+many\s+requests|resource[_\s-]*exhausted)",
@@ -84,13 +101,9 @@ def _parse_job_headers(raw_text: str) -> dict[str, Any]:
     return headers
 
 
-def build_selection_prompt(
-    bank: resume_bank.ResumeBank,
-    job_text: str,
-    filter_ctx: Mapping[str, Any],
-) -> str:
-    """Builds a compact JSON-only ID selection prompt from the modular resume bank."""
-    catalog: dict[str, Any] = {
+def _build_resume_catalog(bank: resume_bank.ResumeBank) -> dict[str, Any]:
+    """Builds the compact JSON-serializable resume bank catalog."""
+    return {
         "selection_limits": {
             "max_experience_entries": bank.selection_limits.max_experience_entries,
             "max_bullets_per_experience": bank.selection_limits.max_bullets_per_experience,
@@ -165,16 +178,13 @@ def build_selection_prompt(
         ],
     }
 
-    truncated_jd = fit_scorer.smart_truncate_job_text(job_text, max_chars=4000)
+
+def _format_filter_context_header(filter_ctx: Mapping[str, Any]) -> str:
     residence = filter_ctx.get("residence_country") or "Unspecified"
     auth_str = ", ".join(filter_ctx.get("authorized_countries") or []) or "Unspecified"
     allowed_str = ", ".join(filter_ctx.get("allowed_locations") or []) or "Any"
     disallowed_str = ", ".join(filter_ctx.get("disallowed_locations") or []) or "None"
-
     return (
-        "You are a strict technical resume selector.\n"
-        "Select ONLY existing IDs from the CANDIDATE RESUME BANK JSON below to best match the job.\n"
-        "NEVER invent IDs, never write prose bullets, and never fabricate facts.\n\n"
         f"MIN_LLM_FIT_SCORE: {filter_ctx.get('min_llm_fit_score', 6)}\n"
         f"TARGET_ROLE_SUMMARY: {filter_ctx.get('target_role_summary', '')}\n"
         f"CUSTOM_LLM_NOTES: {filter_ctx.get('custom_llm_notes', '')}\n"
@@ -185,7 +195,24 @@ def build_selection_prompt(
         "HARD GEO-RESIDENCY RULE:\n"
         "- If the posting restricts residency or remote location outside ALLOWED_LOCATIONS and "
         "AUTHORIZED_COUNTRIES/CANDIDATE_RESIDENCE_COUNTRY, or matches DISALLOWED_LOCATIONS, cap score <= 2.\n\n"
-        "CANDIDATE RESUME BANK (JSON):\n"
+    )
+
+
+def build_selection_prompt(
+    bank: resume_bank.ResumeBank,
+    job_text: str,
+    filter_ctx: Mapping[str, Any],
+) -> str:
+    """Builds a compact JSON-only ID selection prompt from the modular resume bank."""
+    catalog = _build_resume_catalog(bank)
+    truncated_jd = fit_scorer.smart_truncate_job_text(job_text, max_chars=4000)
+
+    return (
+        "You are a strict technical resume selector.\n"
+        "Select ONLY existing IDs from the CANDIDATE RESUME BANK JSON below to best match the job.\n"
+        "NEVER invent IDs, never write prose bullets, and never fabricate facts.\n\n"
+        + _format_filter_context_header(filter_ctx)
+        + "CANDIDATE RESUME BANK (JSON):\n"
         f"{json.dumps(catalog, ensure_ascii=False)}\n\n"
         "TARGET JOB POSTING:\n"
         f"{truncated_jd}\n\n"
@@ -204,6 +231,50 @@ def build_selection_prompt(
         '  "coursework_ids": [str],\n'
         '  "skill_ids": [str]\n'
         "}\n"
+        'Order each ID list from highest priority to lowest priority. Use "NoID" for job_id if absent.'
+    )
+
+
+def build_batch_selection_prompt(
+    bank: resume_bank.ResumeBank,
+    batch_jobs: list[tuple[str, Path, str]],
+    filter_ctx: Mapping[str, Any],
+) -> str:
+    """Builds a batched JSON-only ID selection prompt sharing one resume bank catalog."""
+    catalog = _build_resume_catalog(bank)
+    job_blocks = []
+    for key, _job_path, raw_job_text in batch_jobs:
+        truncated_jd = fit_scorer.smart_truncate_job_text(raw_job_text, max_chars=4000)
+        job_blocks.append(f"=== JOB key={key} ===\n{truncated_jd}")
+    jobs_section = "\n\n".join(job_blocks)
+
+    return (
+        "You are a strict technical resume selector.\n"
+        "For EACH job below, select ONLY existing IDs from the CANDIDATE RESUME BANK JSON below.\n"
+        "NEVER invent IDs, never write prose bullets, and never fabricate facts.\n\n"
+        + _format_filter_context_header(filter_ctx)
+        + "CANDIDATE RESUME BANK (JSON):\n"
+        f"{json.dumps(catalog, ensure_ascii=False)}\n\n"
+        "TARGET JOB POSTINGS:\n"
+        f"{jobs_section}\n\n"
+        "OUTPUT FORMAT:\n"
+        "Return ONLY a valid JSON array of objects (no markdown fences, no commentary), one per job key:\n"
+        "[\n"
+        "  {\n"
+        '    "key": str,\n'
+        '    "company": str,\n'
+        '    "role": str,\n'
+        '    "job_id": str,\n'
+        '    "score": int,\n'
+        '    "reason": str,\n'
+        '    "experience_ids": [str],\n'
+        '    "education_ids": [str],\n'
+        '    "project_ids": [str],\n'
+        '    "bullet_ids": [str],\n'
+        '    "coursework_ids": [str],\n'
+        '    "skill_ids": [str]\n'
+        "  }\n"
+        "]\n"
         'Order each ID list from highest priority to lowest priority. Use "NoID" for job_id if absent.'
     )
 
@@ -228,6 +299,26 @@ def _parse_selection_json(raw_text: str) -> dict[str, Any]:
     return parsed
 
 
+def _parse_batch_selection_json(raw_text: str) -> list[dict[str, Any]]:
+    """Parses a JSON array of selection objects from batched LLM output."""
+    cleaned = (raw_text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find("[")
+        end = cleaned.rfind("]")
+        if start != -1 and end > start:
+            parsed = json.loads(cleaned[start : end + 1])
+        else:
+            raise
+    if not isinstance(parsed, list):
+        raise ValueError(f"Expected JSON array from batched tailoring selector, got {type(parsed).__name__}.")
+    return [item for item in parsed if isinstance(item, dict)]
+
+
 def _has_usable_selection_ids(bank: resume_bank.ResumeBank, raw_selection: dict[str, Any]) -> bool:
     valid_ids = (
         set(bank.experience_by_id())
@@ -244,19 +335,20 @@ def _has_usable_selection_ids(bank: resume_bank.ResumeBank, raw_selection: dict[
     return False
 
 
-def _invoke_selection_with_backoff(
+def _invoke_parsed_with_backoff(
     client: Any,
     prompt: str,
+    parser: Callable[[str], Any],
     *,
     cooldown: _WorkerRateCooldown,
     max_retries: int = 2,
     retry_base_delay_sec: float = 2.0,
-) -> dict[str, Any]:
+) -> Any:
     for attempt in range(max_retries + 1):
         cooldown.wait_if_needed()
         try:
             raw_resp = invoke_llm(client, prompt)
-            return _parse_selection_json(raw_resp)
+            return parser(raw_resp)
         except LLMClientError as exc:
             if _is_rate_limit_output(exc) and attempt < max_retries:
                 delay = max(0.0, float(retry_base_delay_sec)) * (2**attempt) + random.uniform(0.0, 0.5)
@@ -266,6 +358,42 @@ def _invoke_selection_with_backoff(
                 continue
             raise
     raise LLMClientError("Selection LLM exhausted retries.")
+
+
+def _invoke_selection_with_backoff(
+    client: Any,
+    prompt: str,
+    *,
+    cooldown: _WorkerRateCooldown,
+    max_retries: int = 2,
+    retry_base_delay_sec: float = 2.0,
+) -> dict[str, Any]:
+    return _invoke_parsed_with_backoff(
+        client,
+        prompt,
+        _parse_selection_json,
+        cooldown=cooldown,
+        max_retries=max_retries,
+        retry_base_delay_sec=retry_base_delay_sec,
+    )
+
+
+def _invoke_batch_selection_with_backoff(
+    client: Any,
+    prompt: str,
+    *,
+    cooldown: _WorkerRateCooldown,
+    max_retries: int = 2,
+    retry_base_delay_sec: float = 2.0,
+) -> list[dict[str, Any]]:
+    return _invoke_parsed_with_backoff(
+        client,
+        prompt,
+        _parse_batch_selection_json,
+        cooldown=cooldown,
+        max_retries=max_retries,
+        retry_base_delay_sec=retry_base_delay_sec,
+    )
 
 
 def _remove_bullet_from_selection(
@@ -476,6 +604,7 @@ def run_headless_agent(
     db_path: Optional[Path | str] = None,
     output_dir: Optional[Path | str] = None,
     workers: Optional[int] = None,
+    batch_size: Optional[int] = None,
     fit_batch_size: Optional[int] = None,
     fit_max_workers: Optional[int] = None,
     settings_path: Optional[Path | str] = None,
@@ -489,6 +618,8 @@ def run_headless_agent(
 ) -> int:
     if workers is not None and (isinstance(workers, bool) or int(workers) < 1):
         raise ValueError(f"--workers must be an integer >= 1, got {workers!r}.")
+    if batch_size is not None and (isinstance(batch_size, bool) or int(batch_size) < 1):
+        raise ValueError(f"--batch-size must be an integer >= 1, got {batch_size!r}.")
 
     resolved_queue_dir = (
         Path(queue_dir).resolve() if queue_dir is not None else (PROJECT_ROOT / "queue")
@@ -520,6 +651,10 @@ def run_headless_agent(
     effective_workers = max(
         1,
         int(workers) if workers is not None else int(runtime_defaults["tailor_max_workers"]),
+    )
+    effective_batch_size = max(
+        1,
+        int(batch_size) if batch_size is not None else int(runtime_defaults["tailor_batch_size"]),
     )
     effective_fit_batch = max(
         1,
@@ -590,7 +725,10 @@ def run_headless_agent(
     overall_rc = 0
     rc_lock = threading.Lock()
 
-    def _process_one_job(job_path: Path) -> int:
+    def _process_one_job(
+        job_path: Path,
+        preselected: Optional[dict[str, Any]] = None,
+    ) -> int:
         if not job_path.is_file():
             reporter.advance(1, detail=f"{job_path.name} -> skipped (missing)")
             return 0
@@ -605,30 +743,14 @@ def run_headless_agent(
         score = headers.get("fit_score")
         reason = _clean_str(headers.get("fit_reason"), "Selected via resume bank.", 180)
 
-        prompt = build_selection_prompt(bank, raw_job_text, filter_ctx)
-        raw_selection: Optional[dict[str, Any]] = None
+        raw_selection: Optional[dict[str, Any]] = preselected
         last_err: Optional[Exception] = None
 
-        try:
-            cand = _invoke_selection_with_backoff(
-                primary_client,
-                prompt,
-                cooldown=cooldown,
-                retry_base_delay_sec=retry_base_delay_sec,
-            )
-            if _has_usable_selection_ids(bank, cand) or (
-                score is None and cand.get("score") is not None and int(cand["score"]) < min_score
-            ):
-                raw_selection = cand
-            else:
-                last_err = ValueError("Selection JSON contained zero valid bank IDs.")
-        except (LLMClientError, ValueError, json.JSONDecodeError, TypeError) as exc:
-            last_err = exc
-
-        if raw_selection is None and fb_client is not None:
+        if raw_selection is None:
+            prompt = build_selection_prompt(bank, raw_job_text, filter_ctx)
             try:
                 cand = _invoke_selection_with_backoff(
-                    fb_client,
+                    primary_client,
                     prompt,
                     cooldown=cooldown,
                     retry_base_delay_sec=retry_base_delay_sec,
@@ -637,11 +759,28 @@ def run_headless_agent(
                     score is None and cand.get("score") is not None and int(cand["score"]) < min_score
                 ):
                     raw_selection = cand
-                    last_err = None
                 else:
-                    last_err = ValueError("Fallback selection JSON contained zero valid bank IDs.")
+                    last_err = ValueError("Selection JSON contained zero valid bank IDs.")
             except (LLMClientError, ValueError, json.JSONDecodeError, TypeError) as exc:
                 last_err = exc
+
+            if raw_selection is None and fb_client is not None:
+                try:
+                    cand = _invoke_selection_with_backoff(
+                        fb_client,
+                        prompt,
+                        cooldown=cooldown,
+                        retry_base_delay_sec=retry_base_delay_sec,
+                    )
+                    if _has_usable_selection_ids(bank, cand) or (
+                        score is None and cand.get("score") is not None and int(cand["score"]) < min_score
+                    ):
+                        raw_selection = cand
+                        last_err = None
+                    else:
+                        last_err = ValueError("Fallback selection JSON contained zero valid bank IDs.")
+                except (LLMClientError, ValueError, json.JSONDecodeError, TypeError) as exc:
+                    last_err = exc
 
         if raw_selection is None:
             err_msg = f"SELECTION_ERROR: {last_err}"
@@ -756,17 +895,68 @@ def run_headless_agent(
         reporter.advance(1, detail=f"{job_path.name} -> TAILORED fit={score}")
         return 0
 
-    if pool_workers > 1:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=pool_workers) as executor:
-            futures = [executor.submit(_process_one_job, jp) for jp in surviving_jobs]
+    def _process_batch(batch_paths: list[Path]) -> int:
+        if len(batch_paths) <= 1:
+            return _process_one_job(batch_paths[0])
+
+        batch_jobs: list[tuple[str, Path, str]] = []
+        for jp in batch_paths:
+            if not jp.is_file():
+                continue
+            raw_txt = jp.read_text(encoding="utf-8", errors="replace")
+            hdrs = _parse_job_headers(raw_txt)
+            key = str(hdrs.get("db_id") or build_resume._infer_db_id(None, str(jp)) or jp.stem)
+            batch_jobs.append((key, jp, raw_txt))
+
+        if len(batch_jobs) <= 1:
+            rc = 0
+            for jp in batch_paths:
+                rc = max(rc, _process_one_job(jp))
+            return rc
+
+        by_key: dict[str, dict[str, Any]] = {}
+        try:
+            batch_prompt = build_batch_selection_prompt(bank, batch_jobs, filter_ctx)
+            items = _invoke_batch_selection_with_backoff(
+                primary_client,
+                batch_prompt,
+                cooldown=cooldown,
+                retry_base_delay_sec=retry_base_delay_sec,
+            )
+            for item in items:
+                k = str(item.get("key") or "").strip()
+                if k:
+                    by_key[k] = item
+        except (LLMClientError, ValueError, json.JSONDecodeError, TypeError):
+            by_key = {}
+
+        batch_rc = 0
+        for key, jp, _ in batch_jobs:
+            cand = by_key.get(key)
+            if cand is not None and _has_usable_selection_ids(bank, cand):
+                job_rc = _process_one_job(jp, preselected=cand)
+            else:
+                job_rc = _process_one_job(jp)
+            if job_rc != 0:
+                batch_rc = job_rc
+        return batch_rc
+
+    batches = [
+        surviving_jobs[i : i + effective_batch_size]
+        for i in range(0, len(surviving_jobs), effective_batch_size)
+    ]
+    batch_pool_workers = min(effective_workers, len(batches))
+    if batch_pool_workers > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=batch_pool_workers) as executor:
+            futures = [executor.submit(_process_batch, b) for b in batches]
             for fut in concurrent.futures.as_completed(futures):
                 rc = fut.result()
                 if rc != 0:
                     with rc_lock:
                         overall_rc = rc
     else:
-        for jp in surviving_jobs:
-            rc = _process_one_job(jp)
+        for b in batches:
+            rc = _process_batch(b)
             if rc != 0:
                 overall_rc = rc
 
@@ -778,6 +968,145 @@ def run_headless_agent(
 
     reporter.finish(f"rc={overall_rc}")
     return overall_rc
+
+
+def tailor_single_job(
+    job_id: int,
+    *,
+    db_path: Optional[Path | str] = None,
+    resume_bank_dir: Optional[Path | str] = None,
+    output_dir: Optional[Path | str] = None,
+    settings_path: Optional[Path | str] = None,
+    filters_path: Optional[Path | str] = None,
+    profile_path: Optional[Path | str] = None,
+    model: Optional[str] = None,
+    tailor_fallback_model: Optional[str] = None,
+    confirm_submitted: bool = False,
+    tailor_llm_client: Optional[Any] = None,
+    fallback_llm_client: Optional[Any] = None,
+    compile_fn: Optional[Callable[[str], build_resume.CompileResult]] = None,
+) -> dict[str, Any]:
+    """Tailors and compiles a 1-page resume for a single DB job ID without touching queue/."""
+    resolved_db = Path(db_path).resolve() if db_path is not None else (PROJECT_ROOT / "data" / "jobs.db")
+    resolved_output = (
+        Path(output_dir).resolve() if output_dir is not None else (PROJECT_ROOT / "tailored_resumes")
+    )
+    resolved_bank_dir = fit_scorer._resolve_resume_bank_dir(
+        project_root=PROJECT_ROOT,
+        resume_bank_dir=resume_bank_dir,
+    )
+
+    job = db.get_job(job_id, db_path=resolved_db)
+    if job is None:
+        raise KeyError(f"Job {job_id} not found.")
+
+    current_status = str(job.get("status") or "").strip().upper()
+    has_applied_at = bool((job.get("applied_at") or "").strip())
+    if not confirm_submitted and (has_applied_at or current_status in SUBMITTED_STATUSES):
+        raise SubmittedJobConfirmationError(job_id=job_id, current_status=current_status or "SUBMITTED")
+
+    runtime_defaults = _load_pipeline_runtime_defaults(settings_path)
+    primary_model = (model or runtime_defaults["tailor_model"]).strip()
+    effective_fallback = (
+        tailor_fallback_model
+        if tailor_fallback_model is not None
+        else runtime_defaults["tailor_fallback_model"]
+    )
+    effective_cli = str(runtime_defaults["cli_command"])
+
+    bank = resume_bank.load_resume_bank(resolved_bank_dir)
+    filter_ctx = fit_scorer.parse_filter_context(
+        PROJECT_ROOT / "queue",
+        project_root=PROJECT_ROOT,
+        filters_path=filters_path,
+        profile_path=profile_path,
+    )
+
+    raw_text = str(job.get("raw_text") or "").strip()
+    if not raw_text:
+        raw_text = (
+            f"Company: {job.get('company') or 'Unknown'}\n"
+            f"Role: {job.get('role') or 'Unknown'}\n"
+            f"Location: {job.get('location') or 'Unknown'}\n"
+        )
+
+    primary_client = tailor_llm_client if tailor_llm_client is not None else LLMClient(
+        cli_command=effective_cli,
+        model=primary_model,
+        timeout_sec=DEFAULT_TAILOR_TIMEOUT_SEC,
+    )
+    fb_client = None
+    if effective_fallback and effective_fallback.strip() and effective_fallback.strip() != primary_model:
+        fb_client = fallback_llm_client if fallback_llm_client is not None else LLMClient(
+            cli_command=effective_cli,
+            model=effective_fallback.strip(),
+            timeout_sec=DEFAULT_TAILOR_TIMEOUT_SEC,
+        )
+
+    cooldown = _WorkerRateCooldown()
+    prompt = build_selection_prompt(bank, raw_text, filter_ctx)
+    raw_selection: Optional[dict[str, Any]] = None
+    last_err: Optional[Exception] = None
+
+    try:
+        cand = _invoke_selection_with_backoff(primary_client, prompt, cooldown=cooldown)
+        if _has_usable_selection_ids(bank, cand):
+            raw_selection = cand
+        else:
+            last_err = ValueError("Selection JSON contained zero valid bank IDs.")
+    except (LLMClientError, ValueError, json.JSONDecodeError, TypeError) as exc:
+        last_err = exc
+
+    if raw_selection is None and fb_client is not None:
+        try:
+            cand = _invoke_selection_with_backoff(fb_client, prompt, cooldown=cooldown)
+            if _has_usable_selection_ids(bank, cand):
+                raw_selection = cand
+                last_err = None
+            else:
+                last_err = ValueError("Fallback selection JSON contained zero valid bank IDs.")
+        except (LLMClientError, ValueError, json.JSONDecodeError, TypeError) as exc:
+            last_err = exc
+
+    if raw_selection is None:
+        raise RuntimeError(f"SELECTION_ERROR: {last_err}")
+
+    company = _clean_str(job.get("company") or raw_selection.get("company"), "Unknown", 120)
+    role = _clean_str(job.get("role") or raw_selection.get("role"), "Unknown", 120)
+    external_job_id = _clean_str(job.get("external_job_id") or raw_selection.get("job_id"), "NoID", 80)
+    reason = _clean_str(raw_selection.get("reason") or job.get("fit_reason"), "Selected via resume bank.", 180)
+    try:
+        score = max(1, min(10, int(raw_selection.get("score") or job.get("fit_score") or 6)))
+    except (TypeError, ValueError):
+        score = 6
+
+    active_compile_fn = compile_fn or (
+        lambda tex: build_resume.compile_tex_source(tex, work_dir_parent=resolved_output)
+    )
+    resolved_sel = resume_bank.resolve_selection(bank, raw_selection)
+    rendered_tex, compile_res, _fit_note = fit_and_compile_selection(
+        bank,
+        resolved_sel,
+        compile_fn=active_compile_fn,
+    )
+    if not compile_res.ok or compile_res.pages != 1 or not compile_res.pdf_bytes:
+        raise RuntimeError(f"LATEX_COMPILE_ERROR: {compile_res.error or 'compile failed'}")
+
+    build_resume.save_compiled_resume(
+        rendered_tex,
+        compile_res.pdf_bytes,
+        db_id=job_id,
+        job_file=None,
+        company=company,
+        role=role,
+        job_id=external_job_id,
+        score=score,
+        reason=reason,
+        db_path=resolved_db,
+        output_dir=resolved_output,
+        skip_csv=False,
+    )
+    return db.get_job_detail(job_id, db_path=resolved_db) or {}
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
@@ -810,6 +1139,12 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         help=f"Max parallel tailoring workers (default: settings.yaml tailor_max_workers or {DEFAULT_TAILOR_WORKERS})",
     )
     parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=None,
+        help=f"Jobs per batched tailoring LLM call (default: settings.yaml tailor_batch_size or {DEFAULT_TAILOR_BATCH_SIZE})",
+    )
+    parser.add_argument(
         "--settings-path",
         default=None,
         help="Path to user_data/config/settings.yaml",
@@ -839,8 +1174,53 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         default=None,
         help="Path to tailored_resumes output directory",
     )
+    parser.add_argument(
+        "--job-id",
+        type=int,
+        action="append",
+        default=None,
+        help="Tailor a specific DB job ID directly (repeatable; bypasses queue/ and min_llm_fit_score)",
+    )
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Confirm regenerating already-submitted jobs without interactive prompt",
+    )
 
     args = parser.parse_args(list(argv) if argv is not None else None)
+    if args.job_id:
+        for target_id in args.job_id:
+            try:
+                tailor_single_job(
+                    target_id,
+                    db_path=args.db_path,
+                    resume_bank_dir=args.resume_bank_dir,
+                    output_dir=args.output_dir,
+                    settings_path=args.settings_path or args.operations_path,
+                    model=args.tailor_model or args.model,
+                    tailor_fallback_model=args.tailor_fallback_model,
+                    confirm_submitted=args.yes,
+                )
+            except SubmittedJobConfirmationError as exc:
+                ans = input(
+                    f"Job #{exc.job_id} is already marked as {exc.current_status}. "
+                    "Regenerate anyway and reset status to TAILORED? [y/N]: "
+                ).strip().lower()
+                if ans in {"y", "yes"}:
+                    tailor_single_job(
+                        target_id,
+                        db_path=args.db_path,
+                        resume_bank_dir=args.resume_bank_dir,
+                        output_dir=args.output_dir,
+                        settings_path=args.settings_path or args.operations_path,
+                        model=args.tailor_model or args.model,
+                        tailor_fallback_model=args.tailor_fallback_model,
+                        confirm_submitted=True,
+                    )
+                else:
+                    print(f"Skipped Job #{exc.job_id}.", flush=True)
+        return 0
+
     return run_headless_agent(
         model=args.model,
         tailor_model=args.tailor_model,
@@ -848,6 +1228,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         fit_model=args.fit_model,
         skip_fit_prepass=args.skip_fit_prepass,
         workers=args.workers,
+        batch_size=args.batch_size,
         resume_bank_dir=args.resume_bank_dir,
         queue_dir=args.queue_dir,
         db_path=args.db_path,
