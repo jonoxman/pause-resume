@@ -164,9 +164,7 @@ def test_llm_client_subprocess_args_and_isolated_cwd(monkeypatch, tmp_path: Path
         captured["kwargs"] = kwargs
         cwd = Path(kwargs["cwd"])
         assert cwd.exists()
-        entries = list(cwd.iterdir())
-        assert entries == [cwd / "prompt.txt"]
-        assert (cwd / "prompt.txt").read_text(encoding="utf-8") == "Write a short summary."
+        assert list(cwd.iterdir()) == []
         assert cwd != PROJECT_ROOT
         return subprocess.CompletedProcess(
             args=cmd,
@@ -189,12 +187,14 @@ def test_llm_client_subprocess_args_and_isolated_cwd(monkeypatch, tmp_path: Path
         "plan",
         "--sandbox",
         "--disable-slash-commands",
+        "--input-format",
+        "text",
         "--output-format",
         "text",
         "--print-timeout=45s",
-        "--print=Read prompt.txt in the current directory and follow every instruction in it verbatim. Output ONLY the requested response with no preamble.",
+        "--print=Follow every instruction in stdin verbatim. Output ONLY the requested response with no preamble.",
     ]
-    assert captured["kwargs"]["stdin"] is subprocess.DEVNULL
+    assert captured["kwargs"]["input"] == "Write a short summary."
     assert captured["kwargs"]["capture_output"] is True
     assert captured["kwargs"]["text"] is True
     assert captured["kwargs"]["encoding"] == "utf-8"
