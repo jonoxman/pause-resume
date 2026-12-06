@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -10,6 +12,7 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 from urllib.parse import urlsplit
 
+import yaml
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -89,6 +92,10 @@ class CompanyOverrideRequest(BaseModel):
 
 class DraftAnswersRequest(BaseModel):
     force: bool = False
+
+
+class TailorJobRequest(BaseModel):
+    confirm_submitted: bool = False
 
 
 class LaunchApplyRequest(BaseModel):
@@ -436,9 +443,11 @@ def _compile_preview_pdf(
 def create_app(
     *,
     db_path: Path | str = db.DEFAULT_DB_PATH,
+    settings_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
     profile_path: Optional[Path | str] = None,
     filters_path: Optional[Path | str] = None,
+    sources_path: Optional[Path | str] = None,
     resume_bank_dir: Optional[Path | str] = None,
     tailored_dir: Path | str = PROJECT_ROOT / "tailored_resumes",
     queue_dir: Path | str | None = None,
@@ -453,6 +462,11 @@ def create_app(
 ) -> FastAPI:
     """Creates the FastAPI dashboard application bound to isolated paths/dependencies."""
     resolved_db = Path(db_path)
+    resolved_settings_cfg = (
+        Path(settings_path)
+        if settings_path is not None
+        else config_loader.get_default_settings_path()
+    )
     resolved_apply_cfg = (
         Path(apply_config_path)
         if apply_config_path is not None
@@ -467,6 +481,11 @@ def create_app(
         Path(filters_path)
         if filters_path is not None
         else config_loader.get_default_filters_path()
+    )
+    resolved_sources_cfg = (
+        Path(sources_path)
+        if sources_path is not None
+        else config_loader.get_default_sources_path()
     )
     resolved_bank_dir = (
         Path(resume_bank_dir).resolve()
@@ -483,22 +502,28 @@ def create_app(
         Path(csv_path) if csv_path is not None else db._resolve_summary_csv_path(resolved_db)
     )
 
-    ops_cfg = config_loader.load_operations_config(operations_path, missing_ok=True)
-    resolved_digest_dir = _resolve_dir_against_root(
-        digest_dir if digest_dir is not None else ops_cfg["pipeline"]["digest_dir"],
-        resolved_project_root,
+    def _load_live_settings() -> dict[str, Any]:
+        if settings_path is not None:
+            return config_loader.load_settings(resolved_settings_cfg, missing_ok=True)
+        if apply_config_path is not None or operations_path is not None:
+            merged: dict[str, Any] = {}
+            if apply_config_path is not None and Path(apply_config_path).exists():
+                merged.update(config_loader._load_yaml_file(Path(apply_config_path)))
+            if operations_path is not None and Path(operations_path).exists():
+                merged.update(config_loader._load_yaml_file(Path(operations_path)))
+            return config_loader.validate_settings_data(merged, str(resolved_settings_cfg))
+        return config_loader.load_settings(None, missing_ok=True)
+
+    resolved_digest_dir_override = (
+        _resolve_dir_against_root(digest_dir, resolved_project_root)
+        if digest_dir is not None
+        else None
     )
-    resolved_backup_dir = _resolve_dir_against_root(
-        backup_dir if backup_dir is not None else ops_cfg["maintenance"]["backup_dir"],
-        resolved_project_root,
+    resolved_backup_dir_override = (
+        _resolve_dir_against_root(backup_dir, resolved_project_root)
+        if backup_dir is not None
+        else None
     )
-    resolved_lock_path = _resolve_dir_against_root(
-        ops_cfg["pipeline"]["lockfile_path"],
-        resolved_project_root,
-    )
-    stale_review_days = int(ops_cfg["lifecycle"]["stale_review_days"])
-    followup_after_days = int(ops_cfg["lifecycle"]["followup_after_days"])
-    backup_keep_count = int(ops_cfg["maintenance"]["backup_keep_count"])
 
     app = FastAPI(title="Resume & Apply Review Dashboard")
 
@@ -646,18 +671,7 @@ def create_app(
 
     @app.get("/api/analytics")
     def get_analytics_endpoint() -> dict[str, Any]:
-        analytics = db.get_funnel_analytics(db_path=resolved_db)
-        attention = db.get_attention_items(
-            stale_review_days=stale_review_days,
-            followup_after_days=followup_after_days,
-            db_path=resolved_db,
-        )
-        for bucket_key in ("expiring_tailored", "followups_due"):
-            for item in attention.get(bucket_key, []):
-                item["has_pdf"] = _has_valid_pdf(
-                    item, resolved_project_root, resolved_tailored_dir
-                )
-        return {**analytics, "attention": attention}
+        return db.get_funnel_analytics(db_path=resolved_db)
 
     @app.get("/api/answer-vault")
     def list_answer_vault(
@@ -788,19 +802,45 @@ def create_app(
 
     @app.get("/api/ops/digest/latest")
     def get_latest_digest(file: Optional[str] = None) -> dict[str, Any]:
-        return _read_jailed_digest(resolved_digest_dir, requested_file=file)
+        target_digest_dir = (
+            resolved_digest_dir_override
+            if resolved_digest_dir_override is not None
+            else _resolve_dir_against_root(
+                _load_live_settings()["pipeline"]["digest_dir"],
+                resolved_project_root,
+            )
+        )
+        return _read_jailed_digest(target_digest_dir, requested_file=file)
 
     @app.get("/api/ops/digest/{filename:path}")
     def get_named_digest(filename: str) -> dict[str, Any]:
-        return _read_jailed_digest(resolved_digest_dir, requested_file=filename)
+        target_digest_dir = (
+            resolved_digest_dir_override
+            if resolved_digest_dir_override is not None
+            else _resolve_dir_against_root(
+                _load_live_settings()["pipeline"]["digest_dir"],
+                resolved_project_root,
+            )
+        )
+        return _read_jailed_digest(target_digest_dir, requested_file=filename)
 
     @app.post("/api/ops/backup")
     def run_ops_backup() -> dict[str, Any]:
+        live_cfg = _load_live_settings()
+        target_backup_dir = (
+            resolved_backup_dir_override
+            if resolved_backup_dir_override is not None
+            else _resolve_dir_against_root(
+                live_cfg["maintenance"]["backup_dir"],
+                resolved_project_root,
+            )
+        )
+        keep_count = int(live_cfg["maintenance"]["backup_keep_count"])
         try:
             backup_path = ops_utils.backup_database(
                 resolved_db,
-                resolved_backup_dir,
-                keep_count=backup_keep_count,
+                target_backup_dir,
+                keep_count=keep_count,
             )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -811,7 +851,12 @@ def create_app(
 
     @app.post("/api/ops/run-daily")
     def run_ops_daily() -> dict[str, Any]:
-        lock = ops_utils.PipelineLock(resolved_lock_path)
+        live_cfg = _load_live_settings()
+        target_lock_path = _resolve_dir_against_root(
+            live_cfg["pipeline"]["lockfile_path"],
+            resolved_project_root,
+        )
+        lock = ops_utils.PipelineLock(target_lock_path)
         try:
             lock.acquire()
         except ops_utils.PipelineAlreadyRunningError as exc:
@@ -839,8 +884,9 @@ def create_app(
 
         summary = maintenance.run_maintenance(
             db_path=resolved_db,
+            settings_path=resolved_settings_cfg if settings_path is not None else None,
             operations_path=operations_path,
-            apply_config_path=resolved_apply_cfg,
+            apply_config_path=resolved_apply_cfg if apply_config_path is not None else None,
         )
         links = summary.get("links") or {}
         ghosted = summary.get("ghosted") or {}
@@ -938,6 +984,85 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/api/jobs/{job_id}/tailor")
+    def tailor_single_job_endpoint(
+        job_id: int,
+        body: Optional[TailorJobRequest] = Body(default=None),
+    ) -> dict[str, Any]:
+        job = db.get_job(job_id, db_path=resolved_db)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found.")
+
+        confirm_submitted = bool(body.confirm_submitted) if body is not None else False
+        submitted_statuses = {
+            "SUBMITTED",
+            "SCREENING",
+            "INTERVIEWING",
+            "OFFER",
+            "REJECTED",
+            "GHOSTED",
+        }
+        if not confirm_submitted and (
+            bool((job.get("applied_at") or "").strip())
+            or str(job.get("status") or "").upper() in submitted_statuses
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": (
+                        f"Job #{job_id} is already marked as {job.get('status')}. "
+                        "Confirm regeneration to reset status to TAILORED."
+                    ),
+                    "requires_confirmation": True,
+                    "current_status": job.get("status"),
+                },
+            )
+
+        from resume_agent.apply.llm_client import LLMClientError
+        from resume_agent.tailoring import run_agent
+
+        compile_fn = (
+            (
+                lambda tex: build_resume.compile_tex_source(
+                    tex,
+                    work_dir_parent=resolved_tailored_dir,
+                    pdflatex_exe=pdflatex_exe,
+                )
+            )
+            if pdflatex_exe is not None
+            else None
+        )
+        submitted_exc_cls = getattr(run_agent, "SubmittedJobConfirmationError", None)
+        try:
+            run_agent.tailor_single_job(
+                job_id,
+                db_path=resolved_db,
+                resume_bank_dir=resolved_bank_dir,
+                output_dir=resolved_tailored_dir,
+                settings_path=resolved_settings_cfg if settings_path is not None else None,
+                filters_path=resolved_filters_cfg,
+                profile_path=resolved_profile,
+                confirm_submitted=True,
+                tailor_llm_client=llm_client,
+                compile_fn=compile_fn,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            if submitted_exc_cls is not None and isinstance(exc, submitted_exc_cls):
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            if isinstance(exc, (LLMClientError, ValueError, RuntimeError)):
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise
+
+        detail = db.get_job_detail(job_id, db_path=resolved_db)
+        if detail is None:
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found.")
+        detail["has_pdf"] = _has_valid_pdf(
+            detail, resolved_project_root, resolved_tailored_dir
+        )
+        return detail
+
     @app.post("/api/jobs/{job_id}/draft-answers")
     def draft_job_answers(
         job_id: int,
@@ -950,13 +1075,15 @@ def create_app(
         from resume_agent.apply import answer_drafter
 
         force = bool(body.force) if body is not None else False
+        _load_live_settings()
         draft_result = answer_drafter.draft_for_job(
             job_id,
             force=force,
             llm_client=llm_client,
             db_path=resolved_db,
             profile_path=resolved_profile,
-            apply_config_path=resolved_apply_cfg,
+            settings_path=resolved_settings_cfg if settings_path is not None else None,
+            apply_config_path=resolved_apply_cfg if apply_config_path is not None else None,
             project_root=resolved_project_root,
         )
         answers = db.list_answers_for_job(job_id, db_path=resolved_db)
@@ -976,7 +1103,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found.")
 
         jid = int(job["id"])
-        apply_cfg = config_loader.load_apply_config(resolved_apply_cfg)
+        apply_cfg = _load_live_settings()
         enable_custom_ai = _should_enable_custom_ai(job, apply_cfg)
 
         bat_path = resolved_project_root / "apply_batch.bat"
@@ -1359,6 +1486,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Path to SQLite jobs.db.",
     )
     parser.add_argument(
+        "--settings-path",
+        type=Path,
+        default=None,
+        help="Path to settings.yaml configuration file (default: user_data/config/settings.yaml).",
+    )
+    parser.add_argument(
         "--apply-config-path",
         type=Path,
         default=None,
@@ -1383,8 +1516,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
 
-    apply_cfg = config_loader.load_apply_config(args.apply_config_path)
-    dash_cfg = apply_cfg.get("dashboard") or {}
+    if args.settings_path is not None:
+        settings_cfg = config_loader.load_settings(args.settings_path, missing_ok=True)
+    elif args.apply_config_path is not None:
+        settings_cfg = config_loader.load_apply_config(args.apply_config_path)
+    else:
+        settings_cfg = config_loader.load_settings(None, missing_ok=True)
+    dash_cfg = settings_cfg.get("dashboard") or {}
 
     raw_host = args.host if args.host is not None else dash_cfg.get("host", "127.0.0.1")
     host = validate_loopback_host(raw_host)
@@ -1401,6 +1539,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     _verify_static_assets()
     app = create_app(
         db_path=args.db_path,
+        settings_path=args.settings_path,
         apply_config_path=args.apply_config_path,
     )
 

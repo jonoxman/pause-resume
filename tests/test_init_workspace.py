@@ -1,5 +1,7 @@
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -258,6 +260,7 @@ def test_all_bat_files_have_explorer_pause_guard_and_exit_cleanly(tmp_path: Path
         capture_output=True,
         text=True,
         timeout=15,
+        env={**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"},
     )
     assert proc.returncode == 0
     assert "--import-resume" in proc.stdout
