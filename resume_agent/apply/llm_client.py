@@ -71,20 +71,21 @@ class LLMClient:
             "plan",
             "--sandbox",
             "--disable-slash-commands",
+            "--input-format",
+            "text",
             "--output-format",
             "text",
             f"--print-timeout={int(self.timeout_sec)}s",
-            "--print=Read prompt.txt in the current directory and follow every instruction in it verbatim. Output ONLY the requested response with no preamble.",
+            "--print=Follow every instruction in stdin verbatim. Output ONLY the requested response with no preamble.",
         ]
 
         # Run inside an isolated empty temp directory so zero workspace files can ever be mutated.
         with tempfile.TemporaryDirectory() as temp_empty_dir:
-            (Path(temp_empty_dir) / "prompt.txt").write_text(prompt, encoding="utf-8")
             try:
                 proc = subprocess.run(
                     cmd,
                     cwd=temp_empty_dir,
-                    stdin=subprocess.DEVNULL,
+                    input=prompt,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
