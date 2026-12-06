@@ -197,7 +197,7 @@ def _extract_himalayas_location(item: Mapping[str, Any]) -> str:
         locs.append(raw_restr.strip())
 
     if locs:
-        return ", ".join(locs)
+        return "; ".join(locs)
     return "Remote (Worldwide)"
 
 

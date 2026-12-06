@@ -975,7 +975,7 @@ def _parse_personio_jobs(
         for loc in [office, *extra_offices]:
             if loc and loc not in locs:
                 locs.append(loc)
-        location = ", ".join(locs)
+        location = "; ".join(locs)
 
         raw_url = ats_classifier._xml_child_text(pos, "url") or (
             f"https://{slug}.jobs.personio.{host_tld}/job/{job_id}" if job_id else ""
@@ -1383,6 +1383,61 @@ def _check_http_response(resp: Any, url: str) -> None:
         resp.raise_for_status()
 
 
+def _bulk_transfer_timeout(timeout_sec: float) -> float:
+    """Scales transfer timeout for large bulk board feeds when timeout_sec >= 5.0."""
+    t = float(timeout_sec)
+    if t >= 5.0:
+        return max(t * 3.0, 60.0)
+    return t
+
+
+_RETRYABLE_HTTP_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+
+
+def _is_retryable_fetch_error(exc: Exception) -> bool:
+    """Returns True for transient network/timeout errors and retryable HTTP status codes."""
+    if isinstance(exc, ValueError):
+        return False
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    if type(exc).__name__ in {"Timeout", "ConnectTimeout", "ReadTimeout", "ConnectionError"}:
+        return True
+
+    msg = str(exc)
+    if msg.startswith("HTTP "):
+        parts = msg.split(None, 2)
+        if len(parts) >= 2 and parts[1].isdigit():
+            return int(parts[1]) in _RETRYABLE_HTTP_STATUS_CODES
+        return False
+
+    resp_status = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(resp_status, int):
+        return resp_status in _RETRYABLE_HTTP_STATUS_CODES
+
+    msg_lower = msg.lower()
+    return "timed out" in msg_lower or "curl: (28)" in msg_lower or "connection" in msg_lower
+
+
+def _request_with_retry(
+    request_fn: Any,
+    url: str,
+    *,
+    max_retries: int = 2,
+    base_delay_sec: float = 0.5,
+) -> Any:
+    """Executes an HTTP request with bounded exponential-backoff retry on transient failures."""
+    for attempt in range(max_retries + 1):
+        try:
+            resp = request_fn()
+            _check_http_response(resp, url)
+            return resp
+        except Exception as exc:
+            if attempt < max_retries and _is_retryable_fetch_error(exc):
+                time.sleep(base_delay_sec * (2**attempt))
+                continue
+            raise
+
+
 def _fetch_workday_paginated(
     url: str,
     board: dict[str, Any],
@@ -1395,16 +1450,19 @@ def _fetch_workday_paginated(
     page_size = 20
     offset = 0
     all_jobs: list[dict[str, Any]] = []
+    bulk_timeout = _bulk_transfer_timeout(timeout_sec)
 
     while len(all_jobs) < cap:
         try:
-            resp = requests.post(
+            resp = _request_with_retry(
+                lambda off=offset: requests.post(
+                    url,
+                    json={"appliedFacets": {}, "limit": page_size, "offset": off, "searchText": ""},
+                    impersonate="chrome",
+                    timeout=bulk_timeout,
+                ),
                 url,
-                json={"appliedFacets": {}, "limit": page_size, "offset": offset, "searchText": ""},
-                impersonate="chrome",
-                timeout=timeout_sec,
             )
-            _check_http_response(resp, url)
             payload = resp.json()
         except Exception as exc:
             if offset == 0:
@@ -1439,6 +1497,7 @@ def _fetch_board_jobs(
     """Fetches and parses one ATS board's public JSON/XML/RSS endpoint."""
     ats = board["ats"].lower()
     url = _build_board_url(board)
+    bulk_timeout = _bulk_transfer_timeout(timeout_sec)
 
     if ats == "workday":
         return _fetch_workday_paginated(
@@ -1454,8 +1513,10 @@ def _fetch_board_jobs(
         for tld in (primary_tld, alt_tld):
             cand_url = f"https://{slug}.jobs.personio.{tld}/xml"
             try:
-                resp = requests.get(cand_url, impersonate="chrome", timeout=timeout_sec)
-                _check_http_response(resp, cand_url)
+                resp = _request_with_retry(
+                    lambda cu=cand_url: requests.get(cu, impersonate="chrome", timeout=bulk_timeout),
+                    cand_url,
+                )
                 xml_text = getattr(resp, "text", None)
                 if not isinstance(xml_text, str):
                     raise ValueError(f"Expected XML text from {cand_url}")
@@ -1465,11 +1526,15 @@ def _fetch_board_jobs(
         raise last_exc or RuntimeError(f"Personio fetch failed for {slug}")
 
     if ats == "workable":
-        resp = requests.post(url, json={}, impersonate="chrome", timeout=timeout_sec)
+        resp = _request_with_retry(
+            lambda: requests.post(url, json={}, impersonate="chrome", timeout=bulk_timeout),
+            url,
+        )
     else:
-        resp = requests.get(url, impersonate="chrome", timeout=timeout_sec)
-
-    _check_http_response(resp, url)
+        resp = _request_with_retry(
+            lambda: requests.get(url, impersonate="chrome", timeout=bulk_timeout),
+            url,
+        )
 
     if ats == "teamtailor":
         raw_text = getattr(resp, "text", None)
