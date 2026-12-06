@@ -2079,6 +2079,112 @@ def sync_manual_boards(
     return {"inserted": inserted, "updated": updated, "unpinned": unpinned}
 
 
+def reconcile_manual_boards(
+    boards: Sequence[Mapping[str, Any]],
+    *,
+    blocked_boards: Sequence[Mapping[str, Any]] = (),
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, int]:
+    """
+    Syncs YAML manual boards into ats_boards, deletes removed source='manual' rows,
+    and disables/removes any rows matching blocked_boards.
+    """
+    stats = sync_manual_boards(boards, db_path=db_path)
+
+    normalized_keys: set[tuple[str, str, str]] = set()
+    for entry in boards:
+        raw_ats = entry.get("ats") if entry.get("ats") is not None else entry.get("ats_type")
+        ats_type = _normalize_board_ats(raw_ats)
+        slug = _normalize_board_slug(entry.get("slug"), ats_type=ats_type)
+        region = _normalize_board_region(entry.get("region"))
+        normalized_keys.add((ats_type, slug, region))
+
+    blocked_any_region: set[tuple[str, str]] = set()
+    blocked_with_region: set[tuple[str, str, str]] = set()
+    for item in blocked_boards or ():
+        raw_ats = item.get("ats") if item.get("ats") is not None else item.get("ats_type")
+        raw_slug = item.get("slug")
+        if not raw_ats or not raw_slug:
+            continue
+        b_ats = str(raw_ats).strip().lower()
+        b_slug = _normalize_board_slug(raw_slug, ats_type=b_ats)
+        raw_reg = item.get("region")
+        if raw_reg is not None and str(raw_reg).strip():
+            blocked_with_region.add((b_ats, b_slug, _normalize_board_region(raw_reg)))
+        else:
+            blocked_any_region.add((b_ats, b_slug))
+
+    now = utc_now_iso()
+    deleted = 0
+    blocked_disabled = 0
+
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            manual_rows = conn.execute(
+                "SELECT id, ats_type, slug, region FROM ats_boards WHERE source = 'manual'"
+            ).fetchall()
+            to_delete = [
+                int(r["id"])
+                for r in manual_rows
+                if (r["ats_type"], r["slug"], r["region"]) not in normalized_keys
+            ]
+            if to_delete:
+                placeholders = ", ".join("?" for _ in to_delete)
+                conn.execute(f"DELETE FROM ats_boards WHERE id IN ({placeholders})", to_delete)
+                deleted = len(to_delete)
+
+            if blocked_any_region or blocked_with_region:
+                all_rows = conn.execute(
+                    "SELECT id, ats_type, slug, region, source, enabled FROM ats_boards"
+                ).fetchall()
+                for row in all_rows:
+                    r_ats = (row["ats_type"] or "").strip().lower()
+                    r_slug = (row["slug"] or "").strip().lower()
+                    r_reg = (row["region"] or "global").strip().lower()
+                    is_blocked = (
+                        (r_ats, r_slug) in blocked_any_region
+                        or (r_ats, r_slug, r_reg) in blocked_with_region
+                    )
+                    if not is_blocked:
+                        continue
+                    if row["source"] == "manual":
+                        conn.execute("DELETE FROM ats_boards WHERE id = ?", (int(row["id"]),))
+                        deleted += 1
+                    elif int(row["enabled"] or 0) == 1:
+                        conn.execute(
+                            """
+                            UPDATE ats_boards
+                               SET enabled = 0,
+                                   user_disabled = 1,
+                                   updated_at = ?
+                             WHERE id = ?
+                            """,
+                            (now, int(row["id"])),
+                        )
+                        blocked_disabled += 1
+    finally:
+        conn.close()
+
+    return {
+        **stats,
+        "deleted": deleted,
+        "blocked_disabled": blocked_disabled,
+    }
+
+
+def delete_board(board_id: int, db_path: Path | str = DEFAULT_DB_PATH) -> bool:
+    """Deletes an ats_boards row by id. Returns True if a row was deleted."""
+    init_db(db_path)
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            cur = conn.execute("DELETE FROM ats_boards WHERE id = ?", (int(board_id),))
+            return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
 def upsert_discovered_board(
     ats_type: str,
     slug: str,

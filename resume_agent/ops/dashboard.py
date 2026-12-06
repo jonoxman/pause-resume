@@ -105,6 +105,20 @@ class BoardToggleRequest(BaseModel):
     enabled: Optional[bool] = None
 
 
+class BoardCreateRequest(BaseModel):
+    company: str
+    ats: str
+    slug: str
+    region: str = "global"
+    enabled: bool = True
+
+
+class BoardUnblockRequest(BaseModel):
+    ats: str
+    slug: str
+    region: Optional[str] = "global"
+
+
 class JobIntakeRequest(BaseModel):
     input_text: str
     profile: Optional[str] = None
@@ -1286,11 +1300,231 @@ def create_app(
             "spawned": spawn,
         }
 
+    def _load_sources_or_default() -> dict[str, Any]:
+        if resolved_sources_cfg.is_file():
+            return config_loader.load_sources(resolved_sources_cfg)
+        tpl_sources = PROJECT_ROOT / "templates" / "config" / "sources.example.yaml"
+        if tpl_sources.is_file():
+            return config_loader.load_sources(tpl_sources)
+        return config_loader.validate_sources_data({}, str(resolved_sources_cfg))
+
+    def _collect_env_status(sources_data: dict[str, Any]) -> dict[str, bool]:
+        env_vars: set[str] = set()
+
+        def _scan(node: Any) -> None:
+            if isinstance(node, dict):
+                for key, val in node.items():
+                    if isinstance(key, str) and key.endswith("_env") and isinstance(val, str):
+                        cleaned = val.strip()
+                        if cleaned:
+                            env_vars.add(cleaned)
+                    else:
+                        _scan(val)
+            elif isinstance(node, list):
+                for item in node:
+                    _scan(item)
+
+        _scan(sources_data.get("public_feeds"))
+        _scan(sources_data.get("api_aggregators"))
+        return {var: bool((os.environ.get(var) or "").strip()) for var in sorted(env_vars)}
+
+    def _validate_env_var_names(node: Any, path_label: str) -> None:
+        if isinstance(node, dict):
+            for key, val in node.items():
+                child_path = f"{path_label}.{key}"
+                if isinstance(key, str) and key.endswith("_env"):
+                    if val is not None and not isinstance(val, str):
+                        raise config_loader.ConfigValidationError(
+                            f"{child_path} must be an environment variable name string."
+                        )
+                    if isinstance(val, str) and val.strip():
+                        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", val.strip()):
+                            raise config_loader.ConfigValidationError(
+                                f"{child_path} must be a valid env var name matching ^[A-Za-z_][A-Za-z0-9_]*$, got {val!r}."
+                            )
+                else:
+                    _validate_env_var_names(val, child_path)
+        elif isinstance(node, list):
+            for idx, item in enumerate(node):
+                _validate_env_var_names(item, f"{path_label}[{idx}]")
+
+    @app.get("/api/sources")
+    def get_sources_endpoint() -> dict[str, Any]:
+        sources_data = _load_sources_or_default()
+        if resolved_db.exists():
+            db.sync_manual_boards(sources_data.get("ats_boards") or [], db_path=resolved_db)
+        return {
+            **sources_data,
+            "allowed_ats": list(config_loader.ALLOWED_DISCOVERY_ATS),
+            "env_status": _collect_env_status(sources_data),
+        }
+
+    @app.put("/api/sources")
+    def update_sources_endpoint(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        try:
+            _validate_env_var_names(payload, str(resolved_sources_cfg))
+            config_loader._reject_literal_secret_keys(payload, str(resolved_sources_cfg))
+            validated = config_loader.validate_sources_data(
+                payload,
+                str(resolved_sources_cfg),
+            )
+        except config_loader.ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        resolved_sources_cfg.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_sources_cfg,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        blocked_boards = (validated.get("board_harvesting") or {}).get("blocked_boards") or []
+        db.reconcile_manual_boards(
+            validated.get("ats_boards") or [],
+            blocked_boards=blocked_boards,
+            db_path=resolved_db,
+        )
+        return {
+            **get_sources_endpoint(),
+            "boards": db.fetch_all_boards(include_disabled=True, db_path=resolved_db),
+        }
+
+    @app.get("/api/settings")
+    def get_settings_endpoint() -> dict[str, Any]:
+        return {
+            "settings": _load_live_settings(),
+            "locked_safety": {
+                "browser.headless": False,
+                "safety.never_auto_submit": True,
+                "safety.block_linkedin_automation": True,
+                "dashboard.allowed_hosts": list(config_loader.ALLOWED_DASHBOARD_HOSTS),
+            },
+            "notices": {
+                "dashboard": "Host/port changes take effect on next dashboard restart.",
+                "scheduler": "Run setup_scheduler.bat --install after changing scheduler settings.",
+            },
+        }
+
+    @app.put("/api/settings")
+    def update_settings_endpoint(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        try:
+            validated = config_loader.validate_settings_data(
+                payload,
+                str(resolved_settings_cfg),
+            )
+        except config_loader.ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        if validated.get("safety", {}).get("block_linkedin_automation") is not True:
+            raise HTTPException(
+                status_code=422,
+                detail="safety.block_linkedin_automation must remain true.",
+            )
+
+        resolved_settings_cfg.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_settings_cfg,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        return get_settings_endpoint()
+
     @app.get("/api/boards")
     def list_boards() -> dict[str, Any]:
         return {
             "counts": db.get_board_counts(db_path=resolved_db),
             "items": db.fetch_all_boards(include_disabled=True, db_path=resolved_db),
+        }
+
+    @app.post("/api/boards")
+    def create_board_endpoint(body: BoardCreateRequest) -> dict[str, Any]:
+        sources_data = _load_sources_or_default()
+        ats_norm = (body.ats or "").strip().lower()
+        slug_raw = (body.slug or "").strip()
+        region_norm = (body.region or "global").strip().lower() or "global"
+        company_clean = (body.company or "").strip() or slug_raw
+        new_entry = {
+            "company": company_clean,
+            "ats": ats_norm,
+            "slug": slug_raw,
+            "region": region_norm,
+            "enabled": bool(body.enabled),
+        }
+
+        boards_list = list(sources_data.get("ats_boards") or [])
+        replaced = False
+        for idx, entry in enumerate(boards_list):
+            e_ats = str(entry.get("ats") or "").strip().lower()
+            e_slug = str(entry.get("slug") or "").strip().lower()
+            e_reg = str(entry.get("region") or "global").strip().lower()
+            if e_ats == ats_norm and e_slug == slug_raw.lower() and e_reg == region_norm:
+                boards_list[idx] = new_entry
+                replaced = True
+                break
+        if not replaced:
+            boards_list.append(new_entry)
+        sources_data["ats_boards"] = boards_list
+
+        try:
+            validated = config_loader.validate_sources_data(
+                sources_data,
+                str(resolved_sources_cfg),
+            )
+        except config_loader.ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        resolved_sources_cfg.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_sources_cfg,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        db.sync_manual_boards(validated.get("ats_boards") or [], db_path=resolved_db)
+        norm_slug = db._normalize_board_slug(slug_raw, ats_type=ats_norm)
+        created = db.get_board_by_key(ats_norm, norm_slug, region_norm, db_path=resolved_db)
+        if created is None:
+            raise HTTPException(status_code=500, detail="Board created in YAML but missing from DB.")
+        return created
+
+    @app.post("/api/boards/unblock")
+    def unblock_board_endpoint(body: BoardUnblockRequest) -> dict[str, Any]:
+        ats_norm = (body.ats or "").strip().lower()
+        slug_raw = (body.slug or "").strip()
+        if not ats_norm or not slug_raw:
+            raise HTTPException(status_code=422, detail="ats and slug must be non-empty.")
+        slug_norm = db._normalize_board_slug(slug_raw, ats_type=ats_norm)
+        reg_norm = (body.region or "").strip().lower() if body.region and body.region.strip() else None
+
+        sources_data = _load_sources_or_default()
+        harvesting = dict(sources_data.get("board_harvesting") or {})
+        blocked_list = list(harvesting.get("blocked_boards") or [])
+        filtered_blocked: list[dict[str, Any]] = []
+        for item in blocked_list:
+            b_ats = str(item.get("ats") or "").strip().lower()
+            b_slug = db._normalize_board_slug(item.get("slug") or "", ats_type=b_ats)
+            b_reg = str(item.get("region") or "").strip().lower() or None
+            if b_ats == ats_norm and b_slug == slug_norm:
+                if reg_norm is None or b_reg is None or b_reg == reg_norm:
+                    continue
+            filtered_blocked.append(item)
+        harvesting["blocked_boards"] = filtered_blocked
+        sources_data["board_harvesting"] = harvesting
+
+        try:
+            validated = config_loader.validate_sources_data(
+                sources_data,
+                str(resolved_sources_cfg),
+            )
+        except config_loader.ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        resolved_sources_cfg.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_sources_cfg,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        return {
+            "unblocked": True,
+            "ats": ats_norm,
+            "slug": slug_norm,
+            "region": reg_norm,
+            "blocked_boards": (validated.get("board_harvesting") or {}).get("blocked_boards") or [],
         }
 
     @app.post("/api/boards/{board_id}/toggle")
@@ -1312,11 +1546,134 @@ def create_app(
         if not ok:
             raise HTTPException(status_code=404, detail=f"Board {board_id} not found.")
 
+        if existing.get("source") == "manual" and resolved_sources_cfg.is_file():
+            sources_data = config_loader.load_sources(resolved_sources_cfg)
+            ex_ats = str(existing.get("ats_type") or "").strip().lower()
+            ex_slug = str(existing.get("slug") or "").strip().lower()
+            ex_reg = str(existing.get("region") or "global").strip().lower()
+            changed = False
+            for entry in sources_data.get("ats_boards") or []:
+                e_ats = str(entry.get("ats") or "").strip().lower()
+                e_slug = db._normalize_board_slug(entry.get("slug") or "", ats_type=e_ats)
+                e_reg = str(entry.get("region") or "global").strip().lower()
+                if e_ats == ex_ats and e_slug == ex_slug and e_reg == ex_reg:
+                    entry["enabled"] = target_enabled
+                    changed = True
+            if changed:
+                validated = config_loader.validate_sources_data(
+                    sources_data,
+                    str(resolved_sources_cfg),
+                )
+                resume_bank._atomic_write_text(
+                    resolved_sources_cfg,
+                    yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+                )
+
         refreshed = db.fetch_all_boards(include_disabled=True, db_path=resolved_db)
         updated = next((b for b in refreshed if int(b["id"]) == board_id), None)
         if updated is None:
             raise HTTPException(status_code=404, detail=f"Board {board_id} not found.")
         return updated
+
+    @app.delete("/api/boards/{board_id}")
+    def delete_board_endpoint(board_id: int) -> dict[str, Any]:
+        boards = db.fetch_all_boards(include_disabled=True, db_path=resolved_db)
+        existing = next((b for b in boards if int(b["id"]) == board_id), None)
+        if existing is None:
+            raise HTTPException(status_code=404, detail=f"Board {board_id} not found.")
+
+        if existing.get("source") == "manual" and resolved_sources_cfg.is_file():
+            sources_data = config_loader.load_sources(resolved_sources_cfg)
+            ex_ats = str(existing.get("ats_type") or "").strip().lower()
+            ex_slug = str(existing.get("slug") or "").strip().lower()
+            ex_reg = str(existing.get("region") or "global").strip().lower()
+            sources_data["ats_boards"] = [
+                entry
+                for entry in (sources_data.get("ats_boards") or [])
+                if not (
+                    str(entry.get("ats") or "").strip().lower() == ex_ats
+                    and db._normalize_board_slug(entry.get("slug") or "", ats_type=ex_ats) == ex_slug
+                    and str(entry.get("region") or "global").strip().lower() == ex_reg
+                )
+            ]
+            validated = config_loader.validate_sources_data(
+                sources_data,
+                str(resolved_sources_cfg),
+            )
+            resume_bank._atomic_write_text(
+                resolved_sources_cfg,
+                yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+            )
+
+        db.delete_board(board_id, db_path=resolved_db)
+        return {"deleted": True, "id": board_id}
+
+    @app.post("/api/boards/{board_id}/block")
+    def block_board_endpoint(board_id: int) -> dict[str, Any]:
+        boards = db.fetch_all_boards(include_disabled=True, db_path=resolved_db)
+        existing = next((b for b in boards if int(b["id"]) == board_id), None)
+        if existing is None:
+            raise HTTPException(status_code=404, detail=f"Board {board_id} not found.")
+
+        ex_ats = str(existing.get("ats_type") or "").strip().lower()
+        ex_slug = str(existing.get("slug") or "").strip().lower()
+        ex_reg = str(existing.get("region") or "global").strip().lower()
+
+        sources_data = _load_sources_or_default()
+        sources_data["ats_boards"] = [
+            entry
+            for entry in (sources_data.get("ats_boards") or [])
+            if not (
+                str(entry.get("ats") or "").strip().lower() == ex_ats
+                and db._normalize_board_slug(entry.get("slug") or "", ats_type=ex_ats) == ex_slug
+                and str(entry.get("region") or "global").strip().lower() == ex_reg
+            )
+        ]
+        harvesting = dict(sources_data.get("board_harvesting") or {})
+        blocked_list = list(harvesting.get("blocked_boards") or [])
+        already_blocked = any(
+            str(b.get("ats") or "").strip().lower() == ex_ats
+            and db._normalize_board_slug(b.get("slug") or "", ats_type=ex_ats) == ex_slug
+            and (str(b.get("region") or "").strip().lower() or ex_reg) == ex_reg
+            for b in blocked_list
+        )
+        if not already_blocked:
+            blocked_list.append(
+                {
+                    "ats": ex_ats,
+                    "slug": ex_slug,
+                    "region": ex_reg,
+                    "reason": "Blocked via dashboard",
+                }
+            )
+        harvesting["blocked_boards"] = blocked_list
+        sources_data["board_harvesting"] = harvesting
+
+        try:
+            validated = config_loader.validate_sources_data(
+                sources_data,
+                str(resolved_sources_cfg),
+            )
+        except config_loader.ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        resolved_sources_cfg.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_sources_cfg,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        db.reconcile_manual_boards(
+            validated.get("ats_boards") or [],
+            blocked_boards=(validated.get("board_harvesting") or {}).get("blocked_boards") or [],
+            db_path=resolved_db,
+        )
+        return {
+            "blocked": True,
+            "id": board_id,
+            "ats": ex_ats,
+            "slug": ex_slug,
+            "region": ex_reg,
+        }
 
     def _reset_jobs_for_bank_change(note: str) -> dict[str, int]:
         return db.reset_unsubmitted_jobs_for_reprocessing(
