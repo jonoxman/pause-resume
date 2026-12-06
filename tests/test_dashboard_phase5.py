@@ -56,6 +56,10 @@ def _seed_phase5_fixture(tmp_path: Path) -> dict[str, Any]:
 
     apply_cfg_path = _write_test_apply_config(tmp_path / "apply.yaml")
     ops_cfg_path = _write_test_operations_config(tmp_path / "operations.yaml")
+    filters_cfg_path = tmp_path / "filters.yaml"
+    filters_tpl = Path("templates/config/filters.example.yaml")
+    if filters_tpl.is_file():
+        filters_cfg_path.write_text(filters_tpl.read_text(encoding="utf-8"), encoding="utf-8")
 
     db.init_db(db_path)
 
@@ -122,6 +126,7 @@ def _seed_phase5_fixture(tmp_path: Path) -> dict[str, Any]:
         "backup_dir": backup_dir,
         "apply_cfg_path": apply_cfg_path,
         "ops_cfg_path": ops_cfg_path,
+        "filters_cfg_path": filters_cfg_path,
         "job1_id": job1_id,
         "job2_id": job2_id,
         "job3_id": job3_id,
@@ -133,6 +138,7 @@ def _make_client(fx: dict[str, Any], tmp_path: Path) -> TestClient:
         db_path=fx["db_path"],
         apply_config_path=fx["apply_cfg_path"],
         operations_path=fx["ops_cfg_path"],
+        filters_path=fx.get("filters_cfg_path"),
         tailored_dir=fx["tailored_dir"],
         csv_path=fx["csv_path"],
         digest_dir=fx["digest_dir"],
@@ -306,10 +312,14 @@ def test_phase5_analytics_and_attention_endpoint(tmp_path: Path):
     assert "greenhouse" in data["by_ats"]
     assert "ats" in data["by_source"]
     assert data["fit_score_buckets"]["8-10"]["offer"] == 1
+    assert "attention" not in data
 
-    attention = data["attention"]
+    attention = db.get_attention_items(
+        stale_review_days=7,
+        followup_after_days=10,
+        db_path=fx["db_path"],
+    )
     assert [j["id"] for j in attention["expiring_tailored"]] == [fx["job2_id"]]
-    assert attention["expiring_tailored"][0]["has_pdf"] is False
     assert [j["id"] for j in attention["followups_due"]] == [job4_id]
     assert attention["pending_unanswered"] == 1
 
@@ -416,46 +426,51 @@ def test_phase5_company_overrides_endpoints(tmp_path: Path):
     filters_template = Path("templates/config/filters.example.yaml")
     filters_before = filters_template.read_text(encoding="utf-8")
 
-    # Add preferred & blocked overrides
+    # Legacy /api/company-overrides endpoints are retired
+    assert client.get("/api/company-overrides").status_code == 404
+    assert client.post("/api/company-overrides", json={"company": "Acme Corp", "rule": "preferred"}).status_code == 404
+
+    # Add preferred & blocked rules to active filter preset
     r_pref = client.post(
-        "/api/company-overrides",
-        json={"company": "Acme Corp", "rule": "preferred", "reason": "Top choice"},
+        "/api/filters/company-rule",
+        json={"company": "Acme Corp", "rule": "preferred"},
     )
     assert r_pref.status_code == 200
-    assert r_pref.json()["rule"] == "preferred"
+    assert "Acme Corp" in r_pref.json()["preferred_companies"]
 
     r_blk = client.post(
-        "/api/company-overrides",
-        json={"company": "Spam Recruiter LLC", "rule": "blocked", "reason": "No cold agencies"},
+        "/api/filters/company-rule",
+        json={"company": "Spam Recruiter LLC", "rule": "blocked"},
     )
     assert r_blk.status_code == 200
-    assert r_blk.json()["rule"] == "blocked"
+    assert "Spam Recruiter LLC" in r_blk.json()["blocked_companies"]
+
+    # Switch preferred -> blocked moves company across lists (case-insensitive dedupe)
+    r_move = client.post(
+        "/api/filters/company-rule",
+        json={"company": "acme corp", "rule": "blocked"},
+    )
+    assert r_move.status_code == 200
+    assert all(c.lower() != "acme corp" for c in r_move.json()["preferred_companies"])
+    assert "acme corp" in r_move.json()["blocked_companies"]
 
     # Invalid rule or empty company -> 422
     assert client.post(
-        "/api/company-overrides",
+        "/api/filters/company-rule",
         json={"company": "", "rule": "preferred"},
     ).status_code == 422
     assert client.post(
-        "/api/company-overrides",
+        "/api/filters/company-rule",
         json={"company": "Test Co", "rule": "ignore"},
     ).status_code == 422
 
-    # List & filter
-    r_all = client.get("/api/company-overrides")
-    assert r_all.status_code == 200
-    assert r_all.json()["total"] == 2
-
-    r_only_pref = client.get("/api/company-overrides?rule=preferred")
-    assert r_only_pref.status_code == 200
-    assert r_only_pref.json()["total"] == 1
-    assert r_only_pref.json()["items"][0]["company_display"] == "Acme Corp"
-
-    # Delete
-    r_del = client.delete("/api/company-overrides/Acme%20Corp")
-    assert r_del.status_code == 200
-    assert r_del.json()["deleted"] is True
-    assert client.delete("/api/company-overrides/Acme%20Corp").status_code == 404
+    # Remove rule
+    r_none = client.post(
+        "/api/filters/company-rule",
+        json={"company": "Acme Corp", "rule": "none"},
+    )
+    assert r_none.status_code == 200
+    assert all(c.lower() != "acme corp" for c in r_none.json()["blocked_companies"])
 
     assert filters_template.read_text(encoding="utf-8") == filters_before
 
@@ -646,7 +661,8 @@ def test_phase5_non_terminal_followup_appears_in_analytics_and_clears_on_termina
 
     r_an1 = client.get("/api/analytics")
     assert r_an1.status_code == 200
-    due_ids_1 = [j["id"] for j in r_an1.json()["attention"]["followups_due"]]
+    assert "attention" not in r_an1.json()
+    due_ids_1 = [j["id"] for j in db.get_attention_items(db_path=fx["db_path"])["followups_due"]]
     assert fx["job1_id"] in due_ids_1
 
     # Moving the same job to a terminal status excludes it from Follow-Ups Due even if follow_up_at remains set
@@ -656,8 +672,7 @@ def test_phase5_non_terminal_followup_appears_in_analytics_and_clears_on_termina
             json={"status": term_status},
         )
         assert r_term.status_code == 200
-        r_an_term = client.get("/api/analytics")
-        due_ids_term = [j["id"] for j in r_an_term.json()["attention"]["followups_due"]]
+        due_ids_term = [j["id"] for j in db.get_attention_items(db_path=fx["db_path"])["followups_due"]]
         assert fx["job1_id"] not in due_ids_term
 
 

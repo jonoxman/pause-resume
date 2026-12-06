@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -10,6 +12,7 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 from urllib.parse import urlsplit
 
+import yaml
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -81,14 +84,21 @@ class AnswerVaultUpdateRequest(BaseModel):
     source: str = "human"
 
 
-class CompanyOverrideRequest(BaseModel):
-    company: str
-    rule: str
-    reason: Optional[str] = None
-
-
 class DraftAnswersRequest(BaseModel):
     force: bool = False
+
+
+class TailorJobRequest(BaseModel):
+    confirm_submitted: bool = False
+
+
+class FilterCompanyRuleRequest(BaseModel):
+    company: str
+    rule: str
+
+
+class RefilterJobsRequest(BaseModel):
+    profile: Optional[str] = None
 
 
 class LaunchApplyRequest(BaseModel):
@@ -97,6 +107,20 @@ class LaunchApplyRequest(BaseModel):
 
 class BoardToggleRequest(BaseModel):
     enabled: Optional[bool] = None
+
+
+class BoardCreateRequest(BaseModel):
+    company: str
+    ats: str
+    slug: str
+    region: str = "global"
+    enabled: bool = True
+
+
+class BoardUnblockRequest(BaseModel):
+    ats: str
+    slug: str
+    region: Optional[str] = "global"
 
 
 class JobIntakeRequest(BaseModel):
@@ -436,9 +460,11 @@ def _compile_preview_pdf(
 def create_app(
     *,
     db_path: Path | str = db.DEFAULT_DB_PATH,
+    settings_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
     profile_path: Optional[Path | str] = None,
     filters_path: Optional[Path | str] = None,
+    sources_path: Optional[Path | str] = None,
     resume_bank_dir: Optional[Path | str] = None,
     tailored_dir: Path | str = PROJECT_ROOT / "tailored_resumes",
     queue_dir: Path | str | None = None,
@@ -453,6 +479,11 @@ def create_app(
 ) -> FastAPI:
     """Creates the FastAPI dashboard application bound to isolated paths/dependencies."""
     resolved_db = Path(db_path)
+    resolved_settings_cfg = (
+        Path(settings_path)
+        if settings_path is not None
+        else config_loader.get_default_settings_path()
+    )
     resolved_apply_cfg = (
         Path(apply_config_path)
         if apply_config_path is not None
@@ -467,6 +498,11 @@ def create_app(
         Path(filters_path)
         if filters_path is not None
         else config_loader.get_default_filters_path()
+    )
+    resolved_sources_cfg = (
+        Path(sources_path)
+        if sources_path is not None
+        else config_loader.get_default_sources_path()
     )
     resolved_bank_dir = (
         Path(resume_bank_dir).resolve()
@@ -483,22 +519,28 @@ def create_app(
         Path(csv_path) if csv_path is not None else db._resolve_summary_csv_path(resolved_db)
     )
 
-    ops_cfg = config_loader.load_operations_config(operations_path, missing_ok=True)
-    resolved_digest_dir = _resolve_dir_against_root(
-        digest_dir if digest_dir is not None else ops_cfg["pipeline"]["digest_dir"],
-        resolved_project_root,
+    def _load_live_settings() -> dict[str, Any]:
+        if settings_path is not None:
+            return config_loader.load_settings(resolved_settings_cfg, missing_ok=True)
+        if apply_config_path is not None or operations_path is not None:
+            merged: dict[str, Any] = {}
+            if apply_config_path is not None and Path(apply_config_path).exists():
+                merged.update(config_loader._load_yaml_file(Path(apply_config_path)))
+            if operations_path is not None and Path(operations_path).exists():
+                merged.update(config_loader._load_yaml_file(Path(operations_path)))
+            return config_loader.validate_settings_data(merged, str(resolved_settings_cfg))
+        return config_loader.load_settings(None, missing_ok=True)
+
+    resolved_digest_dir_override = (
+        _resolve_dir_against_root(digest_dir, resolved_project_root)
+        if digest_dir is not None
+        else None
     )
-    resolved_backup_dir = _resolve_dir_against_root(
-        backup_dir if backup_dir is not None else ops_cfg["maintenance"]["backup_dir"],
-        resolved_project_root,
+    resolved_backup_dir_override = (
+        _resolve_dir_against_root(backup_dir, resolved_project_root)
+        if backup_dir is not None
+        else None
     )
-    resolved_lock_path = _resolve_dir_against_root(
-        ops_cfg["pipeline"]["lockfile_path"],
-        resolved_project_root,
-    )
-    stale_review_days = int(ops_cfg["lifecycle"]["stale_review_days"])
-    followup_after_days = int(ops_cfg["lifecycle"]["followup_after_days"])
-    backup_keep_count = int(ops_cfg["maintenance"]["backup_keep_count"])
 
     app = FastAPI(title="Resume & Apply Review Dashboard")
 
@@ -646,18 +688,7 @@ def create_app(
 
     @app.get("/api/analytics")
     def get_analytics_endpoint() -> dict[str, Any]:
-        analytics = db.get_funnel_analytics(db_path=resolved_db)
-        attention = db.get_attention_items(
-            stale_review_days=stale_review_days,
-            followup_after_days=followup_after_days,
-            db_path=resolved_db,
-        )
-        for bucket_key in ("expiring_tailored", "followups_due"):
-            for item in attention.get(bucket_key, []):
-                item["has_pdf"] = _has_valid_pdf(
-                    item, resolved_project_root, resolved_tailored_dir
-                )
-        return {**analytics, "attention": attention}
+        return db.get_funnel_analytics(db_path=resolved_db)
 
     @app.get("/api/answer-vault")
     def list_answer_vault(
@@ -751,35 +782,195 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Answer {answer_id} not found.")
         return {"deleted": True, "id": answer_id}
 
-    @app.get("/api/company-overrides")
-    def list_company_overrides_endpoint(rule: Optional[str] = None) -> dict[str, Any]:
-        clean_rule = rule.strip().lower() if rule and rule.strip() else None
-        try:
-            items = db.list_company_overrides(rule=clean_rule, db_path=resolved_db)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"items": items, "total": len(items)}
+    @app.get("/api/profile")
+    def get_profile_endpoint() -> dict[str, Any]:
+        inherited: dict[str, Any] = {}
+        if (resolved_bank_dir / "bank.yaml").is_file():
+            try:
+                bank = resume_bank.load_resume_bank(resolved_bank_dir, validate_latex=False)
+                inherited = resume_bank.bank_to_profile_sync_dict(bank)
+            except (FileNotFoundError, OSError, resume_bank.ResumeBankValidationError):
+                inherited = {}
 
-    @app.post("/api/company-overrides")
-    def upsert_company_override_endpoint(body: CompanyOverrideRequest) -> dict[str, Any]:
-        try:
-            return db.upsert_company_override(
-                body.company,
-                body.rule,
-                reason=body.reason,
-                db_path=resolved_db,
+        if resolved_profile.is_file():
+            raw = config_loader.load_raw_profile(resolved_profile)
+            effective = config_loader.load_profile(
+                resolved_profile,
+                resume_bank_dir=resolved_bank_dir,
             )
-        except ValueError as exc:
+        else:
+            tpl_profile = PROJECT_ROOT / "templates" / "config" / "profile.example.yaml"
+            raw = (
+                config_loader.load_raw_profile(tpl_profile)
+                if tpl_profile.is_file()
+                else config_loader.validate_profile_data({}, str(resolved_profile))
+            )
+            effective = (
+                config_loader._merge_profile_with_resume_bank(raw, inherited)
+                if inherited
+                else dict(raw)
+            )
+        return {
+            "profile": raw,
+            "inherited": inherited,
+            "effective": effective,
+        }
+
+    @app.put("/api/profile")
+    def update_profile_endpoint(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        cleaned_payload = {k: v for k, v in payload.items() if k != "preferences"}
+        try:
+            validated = config_loader.validate_profile_data(
+                cleaned_payload,
+                str(resolved_profile),
+            )
+        except config_loader.ConfigValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    @app.delete("/api/company-overrides/{company}")
-    def delete_company_override_endpoint(company: str) -> dict[str, Any]:
-        if not company or not company.strip():
-            raise HTTPException(status_code=422, detail="Company name must not be empty.")
-        deleted = db.delete_company_override(company, db_path=resolved_db)
-        if not deleted:
-            raise HTTPException(status_code=404, detail=f"Company override '{company}' not found.")
-        return {"deleted": True, "company": company}
+        resolved_profile.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_profile,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        return get_profile_endpoint()
+
+    def _load_filters_or_default() -> dict[str, Any]:
+        if resolved_filters_cfg.is_file():
+            return config_loader.load_filters(resolved_filters_cfg)
+        tpl_filters = PROJECT_ROOT / "templates" / "config" / "filters.example.yaml"
+        if tpl_filters.is_file():
+            return config_loader.load_filters(tpl_filters)
+        return config_loader.validate_filters_data(
+            {"active_profile": "default", "profiles": {"default": {}}},
+            str(resolved_filters_cfg),
+        )
+
+    @app.get("/api/filters")
+    def get_filters_endpoint() -> dict[str, Any]:
+        filters_data = _load_filters_or_default()
+        default_resume_skills: list[str] = []
+        if (resolved_bank_dir / "bank.yaml").is_file():
+            try:
+                bank = resume_bank.load_resume_bank(resolved_bank_dir, validate_latex=False)
+                default_resume_skills = list(
+                    resume_bank.bank_to_profile_sync_dict(bank).get("skills") or []
+                )
+            except (FileNotFoundError, OSError, resume_bank.ResumeBankValidationError):
+                default_resume_skills = []
+        return {
+            "active_profile": filters_data["active_profile"],
+            "profiles": filters_data["profiles"],
+            "default_resume_skills": default_resume_skills,
+        }
+
+    @app.put("/api/filters")
+    def update_filters_endpoint(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        try:
+            validated = config_loader.validate_filters_data(
+                payload,
+                str(resolved_filters_cfg),
+            )
+        except config_loader.ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        resolved_filters_cfg.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_filters_cfg,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        return get_filters_endpoint()
+
+    @app.post("/api/filters/company-rule")
+    def set_filter_company_rule_endpoint(body: FilterCompanyRuleRequest) -> dict[str, Any]:
+        company = (body.company or "").strip()
+        if not company:
+            raise HTTPException(status_code=422, detail="company must be non-empty.")
+        rule = (body.rule or "").strip().lower()
+        if rule not in {"preferred", "blocked", "none"}:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid rule '{body.rule}'. Allowed: ['preferred', 'blocked', 'none'].",
+            )
+
+        filters_data = _load_filters_or_default()
+        active = filters_data["active_profile"]
+        prof = filters_data["profiles"][active]
+        norm_target = company.casefold()
+        preferred = [
+            c
+            for c in (prof.get("preferred_companies") or [])
+            if str(c).strip().casefold() != norm_target
+        ]
+        blocked = [
+            c
+            for c in (prof.get("blocked_companies") or [])
+            if str(c).strip().casefold() != norm_target
+        ]
+        if rule == "preferred":
+            preferred.append(company)
+        elif rule == "blocked":
+            blocked.append(company)
+        prof["preferred_companies"] = preferred
+        prof["blocked_companies"] = blocked
+
+        try:
+            validated = config_loader.validate_filters_data(
+                filters_data,
+                str(resolved_filters_cfg),
+            )
+        except config_loader.ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        resolved_filters_cfg.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_filters_cfg,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        updated_prof = validated["profiles"][active]
+        return {
+            "active_profile": active,
+            "company": company,
+            "rule": rule,
+            "preferred_companies": updated_prof["preferred_companies"],
+            "blocked_companies": updated_prof["blocked_companies"],
+        }
+
+    @app.post("/api/jobs/refilter")
+    def refilter_jobs_endpoint(
+        body: Optional[RefilterJobsRequest] = Body(default=None),
+    ) -> dict[str, Any]:
+        from resume_agent.discovery import prefilter, prep_queue
+
+        profile_override = (
+            body.profile.strip() if body and body.profile and body.profile.strip() else None
+        )
+        try:
+            stats = prefilter.run_prefilter(
+                db_path=resolved_db,
+                filters_path=resolved_filters_cfg,
+                profile_override=profile_override,
+                recheck=True,
+                resume_bank_dir=resolved_bank_dir,
+                profile_path=resolved_profile,
+                settings_path=resolved_settings_cfg if settings_path is not None else None,
+            )
+            staged = prep_queue.stage_passed_jobs(
+                db_path=resolved_db,
+                queue_dir=resolved_queue_dir,
+                filters_path=resolved_filters_cfg,
+                profile_override=profile_override,
+            )
+            db.export_summary_csv(csv_path=resolved_csv_path, db_path=resolved_db)
+        except (config_loader.ConfigValidationError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        return {
+            "evaluated": int(stats.get("evaluated", 0)),
+            "passed": int(stats.get("passed", 0)),
+            "rejected": int(stats.get("rejected", 0)),
+            "unchanged": int(stats.get("unchanged", 0)),
+            "staged": int(staged),
+        }
 
     @app.get("/api/ops/runs")
     def list_ops_runs(limit: int = Query(default=20, ge=1, le=200)) -> dict[str, Any]:
@@ -788,19 +979,45 @@ def create_app(
 
     @app.get("/api/ops/digest/latest")
     def get_latest_digest(file: Optional[str] = None) -> dict[str, Any]:
-        return _read_jailed_digest(resolved_digest_dir, requested_file=file)
+        target_digest_dir = (
+            resolved_digest_dir_override
+            if resolved_digest_dir_override is not None
+            else _resolve_dir_against_root(
+                _load_live_settings()["pipeline"]["digest_dir"],
+                resolved_project_root,
+            )
+        )
+        return _read_jailed_digest(target_digest_dir, requested_file=file)
 
     @app.get("/api/ops/digest/{filename:path}")
     def get_named_digest(filename: str) -> dict[str, Any]:
-        return _read_jailed_digest(resolved_digest_dir, requested_file=filename)
+        target_digest_dir = (
+            resolved_digest_dir_override
+            if resolved_digest_dir_override is not None
+            else _resolve_dir_against_root(
+                _load_live_settings()["pipeline"]["digest_dir"],
+                resolved_project_root,
+            )
+        )
+        return _read_jailed_digest(target_digest_dir, requested_file=filename)
 
     @app.post("/api/ops/backup")
     def run_ops_backup() -> dict[str, Any]:
+        live_cfg = _load_live_settings()
+        target_backup_dir = (
+            resolved_backup_dir_override
+            if resolved_backup_dir_override is not None
+            else _resolve_dir_against_root(
+                live_cfg["maintenance"]["backup_dir"],
+                resolved_project_root,
+            )
+        )
+        keep_count = int(live_cfg["maintenance"]["backup_keep_count"])
         try:
             backup_path = ops_utils.backup_database(
                 resolved_db,
-                resolved_backup_dir,
-                keep_count=backup_keep_count,
+                target_backup_dir,
+                keep_count=keep_count,
             )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -811,7 +1028,12 @@ def create_app(
 
     @app.post("/api/ops/run-daily")
     def run_ops_daily() -> dict[str, Any]:
-        lock = ops_utils.PipelineLock(resolved_lock_path)
+        live_cfg = _load_live_settings()
+        target_lock_path = _resolve_dir_against_root(
+            live_cfg["pipeline"]["lockfile_path"],
+            resolved_project_root,
+        )
+        lock = ops_utils.PipelineLock(target_lock_path)
         try:
             lock.acquire()
         except ops_utils.PipelineAlreadyRunningError as exc:
@@ -839,8 +1061,9 @@ def create_app(
 
         summary = maintenance.run_maintenance(
             db_path=resolved_db,
+            settings_path=resolved_settings_cfg if settings_path is not None else None,
             operations_path=operations_path,
-            apply_config_path=resolved_apply_cfg,
+            apply_config_path=resolved_apply_cfg if apply_config_path is not None else None,
         )
         links = summary.get("links") or {}
         ghosted = summary.get("ghosted") or {}
@@ -938,6 +1161,85 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/api/jobs/{job_id}/tailor")
+    def tailor_single_job_endpoint(
+        job_id: int,
+        body: Optional[TailorJobRequest] = Body(default=None),
+    ) -> dict[str, Any]:
+        job = db.get_job(job_id, db_path=resolved_db)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found.")
+
+        confirm_submitted = bool(body.confirm_submitted) if body is not None else False
+        submitted_statuses = {
+            "SUBMITTED",
+            "SCREENING",
+            "INTERVIEWING",
+            "OFFER",
+            "REJECTED",
+            "GHOSTED",
+        }
+        if not confirm_submitted and (
+            bool((job.get("applied_at") or "").strip())
+            or str(job.get("status") or "").upper() in submitted_statuses
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": (
+                        f"Job #{job_id} is already marked as {job.get('status')}. "
+                        "Confirm regeneration to reset status to TAILORED."
+                    ),
+                    "requires_confirmation": True,
+                    "current_status": job.get("status"),
+                },
+            )
+
+        from resume_agent.apply.llm_client import LLMClientError
+        from resume_agent.tailoring import run_agent
+
+        compile_fn = (
+            (
+                lambda tex: build_resume.compile_tex_source(
+                    tex,
+                    work_dir_parent=resolved_tailored_dir,
+                    pdflatex_exe=pdflatex_exe,
+                )
+            )
+            if pdflatex_exe is not None
+            else None
+        )
+        submitted_exc_cls = getattr(run_agent, "SubmittedJobConfirmationError", None)
+        try:
+            run_agent.tailor_single_job(
+                job_id,
+                db_path=resolved_db,
+                resume_bank_dir=resolved_bank_dir,
+                output_dir=resolved_tailored_dir,
+                settings_path=resolved_settings_cfg if settings_path is not None else None,
+                filters_path=resolved_filters_cfg,
+                profile_path=resolved_profile,
+                confirm_submitted=True,
+                tailor_llm_client=llm_client,
+                compile_fn=compile_fn,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            if submitted_exc_cls is not None and isinstance(exc, submitted_exc_cls):
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            if isinstance(exc, (LLMClientError, ValueError, RuntimeError)):
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            raise
+
+        detail = db.get_job_detail(job_id, db_path=resolved_db)
+        if detail is None:
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found.")
+        detail["has_pdf"] = _has_valid_pdf(
+            detail, resolved_project_root, resolved_tailored_dir
+        )
+        return detail
+
     @app.post("/api/jobs/{job_id}/draft-answers")
     def draft_job_answers(
         job_id: int,
@@ -950,13 +1252,15 @@ def create_app(
         from resume_agent.apply import answer_drafter
 
         force = bool(body.force) if body is not None else False
+        _load_live_settings()
         draft_result = answer_drafter.draft_for_job(
             job_id,
             force=force,
             llm_client=llm_client,
             db_path=resolved_db,
             profile_path=resolved_profile,
-            apply_config_path=resolved_apply_cfg,
+            settings_path=resolved_settings_cfg if settings_path is not None else None,
+            apply_config_path=resolved_apply_cfg if apply_config_path is not None else None,
             project_root=resolved_project_root,
         )
         answers = db.list_answers_for_job(job_id, db_path=resolved_db)
@@ -976,7 +1280,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found.")
 
         jid = int(job["id"])
-        apply_cfg = config_loader.load_apply_config(resolved_apply_cfg)
+        apply_cfg = _load_live_settings()
         enable_custom_ai = _should_enable_custom_ai(job, apply_cfg)
 
         bat_path = resolved_project_root / "apply_batch.bat"
@@ -1000,11 +1304,231 @@ def create_app(
             "spawned": spawn,
         }
 
+    def _load_sources_or_default() -> dict[str, Any]:
+        if resolved_sources_cfg.is_file():
+            return config_loader.load_sources(resolved_sources_cfg)
+        tpl_sources = PROJECT_ROOT / "templates" / "config" / "sources.example.yaml"
+        if tpl_sources.is_file():
+            return config_loader.load_sources(tpl_sources)
+        return config_loader.validate_sources_data({}, str(resolved_sources_cfg))
+
+    def _collect_env_status(sources_data: dict[str, Any]) -> dict[str, bool]:
+        env_vars: set[str] = set()
+
+        def _scan(node: Any) -> None:
+            if isinstance(node, dict):
+                for key, val in node.items():
+                    if isinstance(key, str) and key.endswith("_env") and isinstance(val, str):
+                        cleaned = val.strip()
+                        if cleaned:
+                            env_vars.add(cleaned)
+                    else:
+                        _scan(val)
+            elif isinstance(node, list):
+                for item in node:
+                    _scan(item)
+
+        _scan(sources_data.get("public_feeds"))
+        _scan(sources_data.get("api_aggregators"))
+        return {var: bool((os.environ.get(var) or "").strip()) for var in sorted(env_vars)}
+
+    def _validate_env_var_names(node: Any, path_label: str) -> None:
+        if isinstance(node, dict):
+            for key, val in node.items():
+                child_path = f"{path_label}.{key}"
+                if isinstance(key, str) and key.endswith("_env"):
+                    if val is not None and not isinstance(val, str):
+                        raise config_loader.ConfigValidationError(
+                            f"{child_path} must be an environment variable name string."
+                        )
+                    if isinstance(val, str) and val.strip():
+                        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", val.strip()):
+                            raise config_loader.ConfigValidationError(
+                                f"{child_path} must be a valid env var name matching ^[A-Za-z_][A-Za-z0-9_]*$, got {val!r}."
+                            )
+                else:
+                    _validate_env_var_names(val, child_path)
+        elif isinstance(node, list):
+            for idx, item in enumerate(node):
+                _validate_env_var_names(item, f"{path_label}[{idx}]")
+
+    @app.get("/api/sources")
+    def get_sources_endpoint() -> dict[str, Any]:
+        sources_data = _load_sources_or_default()
+        if resolved_db.exists():
+            db.sync_manual_boards(sources_data.get("ats_boards") or [], db_path=resolved_db)
+        return {
+            **sources_data,
+            "allowed_ats": list(config_loader.ALLOWED_DISCOVERY_ATS),
+            "env_status": _collect_env_status(sources_data),
+        }
+
+    @app.put("/api/sources")
+    def update_sources_endpoint(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        try:
+            _validate_env_var_names(payload, str(resolved_sources_cfg))
+            config_loader._reject_literal_secret_keys(payload, str(resolved_sources_cfg))
+            validated = config_loader.validate_sources_data(
+                payload,
+                str(resolved_sources_cfg),
+            )
+        except config_loader.ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        resolved_sources_cfg.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_sources_cfg,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        blocked_boards = (validated.get("board_harvesting") or {}).get("blocked_boards") or []
+        db.reconcile_manual_boards(
+            validated.get("ats_boards") or [],
+            blocked_boards=blocked_boards,
+            db_path=resolved_db,
+        )
+        return {
+            **get_sources_endpoint(),
+            "boards": db.fetch_all_boards(include_disabled=True, db_path=resolved_db),
+        }
+
+    @app.get("/api/settings")
+    def get_settings_endpoint() -> dict[str, Any]:
+        return {
+            "settings": _load_live_settings(),
+            "locked_safety": {
+                "browser.headless": False,
+                "safety.never_auto_submit": True,
+                "safety.block_linkedin_automation": True,
+                "dashboard.allowed_hosts": list(config_loader.ALLOWED_DASHBOARD_HOSTS),
+            },
+            "notices": {
+                "dashboard": "Host/port changes take effect on next dashboard restart.",
+                "scheduler": "Run setup_scheduler.bat --install after changing scheduler settings.",
+            },
+        }
+
+    @app.put("/api/settings")
+    def update_settings_endpoint(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        try:
+            validated = config_loader.validate_settings_data(
+                payload,
+                str(resolved_settings_cfg),
+            )
+        except config_loader.ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        if validated.get("safety", {}).get("block_linkedin_automation") is not True:
+            raise HTTPException(
+                status_code=422,
+                detail="safety.block_linkedin_automation must remain true.",
+            )
+
+        resolved_settings_cfg.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_settings_cfg,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        return get_settings_endpoint()
+
     @app.get("/api/boards")
     def list_boards() -> dict[str, Any]:
         return {
             "counts": db.get_board_counts(db_path=resolved_db),
             "items": db.fetch_all_boards(include_disabled=True, db_path=resolved_db),
+        }
+
+    @app.post("/api/boards")
+    def create_board_endpoint(body: BoardCreateRequest) -> dict[str, Any]:
+        sources_data = _load_sources_or_default()
+        ats_norm = (body.ats or "").strip().lower()
+        slug_raw = (body.slug or "").strip()
+        region_norm = (body.region or "global").strip().lower() or "global"
+        company_clean = (body.company or "").strip() or slug_raw
+        new_entry = {
+            "company": company_clean,
+            "ats": ats_norm,
+            "slug": slug_raw,
+            "region": region_norm,
+            "enabled": bool(body.enabled),
+        }
+
+        boards_list = list(sources_data.get("ats_boards") or [])
+        replaced = False
+        for idx, entry in enumerate(boards_list):
+            e_ats = str(entry.get("ats") or "").strip().lower()
+            e_slug = str(entry.get("slug") or "").strip().lower()
+            e_reg = str(entry.get("region") or "global").strip().lower()
+            if e_ats == ats_norm and e_slug == slug_raw.lower() and e_reg == region_norm:
+                boards_list[idx] = new_entry
+                replaced = True
+                break
+        if not replaced:
+            boards_list.append(new_entry)
+        sources_data["ats_boards"] = boards_list
+
+        try:
+            validated = config_loader.validate_sources_data(
+                sources_data,
+                str(resolved_sources_cfg),
+            )
+        except config_loader.ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        resolved_sources_cfg.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_sources_cfg,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        db.sync_manual_boards(validated.get("ats_boards") or [], db_path=resolved_db)
+        norm_slug = db._normalize_board_slug(slug_raw, ats_type=ats_norm)
+        created = db.get_board_by_key(ats_norm, norm_slug, region_norm, db_path=resolved_db)
+        if created is None:
+            raise HTTPException(status_code=500, detail="Board created in YAML but missing from DB.")
+        return created
+
+    @app.post("/api/boards/unblock")
+    def unblock_board_endpoint(body: BoardUnblockRequest) -> dict[str, Any]:
+        ats_norm = (body.ats or "").strip().lower()
+        slug_raw = (body.slug or "").strip()
+        if not ats_norm or not slug_raw:
+            raise HTTPException(status_code=422, detail="ats and slug must be non-empty.")
+        slug_norm = db._normalize_board_slug(slug_raw, ats_type=ats_norm)
+        reg_norm = (body.region or "").strip().lower() if body.region and body.region.strip() else None
+
+        sources_data = _load_sources_or_default()
+        harvesting = dict(sources_data.get("board_harvesting") or {})
+        blocked_list = list(harvesting.get("blocked_boards") or [])
+        filtered_blocked: list[dict[str, Any]] = []
+        for item in blocked_list:
+            b_ats = str(item.get("ats") or "").strip().lower()
+            b_slug = db._normalize_board_slug(item.get("slug") or "", ats_type=b_ats)
+            b_reg = str(item.get("region") or "").strip().lower() or None
+            if b_ats == ats_norm and b_slug == slug_norm:
+                if reg_norm is None or b_reg is None or b_reg == reg_norm:
+                    continue
+            filtered_blocked.append(item)
+        harvesting["blocked_boards"] = filtered_blocked
+        sources_data["board_harvesting"] = harvesting
+
+        try:
+            validated = config_loader.validate_sources_data(
+                sources_data,
+                str(resolved_sources_cfg),
+            )
+        except config_loader.ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        resolved_sources_cfg.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_sources_cfg,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        return {
+            "unblocked": True,
+            "ats": ats_norm,
+            "slug": slug_norm,
+            "region": reg_norm,
+            "blocked_boards": (validated.get("board_harvesting") or {}).get("blocked_boards") or [],
         }
 
     @app.post("/api/boards/{board_id}/toggle")
@@ -1026,11 +1550,134 @@ def create_app(
         if not ok:
             raise HTTPException(status_code=404, detail=f"Board {board_id} not found.")
 
+        if existing.get("source") == "manual" and resolved_sources_cfg.is_file():
+            sources_data = config_loader.load_sources(resolved_sources_cfg)
+            ex_ats = str(existing.get("ats_type") or "").strip().lower()
+            ex_slug = str(existing.get("slug") or "").strip().lower()
+            ex_reg = str(existing.get("region") or "global").strip().lower()
+            changed = False
+            for entry in sources_data.get("ats_boards") or []:
+                e_ats = str(entry.get("ats") or "").strip().lower()
+                e_slug = db._normalize_board_slug(entry.get("slug") or "", ats_type=e_ats)
+                e_reg = str(entry.get("region") or "global").strip().lower()
+                if e_ats == ex_ats and e_slug == ex_slug and e_reg == ex_reg:
+                    entry["enabled"] = target_enabled
+                    changed = True
+            if changed:
+                validated = config_loader.validate_sources_data(
+                    sources_data,
+                    str(resolved_sources_cfg),
+                )
+                resume_bank._atomic_write_text(
+                    resolved_sources_cfg,
+                    yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+                )
+
         refreshed = db.fetch_all_boards(include_disabled=True, db_path=resolved_db)
         updated = next((b for b in refreshed if int(b["id"]) == board_id), None)
         if updated is None:
             raise HTTPException(status_code=404, detail=f"Board {board_id} not found.")
         return updated
+
+    @app.delete("/api/boards/{board_id}")
+    def delete_board_endpoint(board_id: int) -> dict[str, Any]:
+        boards = db.fetch_all_boards(include_disabled=True, db_path=resolved_db)
+        existing = next((b for b in boards if int(b["id"]) == board_id), None)
+        if existing is None:
+            raise HTTPException(status_code=404, detail=f"Board {board_id} not found.")
+
+        if existing.get("source") == "manual" and resolved_sources_cfg.is_file():
+            sources_data = config_loader.load_sources(resolved_sources_cfg)
+            ex_ats = str(existing.get("ats_type") or "").strip().lower()
+            ex_slug = str(existing.get("slug") or "").strip().lower()
+            ex_reg = str(existing.get("region") or "global").strip().lower()
+            sources_data["ats_boards"] = [
+                entry
+                for entry in (sources_data.get("ats_boards") or [])
+                if not (
+                    str(entry.get("ats") or "").strip().lower() == ex_ats
+                    and db._normalize_board_slug(entry.get("slug") or "", ats_type=ex_ats) == ex_slug
+                    and str(entry.get("region") or "global").strip().lower() == ex_reg
+                )
+            ]
+            validated = config_loader.validate_sources_data(
+                sources_data,
+                str(resolved_sources_cfg),
+            )
+            resume_bank._atomic_write_text(
+                resolved_sources_cfg,
+                yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+            )
+
+        db.delete_board(board_id, db_path=resolved_db)
+        return {"deleted": True, "id": board_id}
+
+    @app.post("/api/boards/{board_id}/block")
+    def block_board_endpoint(board_id: int) -> dict[str, Any]:
+        boards = db.fetch_all_boards(include_disabled=True, db_path=resolved_db)
+        existing = next((b for b in boards if int(b["id"]) == board_id), None)
+        if existing is None:
+            raise HTTPException(status_code=404, detail=f"Board {board_id} not found.")
+
+        ex_ats = str(existing.get("ats_type") or "").strip().lower()
+        ex_slug = str(existing.get("slug") or "").strip().lower()
+        ex_reg = str(existing.get("region") or "global").strip().lower()
+
+        sources_data = _load_sources_or_default()
+        sources_data["ats_boards"] = [
+            entry
+            for entry in (sources_data.get("ats_boards") or [])
+            if not (
+                str(entry.get("ats") or "").strip().lower() == ex_ats
+                and db._normalize_board_slug(entry.get("slug") or "", ats_type=ex_ats) == ex_slug
+                and str(entry.get("region") or "global").strip().lower() == ex_reg
+            )
+        ]
+        harvesting = dict(sources_data.get("board_harvesting") or {})
+        blocked_list = list(harvesting.get("blocked_boards") or [])
+        already_blocked = any(
+            str(b.get("ats") or "").strip().lower() == ex_ats
+            and db._normalize_board_slug(b.get("slug") or "", ats_type=ex_ats) == ex_slug
+            and (str(b.get("region") or "").strip().lower() or ex_reg) == ex_reg
+            for b in blocked_list
+        )
+        if not already_blocked:
+            blocked_list.append(
+                {
+                    "ats": ex_ats,
+                    "slug": ex_slug,
+                    "region": ex_reg,
+                    "reason": "Blocked via dashboard",
+                }
+            )
+        harvesting["blocked_boards"] = blocked_list
+        sources_data["board_harvesting"] = harvesting
+
+        try:
+            validated = config_loader.validate_sources_data(
+                sources_data,
+                str(resolved_sources_cfg),
+            )
+        except config_loader.ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        resolved_sources_cfg.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_sources_cfg,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        db.reconcile_manual_boards(
+            validated.get("ats_boards") or [],
+            blocked_boards=(validated.get("board_harvesting") or {}).get("blocked_boards") or [],
+            db_path=resolved_db,
+        )
+        return {
+            "blocked": True,
+            "id": board_id,
+            "ats": ex_ats,
+            "slug": ex_slug,
+            "region": ex_reg,
+        }
 
     def _reset_jobs_for_bank_change(note: str) -> dict[str, int]:
         return db.reset_unsubmitted_jobs_for_reprocessing(
@@ -1359,6 +2006,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Path to SQLite jobs.db.",
     )
     parser.add_argument(
+        "--settings-path",
+        type=Path,
+        default=None,
+        help="Path to settings.yaml configuration file (default: user_data/config/settings.yaml).",
+    )
+    parser.add_argument(
         "--apply-config-path",
         type=Path,
         default=None,
@@ -1383,8 +2036,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
 
-    apply_cfg = config_loader.load_apply_config(args.apply_config_path)
-    dash_cfg = apply_cfg.get("dashboard") or {}
+    if args.settings_path is not None:
+        settings_cfg = config_loader.load_settings(args.settings_path, missing_ok=True)
+    elif args.apply_config_path is not None:
+        settings_cfg = config_loader.load_apply_config(args.apply_config_path)
+    else:
+        settings_cfg = config_loader.load_settings(None, missing_ok=True)
+    dash_cfg = settings_cfg.get("dashboard") or {}
 
     raw_host = args.host if args.host is not None else dash_cfg.get("host", "127.0.0.1")
     host = validate_loopback_host(raw_host)
@@ -1401,6 +2059,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     _verify_static_assets()
     app = create_app(
         db_path=args.db_path,
+        settings_path=args.settings_path,
         apply_config_path=args.apply_config_path,
     )
 
