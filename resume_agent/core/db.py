@@ -1066,15 +1066,25 @@ def upsert_job(
 
     now = utc_now_iso()
 
+    def _is_missing_or_unknown(val: Optional[str]) -> bool:
+        cleaned = str(val or "").strip()
+        return not cleaned or cleaned.lower() == "unknown"
+
     def _tx(conn: sqlite3.Connection) -> Tuple[int, bool]:
         existing = conn.execute(
-            "SELECT id FROM jobs WHERE dedupe_key = ?", (key,)
+            "SELECT id, company, role FROM jobs WHERE dedupe_key = ?", (key,)
         ).fetchone()
         if existing is not None:
             existing_id = int(existing["id"])
+            next_company = existing["company"]
+            if _is_missing_or_unknown(next_company) and not _is_missing_or_unknown(company):
+                next_company = str(company).strip()
+            next_role = existing["role"]
+            if _is_missing_or_unknown(next_role) and not _is_missing_or_unknown(role):
+                next_role = str(role).strip()
             conn.execute(
-                "UPDATE jobs SET last_seen_at = ? WHERE id = ?",
-                (now, existing_id),
+                "UPDATE jobs SET last_seen_at = ?, company = ?, role = ? WHERE id = ?",
+                (now, next_company, next_role, existing_id),
             )
             return existing_id, False
 
@@ -1090,6 +1100,12 @@ def upsert_job(
             if matched is not None:
                 matched_id = int(matched["id"])
                 if is_ats_source and matched["status"] == "DISCOVERED":
+                    next_company = matched["company"]
+                    if _is_missing_or_unknown(next_company) and not _is_missing_or_unknown(company):
+                        next_company = str(company).strip()
+                    next_role = matched["role"]
+                    if _is_missing_or_unknown(next_role) and not _is_missing_or_unknown(role):
+                        next_role = str(role).strip()
                     next_job_id = norm_job_id if norm_job_id else matched["job_id"]
                     next_apply = norm_apply_url if norm_apply_url else matched["apply_url"]
                     next_location = norm_location if norm_location else matched["location"]
@@ -1100,6 +1116,8 @@ def upsert_job(
                         UPDATE jobs
                            SET dedupe_key = ?,
                                canonical_url = ?,
+                               company = ?,
+                               role = ?,
                                ats_type = ?,
                                requires_login = ?,
                                raw_text = ?,
@@ -1115,6 +1133,8 @@ def upsert_job(
                         (
                             key,
                             norm_url,
+                            next_company,
+                            next_role,
                             ats_type,
                             req_login_int,
                             raw_text,
@@ -1130,6 +1150,12 @@ def upsert_job(
                     )
                     return matched_id, False
 
+                next_company = matched["company"]
+                if _is_missing_or_unknown(next_company) and not _is_missing_or_unknown(company):
+                    next_company = str(company).strip()
+                next_role = matched["role"]
+                if _is_missing_or_unknown(next_role) and not _is_missing_or_unknown(role):
+                    next_role = str(role).strip()
                 next_apply = matched["apply_url"]
                 if (not next_apply or not str(next_apply).strip()) and norm_apply_url:
                     next_apply = norm_apply_url
@@ -1140,11 +1166,13 @@ def upsert_job(
                     """
                     UPDATE jobs
                        SET last_seen_at = ?,
+                           company = ?,
+                           role = ?,
                            apply_url = ?,
                            location = ?
                      WHERE id = ?
                     """,
-                    (now, next_apply, next_location, matched_id),
+                    (now, next_company, next_role, next_apply, next_location, matched_id),
                 )
                 return matched_id, False
 

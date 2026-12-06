@@ -1276,3 +1276,82 @@ def test_end_to_end_real_sources_yaml_and_real_ddgs_fallback(
     urls = {j["canonical_url"] for j in jobs}
     assert "https://www.linkedin.com/jobs/view/4100000001" in urls
     assert "https://www.linkedin.com/jobs/view/4100000002" in urls
+
+
+def test_linkedin_unknown_company_recovered_from_snippet_and_url_slug(tmp_path: Path):
+    db_path = tmp_path / "jobs.db"
+    db.init_db(db_path)
+
+    rows = [
+        {
+            "site": "linkedin",
+            "title": "Senior ML...",
+            "company": "Unknown",
+            "location": "Toronto, ON",
+            "job_url": "https://www.linkedin.com/jobs/view/900111222",
+            "job_url_direct": "",
+            "description": "Apply for Senior ML Engineer at Horizon AI in Toronto, ON. Build ML systems at scale with Python and PyTorch.",
+            "id": "900111222",
+        },
+        {
+            "site": "linkedin",
+            "title": "Staff AI Engineer",
+            "company": "",
+            "location": "Remote",
+            "job_url": "https://www.linkedin.com/jobs/view/staff-ai-engineer-at-neural-forge-900333444",
+            "job_url_direct": "",
+            "description": "Short desc",
+            "id": "900333444",
+        },
+    ]
+
+    sources_path = tmp_path / "sources.yaml"
+    sources_path.write_text(
+        yaml.safe_dump(
+            {
+                "settings": {
+                    "request_timeout_sec": 10,
+                    "ats_delay_sec": 0,
+                    "resolve_aggregator_redirects": False,
+                    "max_job_age_days": 30,
+                },
+                "ats_boards": [
+                    {
+                        "company": "Dummy",
+                        "ats": "greenhouse",
+                        "slug": "dummy",
+                        "enabled": False,
+                    }
+                ],
+                "jobspy_searches": {
+                    "enabled": True,
+                    "delay_between_queries_sec": 0,
+                    "queries": [
+                        {
+                            "name": "li",
+                            "enabled": True,
+                            "sites": ["linkedin"],
+                            "search_term": "AI",
+                            "location": "Toronto, ON",
+                            "is_remote": False,
+                            "results_wanted": 10,
+                        }
+                    ],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    with patch.object(discover_jobspy, "scrape_jobs", return_value=pd.DataFrame(rows)):
+        counts = discover_jobspy.run_jobspy_discovery(
+            sources_path=sources_path,
+            db_path=db_path,
+        )
+
+    assert counts["inserted"] == 2
+    jobs = {j["job_id"]: j for j in db.fetch_all_jobs(db_path)}
+    assert jobs["900111222"]["company"] == "Horizon AI"
+    assert jobs["900111222"]["role"] == "Senior ML Engineer"
+    assert "Company: Horizon AI" in jobs["900111222"]["raw_text"]
+    assert jobs["900333444"]["company"] == "Neural Forge"
+    assert "Company: Neural Forge" in jobs["900333444"]["raw_text"]
