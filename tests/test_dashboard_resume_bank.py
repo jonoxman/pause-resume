@@ -872,3 +872,46 @@ def test_resume_bank_preview_unsaved_sections_without_mutating_disk_or_db(
         assert (fx["bank_dir"] / fname).read_text(encoding="utf-8") == before_txt
     assert db.get_job(jid, db_path=fx["db_path"])["status"] == "PREFILTER_PASSED"
 
+
+
+def test_profile_tab_frontend_asset_and_contract(tmp_path: Path):
+    fx = _seed_resume_bank_fixture(tmp_path)
+    client = _make_client(fx, tmp_path)
+
+    res = client.get("/static/profile_tab.js")
+    assert res.status_code == 200
+    js = res.text
+
+    assert "http://" not in js
+    assert "https://" not in js
+    assert "about:blank" not in js
+    assert "/api/profile" in js
+    assert "PAUSE_FOR_HUMAN" in js
+    assert "rb-panel-app-profile" in js
+    assert "Pulled from Resume" in js
+
+
+def test_profile_api_save_preserves_tailored_jobs(tmp_path: Path):
+    fx = _seed_resume_bank_fixture(tmp_path)
+    jid, _ = db.upsert_job(
+        raw_text="Senior Python Engineer",
+        canonical_url="https://boards.greenhouse.io/acme/jobs/888",
+        company="Acme",
+        role="Senior Python Engineer",
+        status="TAILORED",
+        db_path=fx["db_path"],
+    )
+
+    client = _make_client(fx, tmp_path)
+    get_res = client.get("/api/profile")
+    assert get_res.status_code == 200
+    body = get_res.json()
+    assert "profile" in body and "inherited" in body and "effective" in body
+
+    payload = copy.deepcopy(body["profile"])
+    payload.setdefault("personal", {})["country"] = "PAUSE_FOR_HUMAN"
+    payload.setdefault("work_authorization", {})["willing_to_relocate"] = "PAUSE_FOR_HUMAN"
+    put_res = client.put("/api/profile", json=payload)
+    assert put_res.status_code == 200
+    assert put_res.json()["profile"]["personal"]["country"] == "PAUSE_FOR_HUMAN"
+    assert db.get_job(jid, db_path=fx["db_path"])["status"] == "TAILORED"
