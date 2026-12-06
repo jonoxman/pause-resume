@@ -291,6 +291,7 @@ def test_run_agent_json_selection_and_fallback_only_on_invalid_json(tmp_path: Pa
     rc = run_agent.run_headless_agent(
         skip_fit_prepass=True,
         workers=1,
+        batch_size=1,
         resume_bank_dir=bank_dir,
         queue_dir=queue_dir,
         db_path=db_path,
