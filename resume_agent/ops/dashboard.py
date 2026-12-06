@@ -84,6 +84,10 @@ class AnswerVaultUpdateRequest(BaseModel):
     source: str = "human"
 
 
+class DraftAnswersRequest(BaseModel):
+    force: bool = False
+
+
 class TailorJobRequest(BaseModel):
     confirm_submitted: bool = False
 
