@@ -86,6 +86,7 @@ def run_scheduler_action(
     *,
     action: str = "print",
     time_override: Optional[str] = None,
+    settings_path: Optional[Path | str] = None,
     operations_path: Optional[Path | str] = None,
     batch_path: Path | str = DEFAULT_BATCH_PATH,
     runner: Callable[..., Any] = subprocess.run,
@@ -97,7 +98,10 @@ def run_scheduler_action(
     - 'install': runs schtasks /Create (opt-in only)
     - 'uninstall': runs schtasks /Delete /F (opt-in only)
     """
-    ops_cfg = config_loader.load_operations_config(operations_path, missing_ok=True)
+    ops_cfg = config_loader.load_settings(
+        settings_path if settings_path is not None else operations_path,
+        missing_ok=True,
+    )
     sched_cfg = ops_cfg["scheduler"]
     task_name = str(sched_cfg["task_name"]).strip()
     run_time = validate_run_time(time_override if time_override is not None else str(sched_cfg["run_time"]))
@@ -230,9 +234,14 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         help="Override scheduled local run time in 24-hour HH:MM format",
     )
     parser.add_argument(
+        "--settings-path",
+        default=None,
+        help="Path to user_data/config/settings.yaml",
+    )
+    parser.add_argument(
         "--operations-path",
         default=None,
-        help="Path to user_data/config/operations.yaml",
+        help="Deprecated alias for --settings-path",
     )
 
     args = parser.parse_args(list(argv) if argv is not None else None)
@@ -250,6 +259,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         result = run_scheduler_action(
             action=action,
             time_override=args.time,
+            settings_path=args.settings_path,
             operations_path=args.operations_path,
         )
         return int(result["returncode"])

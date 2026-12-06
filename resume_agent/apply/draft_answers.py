@@ -56,19 +56,24 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         help="Path to user_data/config/profile.yaml",
     )
     parser.add_argument(
+        "--settings-path",
+        default=None,
+        help="Path to user_data/config/settings.yaml",
+    )
+    parser.add_argument(
         "--apply-config-path",
-        default=str(config_loader.get_default_apply_path()),
-        help="Path to user_data/config/apply.yaml",
+        default=None,
+        help="Deprecated alias for --settings-path",
     )
 
     args = parser.parse_args(list(argv) if argv is not None else None)
     db_path = Path(args.db_path)
     profile_path = Path(args.profile_path)
-    apply_config_path = Path(args.apply_config_path)
+    cfg_override = args.settings_path or args.apply_config_path
 
     try:
         profile = config_loader.load_profile(profile_path)
-        apply_config = config_loader.load_apply_config(apply_config_path)
+        apply_config = config_loader.load_settings(cfg_override, missing_ok=(cfg_override is None))
     except config_loader.ConfigValidationError as exc:
         print(f"[ERROR] Configuration error: {exc}", file=sys.stderr)
         return 1

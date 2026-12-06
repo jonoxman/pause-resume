@@ -503,3 +503,78 @@ def test_geo_locked_remote_structured_and_body_residency_rules():
         prof_us_ca,
     )
     assert s_hybrid_ok == "PREFILTER_PASSED"
+
+
+def test_empty_keywords_any_falls_back_to_resume_bank_skills_and_settings_knockout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import shutil
+
+    from resume_agent.core import config_loader
+    from resume_agent.discovery import resume_parser
+
+    user_dir = tmp_path / "user_data"
+    cfg_dir = user_dir / "config"
+    cfg_dir.mkdir(parents=True)
+    bank_dir = user_dir / "resume_bank"
+    shutil.copytree(config_loader.PROJECT_ROOT / "templates" / "resume_bank", bank_dir)
+
+    filters_file = cfg_dir / "filters.yaml"
+    prof = _sample_profile(keywords_any=[], min_keyword_matches=2)
+    filters_file.write_text(
+        yaml.safe_dump({"active_profile": "default", "profiles": {"default": prof}}),
+        encoding="utf-8",
+    )
+
+    settings_file = cfg_dir / "settings.yaml"
+    settings_file.write_text(
+        "eligibility_guard:\n  flag_knockout_phrases:\n    - unable to sponsor custom\n",
+        encoding="utf-8",
+    )
+    profile_file = cfg_dir / "profile.yaml"
+    shutil.copy2(config_loader.PROJECT_ROOT / "templates" / "config" / "profile.example.yaml", profile_file)
+    monkeypatch.setenv(config_loader.USER_DATA_ENV_VAR, str(user_dir))
+
+    _, effective = prefilter.load_effective_filter_profile(filters_file)
+    parsed, cand_profile, knockout_phrases = prefilter._load_optional_prefilter_context(
+        resume_bank_dir=bank_dir,
+        profile_path=profile_file,
+        settings_path=settings_file,
+    )
+    assert "unable to sponsor custom" in knockout_phrases
+    cand_profile["work_authorization"]["authorized_countries"] = ["Canada"]
+    cand_profile["work_authorization"]["requires_sponsorship_by_country"] = {"United States": True}
+
+    # Empty keywords_any falls back to resume_bank/skills.yaml in evaluate_job()
+    pass_status, _ = prefilter.evaluate_job(
+        {"role": "ML Engineer", "raw_text": "We use Python and PyTorch daily."},
+        effective,
+        parsed_resume=parsed,
+    )
+    assert pass_status == "PREFILTER_PASSED"
+
+    miss_status, miss_reason = prefilter.evaluate_job(
+        {
+            "company": "OtherCo",
+            "role": "Software Engineer",
+            "raw_text": "We use Cobol and Mainframe daily.",
+        },
+        effective,
+        parsed_resume=parsed,
+    )
+    assert miss_status == "REJECTED_RULES"
+    assert "keywords_any" in miss_reason
+
+    status, reason = prefilter.evaluate_job(
+        {
+            "role": "ML Engineer",
+            "location": "New York, NY",
+            "raw_text": "Python PyTorch. Note: unable to sponsor custom applies here.",
+        },
+        effective,
+        parsed_resume=parsed,
+        candidate_profile=cand_profile,
+        knockout_phrases=knockout_phrases,
+    )
+    assert status == "REJECTED_RULES"
+    assert "unable to sponsor custom" in reason.lower()

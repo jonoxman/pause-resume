@@ -347,7 +347,7 @@ def test_draft_answers_cli_harvests_before_drafting_unless_disabled(tmp_path: Pa
 
     apply_path = tmp_path / "apply.yaml"
     apply_path.write_text(
-        (PROJECT_ROOT / "templates" / "config" / "apply.example.yaml").read_text(encoding="utf-8"),
+        (PROJECT_ROOT / "templates" / "config" / "settings.example.yaml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
     profile_path = tmp_path / "profile.yaml"

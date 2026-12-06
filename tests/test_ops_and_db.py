@@ -171,10 +171,10 @@ def _sample_filter_profile(**overrides: Any) -> dict[str, Any]:
 
 
 def test_operations_config_loading_defaults_and_validation(tmp_path: Path):
-    ops_template = Path(__file__).resolve().parent.parent / "templates" / "config" / "operations.example.yaml"
+    ops_template = Path(__file__).resolve().parent.parent / "templates" / "config" / "settings.example.yaml"
     cfg = config_loader.load_operations_config(ops_template)
     assert cfg == config_loader.load_operations(ops_template)
-    assert cfg["pipeline"]["max_tailor_per_run"] == 12
+    assert cfg["pipeline"]["max_tailor_per_run"] == 5
     assert cfg["lifecycle"]["ghosted_after_days"] == 30
     assert cfg["maintenance"]["backup_keep_count"] == 14
     assert cfg["scheduler"]["run_time"] == "08:00"
@@ -182,7 +182,7 @@ def test_operations_config_loading_defaults_and_validation(tmp_path: Path):
     # missing_ok=True returns backward-compatible defaults without touching disk
     missing = tmp_path / "missing_ops.yaml"
     defaults = config_loader.load_operations_config(missing, missing_ok=True)
-    assert defaults["pipeline"]["max_tailor_per_run"] == 12
+    assert defaults["pipeline"]["max_tailor_per_run"] == 5
     assert defaults["maintenance"]["log_backup_count"] == 5
     assert not missing.exists()
 
@@ -408,9 +408,16 @@ def test_company_overrides_and_prefilter_precedence(tmp_path: Path):
     assert len(db.list_company_overrides(db_path=db_file)) == 2
     assert [o["company_normalized"] for o in db.list_company_overrides(rule="blocked", db_path=db_file)] == ["dreamlab"]
 
-    # YAML file remains completely untouched; in-memory copy applies SQLite precedence
+    # By default, load_effective_filter_profile uses filters.yaml as single source of truth
     raw_yaml_before = filters_file.read_text(encoding="utf-8")
-    _, merged = prefilter.load_effective_filter_profile(filters_file, db_path=db_file)
+    _, default_eff = prefilter.load_effective_filter_profile(filters_file, db_path=db_file)
+    assert "DreamLab" in default_eff["preferred_companies"]
+    assert "BadCorp" in default_eff["blocked_companies"]
+
+    # Explicit include_db_overrides=True applies SQLite precedence in-memory without mutating YAML
+    _, merged = prefilter.load_effective_filter_profile(
+        filters_file, db_path=db_file, include_db_overrides=True
+    )
     assert filters_file.read_text(encoding="utf-8") == raw_yaml_before
     assert "DreamLab" not in merged["preferred_companies"]
     assert any("dreamlab" in c.lower() for c in merged["blocked_companies"])

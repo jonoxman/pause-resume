@@ -854,7 +854,7 @@ def test_field_mapper_llm_draft_highlight_and_review_card(
     rc = apply_jobs.run_apply_jobs(
         db_path=db_path,
         profile_path=PROJECT_ROOT / "templates" / "config" / "profile.example.yaml",
-        apply_config_path=PROJECT_ROOT / "templates" / "config" / "apply.example.yaml",
+        apply_config_path=PROJECT_ROOT / "templates" / "config" / "settings.example.yaml",
         csv_path=csv_path,
         input_fn=lambda _p: "q",
         print_fn=printed.append,

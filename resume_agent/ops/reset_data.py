@@ -119,9 +119,17 @@ def _resolve_config_paths(
     project_root: Path,
     operations_path: Optional[Path | str],
     apply_config_path: Optional[Path | str],
-) -> tuple[Path, Path]:
+    settings_path: Optional[Path | str] = None,
+) -> tuple[Path, Path, Path]:
     root_res = project_root.resolve()
     is_default_root = root_res == PROJECT_ROOT.resolve()
+
+    if settings_path is not None:
+        settings_file = _resolve_workspace_path(settings_path, root_res)
+    elif is_default_root:
+        settings_file = config_loader.get_default_settings_path()
+    else:
+        settings_file = root_res / "user_data" / "config" / "settings.yaml"
 
     if operations_path is not None:
         ops_path = _resolve_workspace_path(operations_path, root_res)
@@ -137,7 +145,7 @@ def _resolve_config_paths(
     else:
         apply_path = root_res / "user_data" / "config" / "apply.yaml"
 
-    return ops_path, apply_path
+    return settings_file, ops_path, apply_path
 
 
 def _find_active_lock_pid(lock_paths: Sequence[Path]) -> Optional[int]:
@@ -161,6 +169,7 @@ def collect_reset_targets(
     project_root: Path = PROJECT_ROOT,
     *,
     include_browser_profile: bool = False,
+    settings_path: Optional[Path | str] = None,
     operations_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
 ) -> dict[str, list[Path]]:
@@ -169,14 +178,33 @@ def collect_reset_targets(
     while excluding all pipeline code, `user_data/`, and (by default) `data/browser_profile/`.
     """
     root_res = Path(project_root).resolve()
-    ops_path, apply_path = _resolve_config_paths(root_res, operations_path, apply_config_path)
+    settings_file, ops_path, apply_path = _resolve_config_paths(
+        root_res, operations_path, apply_config_path, settings_path=settings_path
+    )
+    settings_data = _load_optional_yaml(settings_file)
     ops_data = _load_optional_yaml(ops_path)
     apply_data = _load_optional_yaml(apply_path)
 
-    pipe_cfg = ops_data.get("pipeline") if isinstance(ops_data.get("pipeline"), dict) else {}
-    maint_cfg = ops_data.get("maintenance") if isinstance(ops_data.get("maintenance"), dict) else {}
-    browser_cfg = apply_data.get("browser") if isinstance(apply_data.get("browser"), dict) else {}
-    safety_cfg = apply_data.get("safety") if isinstance(apply_data.get("safety"), dict) else {}
+    pipe_cfg = (
+        settings_data.get("pipeline")
+        if isinstance(settings_data.get("pipeline"), dict)
+        else (ops_data.get("pipeline") if isinstance(ops_data.get("pipeline"), dict) else {})
+    )
+    maint_cfg = (
+        settings_data.get("maintenance")
+        if isinstance(settings_data.get("maintenance"), dict)
+        else (ops_data.get("maintenance") if isinstance(ops_data.get("maintenance"), dict) else {})
+    )
+    browser_cfg = (
+        settings_data.get("browser")
+        if isinstance(settings_data.get("browser"), dict)
+        else (apply_data.get("browser") if isinstance(apply_data.get("browser"), dict) else {})
+    )
+    safety_cfg = (
+        settings_data.get("safety")
+        if isinstance(settings_data.get("safety"), dict)
+        else (apply_data.get("safety") if isinstance(apply_data.get("safety"), dict) else {})
+    )
 
     browser_profile_candidates = [root_res / "data" / "browser_profile"]
     raw_browser_dir = browser_cfg.get("user_data_dir")
@@ -272,6 +300,7 @@ def reset_pipeline_data(
     project_root: Path | str = PROJECT_ROOT,
     dry_run: bool = False,
     include_browser_profile: bool = False,
+    settings_path: Optional[Path | str] = None,
     operations_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
 ) -> dict[str, Any]:
@@ -283,6 +312,7 @@ def reset_pipeline_data(
     targets = collect_reset_targets(
         root_res,
         include_browser_profile=include_browser_profile,
+        settings_path=settings_path,
         operations_path=operations_path,
         apply_config_path=apply_config_path,
     )
@@ -367,6 +397,11 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         help=argparse.SUPPRESS,
     )
     parser.add_argument(
+        "--settings-path",
+        default=None,
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
         "--operations-path",
         default=None,
         help=argparse.SUPPRESS,
@@ -385,6 +420,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             project_root=root_res,
             dry_run=True,
             include_browser_profile=args.include_browser_profile,
+            settings_path=args.settings_path,
             operations_path=args.operations_path,
             apply_config_path=args.apply_config_path,
         )
@@ -443,6 +479,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             project_root=root_res,
             dry_run=False,
             include_browser_profile=args.include_browser_profile,
+            settings_path=args.settings_path,
             operations_path=args.operations_path,
             apply_config_path=args.apply_config_path,
         )
