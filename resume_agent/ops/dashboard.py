@@ -84,18 +84,17 @@ class AnswerVaultUpdateRequest(BaseModel):
     source: str = "human"
 
 
-class CompanyOverrideRequest(BaseModel):
-    company: str
-    rule: str
-    reason: Optional[str] = None
-
-
-class DraftAnswersRequest(BaseModel):
-    force: bool = False
-
-
 class TailorJobRequest(BaseModel):
     confirm_submitted: bool = False
+
+
+class FilterCompanyRuleRequest(BaseModel):
+    company: str
+    rule: str
+
+
+class RefilterJobsRequest(BaseModel):
+    profile: Optional[str] = None
 
 
 class LaunchApplyRequest(BaseModel):
@@ -765,35 +764,195 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Answer {answer_id} not found.")
         return {"deleted": True, "id": answer_id}
 
-    @app.get("/api/company-overrides")
-    def list_company_overrides_endpoint(rule: Optional[str] = None) -> dict[str, Any]:
-        clean_rule = rule.strip().lower() if rule and rule.strip() else None
-        try:
-            items = db.list_company_overrides(rule=clean_rule, db_path=resolved_db)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"items": items, "total": len(items)}
+    @app.get("/api/profile")
+    def get_profile_endpoint() -> dict[str, Any]:
+        inherited: dict[str, Any] = {}
+        if (resolved_bank_dir / "bank.yaml").is_file():
+            try:
+                bank = resume_bank.load_resume_bank(resolved_bank_dir, validate_latex=False)
+                inherited = resume_bank.bank_to_profile_sync_dict(bank)
+            except (FileNotFoundError, OSError, resume_bank.ResumeBankValidationError):
+                inherited = {}
 
-    @app.post("/api/company-overrides")
-    def upsert_company_override_endpoint(body: CompanyOverrideRequest) -> dict[str, Any]:
-        try:
-            return db.upsert_company_override(
-                body.company,
-                body.rule,
-                reason=body.reason,
-                db_path=resolved_db,
+        if resolved_profile.is_file():
+            raw = config_loader.load_raw_profile(resolved_profile)
+            effective = config_loader.load_profile(
+                resolved_profile,
+                resume_bank_dir=resolved_bank_dir,
             )
-        except ValueError as exc:
+        else:
+            tpl_profile = PROJECT_ROOT / "templates" / "config" / "profile.example.yaml"
+            raw = (
+                config_loader.load_raw_profile(tpl_profile)
+                if tpl_profile.is_file()
+                else config_loader.validate_profile_data({}, str(resolved_profile))
+            )
+            effective = (
+                config_loader._merge_profile_with_resume_bank(raw, inherited)
+                if inherited
+                else dict(raw)
+            )
+        return {
+            "profile": raw,
+            "inherited": inherited,
+            "effective": effective,
+        }
+
+    @app.put("/api/profile")
+    def update_profile_endpoint(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        cleaned_payload = {k: v for k, v in payload.items() if k != "preferences"}
+        try:
+            validated = config_loader.validate_profile_data(
+                cleaned_payload,
+                str(resolved_profile),
+            )
+        except config_loader.ConfigValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    @app.delete("/api/company-overrides/{company}")
-    def delete_company_override_endpoint(company: str) -> dict[str, Any]:
-        if not company or not company.strip():
-            raise HTTPException(status_code=422, detail="Company name must not be empty.")
-        deleted = db.delete_company_override(company, db_path=resolved_db)
-        if not deleted:
-            raise HTTPException(status_code=404, detail=f"Company override '{company}' not found.")
-        return {"deleted": True, "company": company}
+        resolved_profile.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_profile,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        return get_profile_endpoint()
+
+    def _load_filters_or_default() -> dict[str, Any]:
+        if resolved_filters_cfg.is_file():
+            return config_loader.load_filters(resolved_filters_cfg)
+        tpl_filters = PROJECT_ROOT / "templates" / "config" / "filters.example.yaml"
+        if tpl_filters.is_file():
+            return config_loader.load_filters(tpl_filters)
+        return config_loader.validate_filters_data(
+            {"active_profile": "default", "profiles": {"default": {}}},
+            str(resolved_filters_cfg),
+        )
+
+    @app.get("/api/filters")
+    def get_filters_endpoint() -> dict[str, Any]:
+        filters_data = _load_filters_or_default()
+        default_resume_skills: list[str] = []
+        if (resolved_bank_dir / "bank.yaml").is_file():
+            try:
+                bank = resume_bank.load_resume_bank(resolved_bank_dir, validate_latex=False)
+                default_resume_skills = list(
+                    resume_bank.bank_to_profile_sync_dict(bank).get("skills") or []
+                )
+            except (FileNotFoundError, OSError, resume_bank.ResumeBankValidationError):
+                default_resume_skills = []
+        return {
+            "active_profile": filters_data["active_profile"],
+            "profiles": filters_data["profiles"],
+            "default_resume_skills": default_resume_skills,
+        }
+
+    @app.put("/api/filters")
+    def update_filters_endpoint(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        try:
+            validated = config_loader.validate_filters_data(
+                payload,
+                str(resolved_filters_cfg),
+            )
+        except config_loader.ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        resolved_filters_cfg.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_filters_cfg,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        return get_filters_endpoint()
+
+    @app.post("/api/filters/company-rule")
+    def set_filter_company_rule_endpoint(body: FilterCompanyRuleRequest) -> dict[str, Any]:
+        company = (body.company or "").strip()
+        if not company:
+            raise HTTPException(status_code=422, detail="company must be non-empty.")
+        rule = (body.rule or "").strip().lower()
+        if rule not in {"preferred", "blocked", "none"}:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid rule '{body.rule}'. Allowed: ['preferred', 'blocked', 'none'].",
+            )
+
+        filters_data = _load_filters_or_default()
+        active = filters_data["active_profile"]
+        prof = filters_data["profiles"][active]
+        norm_target = company.casefold()
+        preferred = [
+            c
+            for c in (prof.get("preferred_companies") or [])
+            if str(c).strip().casefold() != norm_target
+        ]
+        blocked = [
+            c
+            for c in (prof.get("blocked_companies") or [])
+            if str(c).strip().casefold() != norm_target
+        ]
+        if rule == "preferred":
+            preferred.append(company)
+        elif rule == "blocked":
+            blocked.append(company)
+        prof["preferred_companies"] = preferred
+        prof["blocked_companies"] = blocked
+
+        try:
+            validated = config_loader.validate_filters_data(
+                filters_data,
+                str(resolved_filters_cfg),
+            )
+        except config_loader.ConfigValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        resolved_filters_cfg.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            resolved_filters_cfg,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        updated_prof = validated["profiles"][active]
+        return {
+            "active_profile": active,
+            "company": company,
+            "rule": rule,
+            "preferred_companies": updated_prof["preferred_companies"],
+            "blocked_companies": updated_prof["blocked_companies"],
+        }
+
+    @app.post("/api/jobs/refilter")
+    def refilter_jobs_endpoint(
+        body: Optional[RefilterJobsRequest] = Body(default=None),
+    ) -> dict[str, Any]:
+        from resume_agent.discovery import prefilter, prep_queue
+
+        profile_override = (
+            body.profile.strip() if body and body.profile and body.profile.strip() else None
+        )
+        try:
+            stats = prefilter.run_prefilter(
+                db_path=resolved_db,
+                filters_path=resolved_filters_cfg,
+                profile_override=profile_override,
+                recheck=True,
+                resume_bank_dir=resolved_bank_dir,
+                profile_path=resolved_profile,
+                settings_path=resolved_settings_cfg if settings_path is not None else None,
+            )
+            staged = prep_queue.stage_passed_jobs(
+                db_path=resolved_db,
+                queue_dir=resolved_queue_dir,
+                filters_path=resolved_filters_cfg,
+                profile_override=profile_override,
+            )
+            db.export_summary_csv(csv_path=resolved_csv_path, db_path=resolved_db)
+        except (config_loader.ConfigValidationError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        return {
+            "evaluated": int(stats.get("evaluated", 0)),
+            "passed": int(stats.get("passed", 0)),
+            "rejected": int(stats.get("rejected", 0)),
+            "unchanged": int(stats.get("unchanged", 0)),
+            "staged": int(staged),
+        }
 
     @app.get("/api/ops/runs")
     def list_ops_runs(limit: int = Query(default=20, ge=1, le=200)) -> dict[str, Any]:
