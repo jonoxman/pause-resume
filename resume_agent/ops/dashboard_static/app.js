@@ -9,7 +9,9 @@
     runs: [],
     analytics: null,
     vaultItems: [],
-    overrides: [],
+    filtersMeta: null,
+    preferredCompanies: [],
+    blockedCompanies: [],
     pipelineRuns: [],
     digest: null,
     sort: "fit_desc",
@@ -58,7 +60,12 @@
     const btn = el("theme-toggle-btn");
     if (btn) {
       const effective = document.documentElement.dataset.theme || getSystemTheme();
-      btn.textContent = effective === "dark" ? "Light Mode" : "Dark Mode";
+      const sunIcon = btn.querySelector(".theme-icon-sun");
+      const moonIcon = btn.querySelector(".theme-icon-moon");
+      if (sunIcon && moonIcon) {
+        sunIcon.classList.toggle("hidden", effective !== "dark");
+        moonIcon.classList.toggle("hidden", effective === "dark");
+      }
       btn.setAttribute("aria-pressed", effective === "dark" ? "true" : "false");
     }
   }
@@ -151,9 +158,118 @@
     }
     if (!resp.ok) {
       const msg = formatApiDetail(payload && payload.detail) || `HTTP ${resp.status}`;
-      throw new Error(msg);
+      const err = new Error(msg);
+      err.status = resp.status;
+      err.payload = payload;
+      throw err;
     }
     return payload;
+  }
+
+  const ISO_LOCATION_QUALIFIER_RE = /^(British|U\.S\.|U\.K\.|US|UK|The\b|Republic\b|Democratic\b|Federated\b|Plurinational\b|Bolivarian\b|Islamic\b|Arab\b|People's\b|United\b|Province\b|Special Administrative Region\b|SAR\b)/i;
+
+  function formatLocationSummary(raw) {
+    if (!raw || typeof raw !== "string") return "-";
+    const trimmed = raw.trim();
+    if (!trimmed) return "-";
+    let items;
+    if (/[;|•\n]/.test(trimmed)) {
+      items = trimmed.split(/[;|•\n]+/).map((s) => s.trim()).filter(Boolean);
+    } else {
+      const parts = trimmed.split(",").map((s) => s.trim()).filter(Boolean);
+      if (parts.length > 5) {
+        items = [];
+        for (const part of parts) {
+          if (items.length > 0 && ISO_LOCATION_QUALIFIER_RE.test(part)) {
+            items[items.length - 1] = `${items[items.length - 1]}, ${part}`;
+          } else {
+            items.push(part);
+          }
+        }
+      } else {
+        items = parts;
+      }
+    }
+    if (items.length > 5) {
+      return `${items.slice(0, 5).join("; ")} and another ${items.length - 5}`;
+    }
+    return trimmed;
+  }
+
+  function attachScrollJumpTop(scrollEl) {
+    if (!scrollEl || scrollEl.dataset.jumpTopAttached) return;
+    scrollEl.dataset.jumpTopAttached = "1";
+    const host = scrollEl.parentElement || scrollEl;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "jump-top-btn hidden";
+    btn.setAttribute("aria-label", "Jump to top");
+    btn.title = "Jump to top";
+    btn.textContent = "↑ Top";
+    host.appendChild(btn);
+
+    const updateVisibility = () => {
+      btn.classList.toggle("hidden", scrollEl.scrollTop <= 80);
+    };
+    scrollEl.addEventListener("scroll", updateVisibility, { passive: true });
+    updateVisibility();
+
+    btn.addEventListener("click", () => {
+      const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (reduced || scrollEl.scrollTop <= 0) {
+        scrollEl.scrollTop = 0;
+        return;
+      }
+      const start = scrollEl.scrollTop;
+      const duration = 500;
+      const startTime = performance.now();
+      function step(now) {
+        const elapsed = now - startTime;
+        const t = Math.min(1, elapsed / duration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        scrollEl.scrollTop = Math.round(start * (1 - eased));
+        if (t < 1) {
+          window.requestAnimationFrame(step);
+        }
+      }
+      window.requestAnimationFrame(step);
+    });
+  }
+
+  function makeCardCollapsible(cardEl) {
+    if (!cardEl || cardEl.dataset.collapsibleAttached) return;
+    cardEl.dataset.collapsibleAttached = "1";
+    const header = cardEl.querySelector(":scope > .card-header") || cardEl.querySelector(":scope > .section-row");
+    if (!header) return;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "collapse-toggle-btn";
+    btn.setAttribute("aria-expanded", "true");
+    btn.setAttribute("aria-label", "Toggle section");
+    btn.title = "Collapse / expand";
+    btn.textContent = "▾";
+
+    const rightWrap = header.querySelector(":scope > .card-header-right");
+    if (rightWrap) {
+      rightWrap.appendChild(btn);
+    } else if (header.classList.contains("card-header") && header.children.length > 1) {
+      const wrap = document.createElement("div");
+      wrap.className = "card-header-right";
+      while (header.children.length > 1) {
+        wrap.appendChild(header.children[1]);
+      }
+      wrap.appendChild(btn);
+      header.appendChild(wrap);
+    } else {
+      header.appendChild(btn);
+    }
+
+    btn.addEventListener("click", () => {
+      const collapsed = cardEl.classList.toggle("is-collapsed");
+      btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      btn.textContent = collapsed ? "▸" : "▾";
+    });
   }
 
   function statusBadgeClass(status) {
@@ -292,7 +408,10 @@
       tr.appendChild(tdAts);
 
       const tdLoc = document.createElement("td");
-      tdLoc.textContent = job.location || "-";
+      tdLoc.textContent = formatLocationSummary(job.location);
+      if (job.location) {
+        tdLoc.title = job.location;
+      }
       tr.appendChild(tdLoc);
 
       const tdStatus = document.createElement("td");
@@ -323,16 +442,24 @@
     document.querySelectorAll(".tab-panel").forEach((p) => {
       p.classList.toggle("active", p.id === `tab-${tab}`);
     });
+    window.dispatchEvent(new CustomEvent("pause-resume:tab", { detail: { tab } }));
   }
 
   function findCompanyOverride(company) {
     const clean = (company || "").trim().toLowerCase();
     if (!clean) return null;
-    return state.overrides.find((ov) => (ov.company_display || "").trim().toLowerCase() === clean) || null;
+    if (state.preferredCompanies.some((c) => String(c).trim().toLowerCase() === clean)) {
+      return { company_display: company, rule: "preferred" };
+    }
+    if (state.blockedCompanies.some((c) => String(c).trim().toLowerCase() === clean)) {
+      return { company_display: company, rule: "blocked" };
+    }
+    return null;
   }
 
   function updateDetailOverrideBadge(company) {
     const badge = el("detail-company-override-badge");
+    if (!badge) return;
     const ov = findCompanyOverride(company);
     if (!ov) {
       badge.classList.add("hidden");
@@ -408,6 +535,10 @@
   }
 
   function updatePdfPreview(job) {
+    const tailorBtn = el("tailor-job-pdf-btn");
+    if (tailorBtn) {
+      tailorBtn.textContent = job.has_pdf ? "Regenerate" : "Generate";
+    }
     const openLink = el("open-pdf-link");
     const previewWrap = el("pdf-preview-wrap");
     const pdfIframe = el("pdf-iframe");
@@ -691,17 +822,9 @@
     el("an-sub-interview").textContent = `${cr.SUBMITTED_to_INTERVIEWING ?? 0}%`;
     el("an-sub-offer").textContent = `${cr.SUBMITTED_to_OFFER ?? 0}%`;
 
-    const att = data.attention || {};
-    const expiring = att.expiring_tailored || [];
-    const followups = att.followups_due || [];
-    el("an-attention-total").textContent = String(expiring.length + followups.length);
-    el("an-attention-meta").textContent = `${expiring.length} expiring / ${followups.length} follow-ups`;
-
     renderFunnelSvg(data.funnel_stages || []);
     renderFitBuckets(data.fit_score_buckets || {});
     renderSourceAtsTable(data.by_source || {}, data.by_ats || {});
-    renderAttentionList("attention-expiring-list", "expiring-count-label", expiring, "expiring");
-    renderAttentionList("attention-followups-list", "followups-count-label", followups, "followup");
   }
 
   function renderFunnelSvg(stages) {
@@ -867,56 +990,6 @@
     }
   }
 
-  function renderAttentionList(containerId, countId, items, kind) {
-    el(countId).textContent = `${items.length} item${items.length === 1 ? "" : "s"}`;
-    const wrap = el(containerId);
-    wrap.innerHTML = "";
-    if (!items.length) {
-      const p = document.createElement("p");
-      p.className = "empty-cell";
-      p.textContent = kind === "expiring" ? "No expiring tailored jobs." : "No follow-ups due.";
-      wrap.appendChild(p);
-      return;
-    }
-
-    for (const item of items) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "attention-item";
-      btn.addEventListener("click", async () => {
-        activateTab("jobs");
-        await selectJob(item.id);
-      });
-
-      const left = document.createElement("div");
-      left.className = "attention-item-main";
-
-      const title = document.createElement("span");
-      title.className = "attention-item-title";
-      title.textContent = `${item.company || "Unknown"} — ${item.role || "Role"}`;
-      left.appendChild(title);
-
-      const meta = document.createElement("span");
-      meta.className = "attention-item-meta";
-      if (kind === "expiring") {
-        meta.textContent = `#${item.id} | Updated ${formatTimestamp(item.updated_at || item.created_at)} | Fit ${item.fit_score ?? "-"}`;
-      } else {
-        const dueRef = item.follow_up_at ? `Follow-up ${item.follow_up_at}` : `Applied ${formatTimestamp(item.applied_at || item.updated_at)}`;
-        const stage = item.interview_stage ? ` | ${item.interview_stage}` : "";
-        meta.textContent = `#${item.id} | ${dueRef}${stage}`;
-      }
-      left.appendChild(meta);
-      btn.appendChild(left);
-
-      const badge = document.createElement("span");
-      badge.className = statusBadgeClass(item.status);
-      badge.textContent = item.status || "";
-      btn.appendChild(badge);
-
-      wrap.appendChild(btn);
-    }
-  }
-
   async function loadVault() {
     const params = new URLSearchParams();
     const q = el("vault-search").value.trim();
@@ -1033,70 +1106,47 @@
     }
   }
 
-  async function loadOverrides() {
-    const data = await apiFetch("/api/company-overrides");
-    state.overrides = data.items || [];
-    el("overrides-count-label").textContent = `${data.total ?? state.overrides.length} rules`;
-    renderOverridesTable();
-    if (state.selectedJobDetail) {
-      updateDetailOverrideBadge(state.selectedJobDetail.company);
-    }
-  }
+  async function loadFiltersMeta() {
+    try {
+      const data = await apiFetch("/api/filters");
+      state.filtersMeta = data || {};
+      const activeName = data?.active_preset || data?.active_profile || "";
+      const presetsMap = data?.presets || data?.profiles || {};
+      const activePreset = (activeName && presetsMap[activeName]) || data?.active || {};
+      state.preferredCompanies = Array.isArray(activePreset?.preferred_companies)
+        ? activePreset.preferred_companies
+        : (Array.isArray(data?.preferred_companies) ? data.preferred_companies : []);
+      state.blockedCompanies = Array.isArray(activePreset?.blocked_companies)
+        ? activePreset.blocked_companies
+        : (Array.isArray(data?.blocked_companies) ? data.blocked_companies : []);
 
-  function renderOverridesTable() {
-    const tbody = el("overrides-tbody");
-    tbody.innerHTML = "";
-    if (!state.overrides.length) {
-      const tr = document.createElement("tr");
-      const td = document.createElement("td");
-      td.colSpan = 4;
-      td.className = "empty-cell";
-      td.textContent = "No company overrides set.";
-      tr.appendChild(td);
-      tbody.appendChild(tr);
-      return;
-    }
+      const select = el("jobs-intake-profile");
+      if (select && select.tagName === "SELECT") {
+        const prev = select.value;
+        select.innerHTML = "";
+        const defOpt = document.createElement("option");
+        defOpt.value = "";
+        defOpt.textContent = activeName ? `Active Preset (${activeName})` : "Active Preset (Default)";
+        select.appendChild(defOpt);
 
-    for (const ov of state.overrides) {
-      const tr = document.createElement("tr");
-
-      const tdComp = document.createElement("td");
-      tdComp.textContent = ov.company_display || ov.company_normalized || "-";
-      tr.appendChild(tdComp);
-
-      const tdRule = document.createElement("td");
-      const badge = document.createElement("span");
-      badge.className = ov.rule === "preferred" ? "badge badge-success" : "badge badge-danger";
-      badge.textContent = ov.rule || "";
-      tdRule.appendChild(badge);
-      tr.appendChild(tdRule);
-
-      const tdReason = document.createElement("td");
-      tdReason.textContent = ov.reason || "-";
-      tr.appendChild(tdReason);
-
-      const tdAct = document.createElement("td");
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "btn btn-danger btn-sm";
-      delBtn.textContent = "Remove";
-      delBtn.addEventListener("click", async () => {
-        delBtn.disabled = true;
-        try {
-          const target = encodeURIComponent(ov.company_display || ov.company_normalized);
-          await apiFetch(`/api/company-overrides/${target}`, { method: "DELETE" });
-          showToast(`Removed override for ${ov.company_display}.`, "success");
-          await loadOverrides();
-        } catch (err) {
-          showToast(`Remove override failed: ${err.message}`, "error");
-        } finally {
-          delBtn.disabled = false;
+        const names = Array.isArray(presetsMap) ? presetsMap : Object.keys(presetsMap);
+        for (const name of names) {
+          if (!name) continue;
+          const opt = document.createElement("option");
+          opt.value = name;
+          opt.textContent = name;
+          select.appendChild(opt);
         }
-      });
-      tdAct.appendChild(delBtn);
-      tr.appendChild(tdAct);
+        if (prev && Array.from(select.options).some((o) => o.value === prev)) {
+          select.value = prev;
+        }
+      }
 
-      tbody.appendChild(tr);
+      if (state.selectedJobDetail) {
+        updateDetailOverrideBadge(state.selectedJobDetail.company);
+      }
+    } catch (_) {
+      // Filters metadata is optional during early boot or minimal test fixtures
     }
   }
 
@@ -1430,7 +1480,7 @@
   }
 
   async function loadOperations() {
-    await Promise.all([loadOverrides(), loadPipelineRuns(), loadLatestDigest()]);
+    await Promise.all([loadPipelineRuns(), loadLatestDigest()]);
   }
 
   function splitCsvList(raw) {
@@ -1449,6 +1499,11 @@
     document.querySelectorAll(".rb-subpanel").forEach((p) => {
       p.classList.toggle("active", p.id === `rb-panel-${subtab}`);
     });
+    const previewCard = document.querySelector(".rb-preview-card");
+    if (previewCard) {
+      previewCard.classList.toggle("hidden", subtab === "app-profile");
+    }
+    window.dispatchEvent(new CustomEvent("pause-resume:rb-subtab", { detail: { subtab } }));
   }
 
   function showRbResetFeedback(actionLabel, data) {
@@ -2700,6 +2755,99 @@
       });
     });
 
+    ["jobs-filters-toggle-btn", "boards-filters-toggle-btn", "vault-filters-toggle-btn"].forEach((toggleId) => {
+      const toggleBtn = el(toggleId);
+      if (!toggleBtn) return;
+      toggleBtn.addEventListener("click", () => {
+        const panelId = toggleBtn.getAttribute("aria-controls");
+        const panel = panelId ? el(panelId) : null;
+        if (!panel) return;
+        const expanded = panel.classList.toggle("expanded");
+        toggleBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
+      });
+    });
+
+    const refilterBtn = el("refilter-jobs-btn");
+    if (refilterBtn) {
+      refilterBtn.addEventListener("click", async () => {
+        refilterBtn.disabled = true;
+        const prevText = refilterBtn.textContent;
+        refilterBtn.textContent = "Refiltering...";
+        try {
+          const res = await apiFetch("/api/jobs/refilter", { method: "POST" });
+          const passed = res?.passed ?? 0;
+          const rejected = res?.rejected ?? 0;
+          showToast(`Refilter complete: ${passed} passed, ${rejected} rejected.`, "success");
+          await Promise.all([loadSummary(), loadJobs()]);
+        } catch (err) {
+          showToast(`Refilter failed: ${err.message}`, "error");
+        } finally {
+          refilterBtn.disabled = false;
+          refilterBtn.textContent = prevText;
+        }
+      });
+    }
+
+    const tailorPdfBtn = el("tailor-job-pdf-btn");
+    if (tailorPdfBtn) {
+      tailorPdfBtn.addEventListener("click", async () => {
+        const job = state.selectedJobDetail;
+        if (!job) return;
+        const submittedStatuses = new Set([
+          "SUBMITTED",
+          "SCREENING",
+          "INTERVIEWING",
+          "OFFER",
+          "REJECTED",
+          "GHOSTED",
+        ]);
+        let confirmSubmitted = false;
+        if (job.applied_at || submittedStatuses.has(job.status)) {
+          const ok = window.confirm(
+            "This job is already marked as submitted (" + job.status + "). Regenerate anyway and reset status to TAILORED?"
+          );
+          if (!ok) return;
+          confirmSubmitted = true;
+        }
+
+        tailorPdfBtn.disabled = true;
+        const prevText = tailorPdfBtn.textContent;
+        tailorPdfBtn.textContent = "Generating...";
+        try {
+          try {
+            await apiFetch(`/api/jobs/${job.id}/tailor`, {
+              method: "POST",
+              body: JSON.stringify({ confirm_submitted: confirmSubmitted }),
+            });
+          } catch (err) {
+            if (err && err.status === 409 && !confirmSubmitted) {
+              const ok = window.confirm(
+                "This job is already marked as submitted (" + job.status + "). Regenerate anyway and reset status to TAILORED?"
+              );
+              if (!ok) return;
+              await apiFetch(`/api/jobs/${job.id}/tailor`, {
+                method: "POST",
+                body: JSON.stringify({ confirm_submitted: true }),
+              });
+            } else {
+              throw err;
+            }
+          }
+          showToast(`Tailored PDF generated for job #${job.id}.`, "success");
+          await Promise.all([selectJob(job.id), loadJobs(), loadSummary()]);
+        } catch (err) {
+          showToast(`Generate PDF failed: ${err.message}`, "error");
+        } finally {
+          tailorPdfBtn.disabled = false;
+          if (state.selectedJobDetail && state.selectedJobDetail.id === job.id) {
+            tailorPdfBtn.textContent = state.selectedJobDetail.has_pdf ? "Regenerate" : "Generate";
+          } else {
+            tailorPdfBtn.textContent = prevText;
+          }
+        }
+      });
+    }
+
     document.querySelectorAll("[data-status-action]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         if (!state.selectedJobId) return;
@@ -2796,19 +2944,30 @@
       }
     });
 
-    async function setCompanyOverrideFromDetail(rule) {
+    async function setCompanyOverrideFromDetail(targetRule) {
       const job = state.selectedJobDetail;
       if (!job || !job.company) return;
-      await apiFetch("/api/company-overrides", {
+      const current = findCompanyOverride(job.company);
+      const nextRule = current && current.rule === targetRule ? "none" : targetRule;
+      const res = await apiFetch("/api/filters/company-rule", {
         method: "POST",
         body: JSON.stringify({
           company: job.company,
-          rule,
-          reason: `Marked ${rule} from dashboard job #${job.id}`,
+          rule: nextRule,
         }),
       });
-      await loadOverrides();
-      showToast(`Company '${job.company}' marked ${rule}.`, "success");
+      if (Array.isArray(res?.preferred_companies)) {
+        state.preferredCompanies = res.preferred_companies;
+      }
+      if (Array.isArray(res?.blocked_companies)) {
+        state.blockedCompanies = res.blocked_companies;
+      }
+      updateDetailOverrideBadge(job.company);
+      if (nextRule === "none") {
+        showToast(`Cleared company rule for '${job.company}'.`, "success");
+      } else {
+        showToast(`Company '${job.company}' marked ${nextRule}.`, "success");
+      }
     }
 
     el("prefer-company-btn").addEventListener("click", async () => {
@@ -2967,34 +3126,6 @@
       }
     });
 
-    el("override-add-btn").addEventListener("click", async () => {
-      const comp = el("override-company-input").value;
-      if (!comp.trim()) {
-        showToast("Please enter a company name before saving an override.", "error");
-        return;
-      }
-      const btn = el("override-add-btn");
-      btn.disabled = true;
-      try {
-        await apiFetch("/api/company-overrides", {
-          method: "POST",
-          body: JSON.stringify({
-            company: comp,
-            rule: el("override-rule-select").value,
-            reason: el("override-reason-input").value,
-          }),
-        });
-        el("override-company-input").value = "";
-        el("override-reason-input").value = "";
-        showToast("Company override saved.", "success");
-        await loadOverrides();
-      } catch (err) {
-        showToast(`Save override failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
     el("theme-toggle-btn").addEventListener("click", toggleTheme);
     el("toast-dismiss-btn").addEventListener("click", dismissToast);
     el("rb-status-banner-dismiss").addEventListener("click", () => {
@@ -3012,7 +3143,7 @@
 
     el("refresh-btn").addEventListener("click", async () => {
       try {
-        await Promise.all([loadSummary(), loadJobs(), loadBoards(), loadOverrides()]);
+        await Promise.all([loadSummary(), loadJobs(), loadBoards(), loadFiltersMeta()]);
         if (state.selectedJobId) {
           await selectJob(state.selectedJobId);
         }
@@ -3026,6 +3157,7 @@
         } else if (activeTab === "ops") {
           await loadOperations();
         }
+        window.dispatchEvent(new CustomEvent("pause-resume:refresh"));
         showToast("Dashboard refreshed.", "success");
       } catch (err) {
         showToast(`Refresh failed: ${err.message}`, "error");
@@ -3406,11 +3538,48 @@
     });
   }
 
+  window.PauseResume = {
+    apiFetch,
+    showToast,
+    el,
+    activateTab,
+    loadSummary,
+    loadJobs,
+    loadBoards,
+    loadFiltersMeta,
+    renderBoardsTable,
+    getBoards: () => state.boards,
+    getResumeBank: () => state.resumeBank,
+    makeCardCollapsible,
+    attachScrollJumpTop,
+    formatLocationSummary,
+  };
+
   async function init() {
     initTheme();
     bindEvents();
+
+    [
+      el("jobs-table-card"),
+      el("detail-answers-section"),
+      el("analytics-fit-tiers-card"),
+      el("analytics-source-ats-card"),
+      el("vault-list-card"),
+      el("boards-table-card"),
+      el("runs-table-card"),
+      el("pipeline-runs-card"),
+    ].forEach(makeCardCollapsible);
+
+    [
+      el("jobs-table-wrap"),
+      el("vault-list"),
+      el("boards-table-wrap"),
+      el("runs-table-wrap"),
+      el("pipeline-runs-wrap"),
+    ].forEach(attachScrollJumpTop);
+
     try {
-      await Promise.all([loadSummary(), loadJobs(), loadBoards(), loadOverrides()]);
+      await Promise.all([loadSummary(), loadJobs(), loadBoards(), loadFiltersMeta()]);
     } catch (err) {
       showToast(`Failed to load dashboard data: ${err.message}`, "error");
     }

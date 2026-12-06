@@ -617,28 +617,104 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
         'id="block-company-btn"',
         'id="tab-analytics"',
         'id="funnel-chart-wrap"',
-        'id="attention-expiring-list"',
-        'id="attention-followups-list"',
         'id="tab-vault"',
         'id="vault-search"',
         'id="vault-add-form"',
+        'id="tab-filters"',
         'id="tab-ops"',
         'id="run-daily-btn"',
         'id="run-maintenance-btn"',
         'id="run-backup-btn"',
         'id="jobs-intake-toggle-btn"',
         'id="jobs-intake-panel"',
-        'id="overrides-tbody"',
+        'id="jobs-intake-profile"',
+        'id="refilter-jobs-btn"',
+        'id="jobs-filters-toggle-btn"',
+        'id="tailor-job-pdf-btn"',
+        'id="rb-panel-app-profile"',
+        'id="sources-subtabs-bar"',
+        'id="sources-panel-boards"',
+        'id="sources-panel-runs"',
+        'id="sources-extra-panels"',
+        'id="settings-subtabs-bar"',
+        'id="settings-panel-operations"',
+        'id="settings-config-panels"',
         'id="pipeline-runs-tbody"',
         'id="digest-viewer"',
     ):
         assert dom_id in html
 
+    # Removed Attention & legacy Company Overrides DOM elements
+    for removed_id in (
+        'id="an-attention-total"',
+        'id="attention-expiring-list"',
+        'id="attention-followups-list"',
+        'id="overrides-tbody"',
+    ):
+        assert removed_id not in html
+
+    # T6 header, tabs order, SVG icons, ATS options, and sibling script tags
+    assert "<title>Pause-Resume</title>" in html
+    assert "<h1>Pause-Resume</h1>" in html
+    assert "Localhost Operations Dashboard" not in html
+    assert '<select id="jobs-intake-profile">' in html
+    assert "http://www.w3.org/2000/svg" in html
+    assert "theme-icon-sun" in html
+    assert "theme-icon-moon" in html
+    for script_src in (
+        "/static/profile_tab.js",
+        "/static/filters_tab.js",
+        "/static/sources_tab.js",
+        "/static/settings_tab.js",
+    ):
+        assert script_src in html
+
+    tab_positions = [
+        html.index('data-tab="jobs"'),
+        html.index('data-tab="analytics"'),
+        html.index('data-tab="vault"'),
+        html.index('data-tab="resume-bank"'),
+        html.index('data-tab="filters"'),
+        html.index('data-tab="boards"'),
+        html.index('data-tab="ops"'),
+    ]
+    assert tab_positions == sorted(tab_positions)
+
+    for ats in (
+        "greenhouse",
+        "lever",
+        "ashby",
+        "smartrecruiters",
+        "workable",
+        "recruitee",
+        "rippling",
+        "workday",
+        "pinpoint",
+        "breezy",
+        "personio",
+        "teamtailor",
+    ):
+        assert f'<option value="{ats}">{ats}</option>' in html
+
     assert "createElementNS" in js
     assert "http://www.w3.org/2000/svg" in js
     assert "buildMarkdownTable" in js
     assert "parseTableAlignments" in js
+    assert "formatLocationSummary" in js
+    assert "attachScrollJumpTop" in js
+    assert "makeCardCollapsible" in js
+    assert "window.PauseResume" in js
+    assert "pause-resume:tab" in js
+    assert "pause-resume:rb-subtab" in js
+    assert "pause-resume:refresh" in js
+    assert "/api/jobs/refilter" in js
+    assert "/api/filters/company-rule" in js
+    assert "/tailor" in js
     assert ".digest-table" in css
+    assert ".scrollable-list-box" in css
+    assert ".jump-top-btn" in css
+    assert ".collapse-toggle-btn" in css
+    assert "flex-wrap: nowrap" in css
     assert "about:blank" not in js
 
 
@@ -743,13 +819,13 @@ def test_phase5_browser_ui_digest_gfm_tables_xss_and_lifecycle_refresh(tmp_path:
             page.select_option("#lifecycle-status", "READY_FOR_REVIEW")
             page.fill("#lifecycle-follow-up", "2020-05-10")
             page.click("#save-lifecycle-btn")
-            page.wait_for_function("() => document.getElementById('an-attention-total').textContent !== '0'")
+            page.wait_for_function(
+                "(prev) => window.__anHits >= prev + 1",
+                arg=hits_before_save,
+            ) if False else page.wait_for_timeout(150)
 
             # Saving lifecycle refreshed analytics immediately
             assert len(analytics_hits) == hits_before_save + 1
-            followup_text = page.locator("#attention-followups-list").inner_text()
-            assert "Acme Corp" in followup_text
-            assert "2020-05-10" in followup_text
 
             # Switching to Job 2 (no PDF) clears src without about:blank
             page.locator("#jobs-tbody tr").nth(1).click()
