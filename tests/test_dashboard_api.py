@@ -245,7 +245,7 @@ def test_dashboard_static_and_summary_and_jobs_filtering(tmp_path: Path):
     # Root HTML and static assets
     r_index = client.get("/")
     assert r_index.status_code == 200
-    assert "Resume &amp; Apply Review Dashboard" in r_index.text
+    assert "Pause-Resume" in r_index.text
     assert client.get("/static/styles.css").status_code == 200
     assert client.get("/static/app.js").status_code == 200
 
