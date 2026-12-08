@@ -176,7 +176,12 @@
         </select>
       </td>
       <td class="muted">manual</td>
-      <td class="muted">Yes</td>
+      <td>
+        <select id="add-board-pinned" class="input input-sm" aria-label="Pinned">
+          <option value="true" selected>Yes</option>
+          <option value="false">No</option>
+        </select>
+      </td>
       <td class="muted">-</td>
       <td class="muted">-</td>
       <td>
@@ -194,6 +199,7 @@
       const atsEl = el("add-board-ats");
       const slugEl = el("add-board-slug");
       const regionEl = el("add-board-region");
+      const pinnedEl = el("add-board-pinned");
       const enabledEl = el("add-board-enabled");
       const company = companyEl ? companyEl.value.trim() : "";
       const slug = slugEl ? slugEl.value.trim() : "";
@@ -210,6 +216,7 @@
             ats: atsEl ? atsEl.value : ATS_PLATFORMS[0],
             slug,
             region: regionEl ? regionEl.value : "global",
+            pinned: pinnedEl ? pinnedEl.value === "true" : true,
             enabled: enabledEl ? enabledEl.value === "true" : true,
           }),
         });
@@ -217,6 +224,7 @@
         if (atsEl) atsEl.value = ATS_PLATFORMS[0];
         if (slugEl) slugEl.value = "";
         if (regionEl) regionEl.value = "global";
+        if (pinnedEl) pinnedEl.value = "true";
         if (enabledEl) enabledEl.value = "true";
         showToast("Board added.", "success");
         await refreshAll();
@@ -254,24 +262,29 @@
     }
 
     const blocked = (cachedSources && cachedSources.blocked_boards) || [];
-    if (!blocked.length) {
-      section.innerHTML = `<h3>Blocked Boards</h3><p class="muted">No blocked boards.</p>`;
-      return;
-    }
+    const headerTitle = blocked.length ? `Blocked Boards (${blocked.length})` : "Blocked Boards";
+    const bodyHtml = !blocked.length
+      ? `<p class="muted">No blocked boards.</p>`
+      : `<div class="blocked-boards-list">
+          ${blocked
+            .map(
+              (b, idx) => `
+            <div class="blocked-board-row">
+              <span><strong>${escapeHtml(b.ats)}</strong> / <code>${escapeHtml(b.slug)}</code> (${escapeHtml(b.region || "global")})</span>
+              <button type="button" class="btn btn-sm btn-secondary" data-unblock-idx="${idx}">Unblock</button>
+            </div>`
+            )
+            .join("")}
+        </div>`;
 
     section.innerHTML = `
-      <h3>Blocked Boards (${blocked.length})</h3>
-      <div class="blocked-boards-list">
-        ${blocked
-          .map(
-            (b, idx) => `
-          <div class="blocked-board-row">
-            <span><strong>${escapeHtml(b.ats)}</strong> / <code>${escapeHtml(b.slug)}</code> (${escapeHtml(b.region || "global")})</span>
-            <button type="button" class="btn btn-sm btn-secondary" data-unblock-idx="${idx}">Unblock</button>
-          </div>`
-          )
-          .join("")}
+      <div class="card-header">
+        <div>
+          <h2>${escapeHtml(headerTitle)}</h2>
+          <p class="card-subtitle muted">Boards excluded from discovery and harvesting.</p>
+        </div>
       </div>
+      <div class="rb-panel-body">${bodyHtml}</div>
     `;
 
     section.querySelectorAll("[data-unblock-idx]").forEach((btn) => {
@@ -352,13 +365,72 @@
     });
   }
 
+  const JSEARCH_DATE_POSTED = ["all", "today", "3days", "week", "month"];
+
   function envBadgeHtml(envName) {
     const name = (envName || "").trim();
-    if (!name) return `<span class="badge badge-muted">Not Set</span>`;
+    if (!name) return `<span class="badge badge-neutral">Not Set</span>`;
     const isSet = Boolean(cachedEnvStatus[name]);
     return isSet
       ? `<span class="badge badge-success">Env Set</span>`
-      : `<span class="badge badge-warning">Not Set</span>`;
+      : `<span class="badge badge-warn">Not Set</span>`;
+  }
+
+  function splitCsv(val) {
+    return String(val || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  function optionalPosInt(val) {
+    const trimmed = String(val == null ? "" : val).trim();
+    if (!trimmed) return null;
+    return Number(trimmed);
+  }
+
+  function settingRowHtml(label, controlHtml, hint) {
+    return `
+      <div class="setting-row">
+        <div class="setting-row-label">${escapeHtml(label)}</div>
+        <div class="setting-row-control">${controlHtml}</div>
+        ${hint ? `<div class="setting-row-hint">${escapeHtml(hint)}</div>` : ""}
+      </div>
+    `;
+  }
+
+  function cardHtml(title, subtitle, bodyHtml) {
+    return `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>${escapeHtml(title)}</h2>
+            ${subtitle ? `<p class="card-subtitle muted">${escapeHtml(subtitle)}</p>` : ""}
+          </div>
+        </div>
+        <div class="rb-panel-body">${bodyHtml}</div>
+      </div>
+    `;
+  }
+
+  function subcardHtml(title, checkboxId, checked, bodyHtml) {
+    return `
+      <div class="sources-subcard">
+        <div class="sources-subcard-header">
+          <h3>${escapeHtml(title)}</h3>
+          <label class="checkbox-label"><input type="checkbox" id="${checkboxId}" ${checked ? "checked" : ""} /> Enabled</label>
+        </div>
+        ${bodyHtml}
+      </div>
+    `;
+  }
+
+  function envControlHtml(inputId, value, envName) {
+    return `<div class="sources-env-control"><input type="text" id="${inputId}" class="input input-sm" value="${escapeHtml(value)}" />${envBadgeHtml(envName)}</div>`;
+  }
+
+  function saveBarHtml(btnId) {
+    return `<div class="settings-sticky-save-bar"><button type="button" id="${btnId}" class="btn btn-primary">Save</button></div>`;
   }
 
   function validateEnvName(name, label) {
@@ -370,6 +442,154 @@
       );
     }
     return trimmed;
+  }
+
+  function renderAdzunaQueryCard(q, idx) {
+    return `
+      <div class="query-row-card" data-adzuna-q-idx="${idx}">
+        <div class="query-row-fields">
+          <label class="query-field"><span>Name</span><input type="text" class="input input-sm az-q-name" value="${escapeHtml(q.name || "")}" placeholder="us_python" /></label>
+          <label class="query-field"><span>Country</span><input type="text" class="input input-sm az-q-country" value="${escapeHtml(q.country || "us")}" placeholder="us" /></label>
+          <label class="query-field"><span>What</span><input type="text" class="input input-sm az-q-what" value="${escapeHtml(q.what || "")}" placeholder="python engineer" /></label>
+          <label class="query-field"><span>Where</span><input type="text" class="input input-sm az-q-where" value="${escapeHtml(q.where || "")}" placeholder="remote" /></label>
+          <label class="query-field"><span>Max Days Old</span><input type="number" min="1" class="input input-sm az-q-max-days" value="${escapeHtml(q.max_days_old ?? "")}" placeholder="any" /></label>
+          <label class="query-field"><span>Results / Page</span><input type="number" min="1" max="50" class="input input-sm az-q-rpp" value="${escapeHtml(q.results_per_page ?? 50)}" /></label>
+          <label class="query-field"><span>Max Pages</span><input type="number" min="1" class="input input-sm az-q-max-pages" value="${escapeHtml(q.max_pages ?? 1)}" /></label>
+          <label class="checkbox-label query-field-check"><input type="checkbox" class="az-q-enabled" ${q.enabled !== false ? "checked" : ""} /> Enabled</label>
+        </div>
+        <button type="button" class="btn btn-sm btn-danger" data-adzuna-del="${idx}">Delete</button>
+      </div>
+    `;
+  }
+
+  function renderJsearchQueryCard(q, idx) {
+    const dp = q.date_posted || "week";
+    return `
+      <div class="query-row-card" data-jsearch-q-idx="${idx}">
+        <div class="query-row-fields">
+          <label class="query-field"><span>Name</span><input type="text" class="input input-sm jsch-q-name" value="${escapeHtml(q.name || "")}" placeholder="remote_backend" /></label>
+          <label class="query-field"><span>Query</span><input type="text" class="input input-sm jsch-q-query" value="${escapeHtml(q.query || "")}" placeholder="backend engineer remote" /></label>
+          <label class="query-field"><span>Date Posted</span>
+            <select class="input input-sm jsch-q-date-posted">
+              ${JSEARCH_DATE_POSTED.map((opt) => `<option value="${opt}" ${dp === opt ? "selected" : ""}>${opt}</option>`).join("")}
+            </select>
+          </label>
+          <label class="query-field"><span>Num Pages</span><input type="number" min="1" class="input input-sm jsch-q-num-pages" value="${escapeHtml(q.num_pages ?? 1)}" /></label>
+          <label class="checkbox-label query-field-check"><input type="checkbox" class="jsch-q-remote" ${q.remote_jobs_only ? "checked" : ""} /> Remote Only</label>
+          <label class="checkbox-label query-field-check"><input type="checkbox" class="jsch-q-enabled" ${q.enabled !== false ? "checked" : ""} /> Enabled</label>
+        </div>
+        <button type="button" class="btn btn-sm btn-danger" data-jsearch-del="${idx}">Delete</button>
+      </div>
+    `;
+  }
+
+  function collectFeedsPayload(panel, validateEnv) {
+    const src = cachedSources || {};
+    const pf = src.public_feeds || {};
+    const himalayas = pf.himalayas || {};
+    const remotive = pf.remotive || {};
+    const jobicy = pf.jobicy || {};
+    const apiAgg = src.api_aggregators || {};
+    const adzuna = apiAgg.adzuna || {};
+    const jsearch = apiAgg.jsearch || {};
+
+    const rawHimalayasEnv = el("pf-himalayas-api-key-env").value;
+    const rawAdzunaIdEnv = el("adzuna-app-id-env").value;
+    const rawAdzunaKeyEnv = el("adzuna-app-key-env").value;
+    const rawJsearchKeyEnv = el("jsearch-api-key-env").value;
+
+    const himalayasEnv = validateEnv
+      ? validateEnvName(rawHimalayasEnv, "Himalayas API Key Env Var") || "HIMALAYAS_API_KEY"
+      : rawHimalayasEnv.trim();
+    const adzunaAppIdEnv = validateEnv
+      ? validateEnvName(rawAdzunaIdEnv, "Adzuna App ID Env Var")
+      : rawAdzunaIdEnv.trim();
+    const adzunaAppKeyEnv = validateEnv
+      ? validateEnvName(rawAdzunaKeyEnv, "Adzuna App Key Env Var")
+      : rawAdzunaKeyEnv.trim();
+    const jsearchKeyEnv = validateEnv
+      ? validateEnvName(rawJsearchKeyEnv, "JSearch API Key Env Var")
+      : rawJsearchKeyEnv.trim();
+
+    const existingAdzunaQueries = Array.isArray(adzuna.queries) ? adzuna.queries : [];
+    const adzunaQueries = Array.from(panel.querySelectorAll("[data-adzuna-q-idx]")).map((row, idx) => {
+      const base = existingAdzunaQueries[idx] || {};
+      return Object.assign({}, base, {
+        name: row.querySelector(".az-q-name").value.trim(),
+        enabled: row.querySelector(".az-q-enabled").checked,
+        country: row.querySelector(".az-q-country").value.trim().toLowerCase(),
+        what: row.querySelector(".az-q-what").value.trim(),
+        where: row.querySelector(".az-q-where").value.trim(),
+        max_days_old: optionalPosInt(row.querySelector(".az-q-max-days").value),
+        results_per_page: Number(row.querySelector(".az-q-rpp").value || 50),
+        max_pages: Number(row.querySelector(".az-q-max-pages").value || 1),
+      });
+    });
+
+    const existingJsearchQueries = Array.isArray(jsearch.queries) ? jsearch.queries : [];
+    const jsearchQueries = Array.from(panel.querySelectorAll("[data-jsearch-q-idx]")).map((row, idx) => {
+      const base = existingJsearchQueries[idx] || {};
+      return Object.assign({}, base, {
+        name: row.querySelector(".jsch-q-name").value.trim(),
+        enabled: row.querySelector(".jsch-q-enabled").checked,
+        query: row.querySelector(".jsch-q-query").value.trim(),
+        date_posted: row.querySelector(".jsch-q-date-posted").value || "week",
+        remote_jobs_only: row.querySelector(".jsch-q-remote").checked,
+        num_pages: Number(row.querySelector(".jsch-q-num-pages").value || 1),
+      });
+    });
+
+    return Object.assign({}, src, {
+      public_feeds: {
+        ...pf,
+        enabled: el("pf-enabled").checked,
+        delay_between_requests_sec: Number(el("pf-delay").value || 1.0),
+        himalayas: {
+          ...himalayas,
+          enabled: el("pf-himalayas-enabled").checked,
+          max_pages: Number(el("pf-himalayas-pages").value || 2),
+          limit: Number(el("pf-himalayas-limit").value || 50),
+          queries: splitCsv(el("pf-himalayas-queries").value),
+          country: el("pf-himalayas-country").value.trim(),
+          seniority: splitCsv(el("pf-himalayas-seniority").value),
+          worldwide_only: el("pf-himalayas-worldwide").checked,
+          api_key_env: himalayasEnv,
+        },
+        remotive: {
+          ...remotive,
+          enabled: el("pf-remotive-enabled").checked,
+          searches: splitCsv(el("pf-remotive-searches").value),
+          category: el("pf-remotive-category").value.trim(),
+          limit: optionalPosInt(el("pf-remotive-limit").value),
+        },
+        jobicy: {
+          ...jobicy,
+          enabled: el("pf-jobicy-enabled").checked,
+          count: Number(el("pf-jobicy-count").value || 50),
+          tags: splitCsv(el("pf-jobicy-tags").value),
+          geo: el("pf-jobicy-geo").value.trim(),
+          industry: el("pf-jobicy-industry").value.trim(),
+        },
+      },
+      api_aggregators: {
+        ...apiAgg,
+        enabled: el("agg-enabled").checked,
+        delay_between_requests_sec: Number(el("agg-delay").value || 1.0),
+        adzuna: {
+          ...adzuna,
+          enabled: el("adzuna-enabled").checked,
+          app_id_env: adzunaAppIdEnv,
+          app_key_env: adzunaAppKeyEnv,
+          queries: adzunaQueries,
+        },
+        jsearch: {
+          ...jsearch,
+          enabled: el("jsearch-enabled").checked,
+          api_key_env: jsearchKeyEnv,
+          queries: jsearchQueries,
+        },
+      },
+    });
   }
 
   function renderFeedsPanel(extra) {
@@ -388,89 +608,209 @@
     const apiAgg = src.api_aggregators || {};
     const adzuna = apiAgg.adzuna || {};
     const jsearch = apiAgg.jsearch || {};
+    const adzunaQueries = Array.isArray(adzuna.queries) ? adzuna.queries : [];
+    const jsearchQueries = Array.isArray(jsearch.queries) ? jsearch.queries : [];
+
+    const publicFeedsBody = `
+      <div class="setting-stack">
+        ${settingRowHtml("Enabled", `<label class="checkbox-label"><input type="checkbox" id="pf-enabled" ${pf.enabled ? "checked" : ""} /> Enable public feeds</label>`)}
+        ${settingRowHtml("Delay Between Requests (sec)", `<input type="number" step="0.1" min="0" id="pf-delay" class="input input-sm" value="${escapeHtml(pf.delay_between_requests_sec ?? 1.0)}" />`)}
+      </div>
+      ${subcardHtml(
+        "Himalayas",
+        "pf-himalayas-enabled",
+        Boolean(himalayas.enabled),
+        `<div class="setting-stack">
+          ${settingRowHtml("Max Pages", `<input type="number" min="1" id="pf-himalayas-pages" class="input input-sm" value="${escapeHtml(himalayas.max_pages ?? 2)}" />`)}
+          ${settingRowHtml("Limit", `<input type="number" min="1" id="pf-himalayas-limit" class="input input-sm" value="${escapeHtml(himalayas.limit ?? 50)}" />`)}
+          ${settingRowHtml("Queries (comma-sep)", `<input type="text" id="pf-himalayas-queries" class="input input-sm" value="${escapeHtml((himalayas.queries || []).join(", "))}" />`)}
+          ${settingRowHtml("Country", `<input type="text" id="pf-himalayas-country" class="input input-sm" value="${escapeHtml(himalayas.country || "")}" />`)}
+          ${settingRowHtml("Seniority (comma-sep)", `<input type="text" id="pf-himalayas-seniority" class="input input-sm" value="${escapeHtml((himalayas.seniority || []).join(", "))}" />`)}
+          ${settingRowHtml("Worldwide Only", `<label class="checkbox-label"><input type="checkbox" id="pf-himalayas-worldwide" ${himalayas.worldwide_only ? "checked" : ""} /> Restrict to worldwide remote</label>`)}
+          ${settingRowHtml("API Key Env Var", envControlHtml("pf-himalayas-api-key-env", himalayas.api_key_env || "HIMALAYAS_API_KEY", himalayas.api_key_env || "HIMALAYAS_API_KEY"))}
+        </div>`
+      )}
+      ${subcardHtml(
+        "Remotive",
+        "pf-remotive-enabled",
+        Boolean(remotive.enabled),
+        `<div class="setting-stack">
+          ${settingRowHtml("Searches (comma-sep)", `<input type="text" id="pf-remotive-searches" class="input input-sm" value="${escapeHtml((remotive.searches || []).join(", "))}" />`)}
+          ${settingRowHtml("Category", `<input type="text" id="pf-remotive-category" class="input input-sm" value="${escapeHtml(remotive.category || "")}" />`)}
+          ${settingRowHtml("Limit", `<input type="number" min="1" id="pf-remotive-limit" class="input input-sm" value="${escapeHtml(remotive.limit ?? 100)}" placeholder="optional" />`)}
+        </div>`
+      )}
+      ${subcardHtml(
+        "Jobicy",
+        "pf-jobicy-enabled",
+        Boolean(jobicy.enabled),
+        `<div class="setting-stack">
+          ${settingRowHtml("Count", `<input type="number" min="1" max="100" id="pf-jobicy-count" class="input input-sm" value="${escapeHtml(jobicy.count ?? 50)}" />`)}
+          ${settingRowHtml("Tags (comma-sep)", `<input type="text" id="pf-jobicy-tags" class="input input-sm" value="${escapeHtml((jobicy.tags || []).join(", "))}" />`)}
+          ${settingRowHtml("Geo", `<input type="text" id="pf-jobicy-geo" class="input input-sm" value="${escapeHtml(jobicy.geo || "")}" />`)}
+          ${settingRowHtml("Industry", `<input type="text" id="pf-jobicy-industry" class="input input-sm" value="${escapeHtml(jobicy.industry || "")}" />`)}
+        </div>`
+      )}
+    `;
+
+    const apiAggBody = `
+      <div class="setting-stack">
+        ${settingRowHtml("Enabled", `<label class="checkbox-label"><input type="checkbox" id="agg-enabled" ${apiAgg.enabled ? "checked" : ""} /> Enable API aggregators</label>`)}
+        ${settingRowHtml("Delay Between Requests (sec)", `<input type="number" step="0.1" min="0" id="agg-delay" class="input input-sm" value="${escapeHtml(apiAgg.delay_between_requests_sec ?? 1.0)}" />`)}
+      </div>
+      ${subcardHtml(
+        "Adzuna",
+        "adzuna-enabled",
+        Boolean(adzuna.enabled),
+        `<div class="setting-stack">
+          ${settingRowHtml("App ID Env Var", envControlHtml("adzuna-app-id-env", adzuna.app_id_env || "", adzuna.app_id_env))}
+          ${settingRowHtml("App Key Env Var", envControlHtml("adzuna-app-key-env", adzuna.app_key_env || "", adzuna.app_key_env))}
+        </div>
+        <div class="sources-queries-section">
+          <h4>Queries</h4>
+          <div id="adzuna-queries-list">
+            ${adzunaQueries.map((q, i) => renderAdzunaQueryCard(q, i)).join("")}
+          </div>
+          <button type="button" id="adzuna-add-query-btn" class="btn btn-sm btn-secondary">+ Add Query</button>
+        </div>`
+      )}
+      ${subcardHtml(
+        "JSearch",
+        "jsearch-enabled",
+        Boolean(jsearch.enabled),
+        `<div class="setting-stack">
+          ${settingRowHtml("API Key Env Var", envControlHtml("jsearch-api-key-env", jsearch.api_key_env || "", jsearch.api_key_env))}
+        </div>
+        <div class="sources-queries-section">
+          <h4>Queries</h4>
+          <div id="jsearch-queries-list">
+            ${jsearchQueries.map((q, i) => renderJsearchQueryCard(q, i)).join("")}
+          </div>
+          <button type="button" id="jsearch-add-query-btn" class="btn btn-sm btn-secondary">+ Add Query</button>
+        </div>`
+      )}
+    `;
 
     panel.innerHTML = `
-      <div class="card">
-        <h3>Public Feeds</h3>
-        <div class="form-grid">
-          <label class="checkbox-label"><input type="checkbox" id="pf-enabled" ${pf.enabled ? "checked" : ""} /> Enabled</label>
-          <label>Delay Between Requests (sec) <input type="number" step="0.1" id="pf-delay" value="${escapeHtml(pf.delay_between_requests_sec ?? 1.0)}" /></label>
-        </div>
-        <div class="form-grid">
-          <fieldset><legend>Himalayas</legend>
-            <label class="checkbox-label"><input type="checkbox" id="pf-himalayas-enabled" ${himalayas.enabled ? "checked" : ""} /> Enabled</label>
-            <label>Max Pages <input type="number" id="pf-himalayas-pages" value="${escapeHtml(himalayas.max_pages ?? 3)}" /></label>
-          </fieldset>
-          <fieldset><legend>Remotive</legend>
-            <label class="checkbox-label"><input type="checkbox" id="pf-remotive-enabled" ${remotive.enabled ? "checked" : ""} /> Enabled</label>
-            <label>Categories (comma-sep) <input type="text" id="pf-remotive-cats" value="${escapeHtml((remotive.categories || []).join(", "))}" /></label>
-          </fieldset>
-          <fieldset><legend>Jobicy</legend>
-            <label class="checkbox-label"><input type="checkbox" id="pf-jobicy-enabled" ${jobicy.enabled ? "checked" : ""} /> Enabled</label>
-            <label>Count <input type="number" id="pf-jobicy-count" value="${escapeHtml(jobicy.count ?? 50)}" /></label>
-          </fieldset>
-        </div>
-      </div>
-
-      <div class="card">
-        <h3>API Aggregators (Env-Var Names Only)</h3>
-        <div class="form-grid">
-          <label class="checkbox-label"><input type="checkbox" id="agg-enabled" ${apiAgg.enabled ? "checked" : ""} /> Enabled</label>
-          <label>Delay Between Requests (sec) <input type="number" step="0.1" id="agg-delay" value="${escapeHtml(apiAgg.delay_between_requests_sec ?? 1.0)}" /></label>
-        </div>
-        <fieldset><legend>Adzuna</legend>
-          <label class="checkbox-label"><input type="checkbox" id="adzuna-enabled" ${adzuna.enabled ? "checked" : ""} /> Enabled</label>
-          <label>App ID Env Var <input type="text" id="adzuna-app-id-env" value="${escapeHtml(adzuna.app_id_env || "")}" /> ${envBadgeHtml(adzuna.app_id_env)}</label>
-          <label>App Key Env Var <input type="text" id="adzuna-app-key-env" value="${escapeHtml(adzuna.app_key_env || "")}" /> ${envBadgeHtml(adzuna.app_key_env)}</label>
-          <label>Queries (JSON array) <textarea id="adzuna-queries" rows="3">${escapeHtml(JSON.stringify(adzuna.queries || [], null, 2))}</textarea></label>
-        </fieldset>
-        <fieldset><legend>JSearch</legend>
-          <label class="checkbox-label"><input type="checkbox" id="jsearch-enabled" ${jsearch.enabled ? "checked" : ""} /> Enabled</label>
-          <label>API Key Env Var <input type="text" id="jsearch-api-key-env" value="${escapeHtml(jsearch.api_key_env || "")}" /> ${envBadgeHtml(jsearch.api_key_env)}</label>
-          <label>Queries (JSON array) <textarea id="jsearch-queries" rows="3">${escapeHtml(JSON.stringify(jsearch.queries || [], null, 2))}</textarea></label>
-        </fieldset>
-        <button type="button" id="save-feeds-btn" class="btn btn-primary">Save</button>
-      </div>
+      ${cardHtml("Public Feeds", "Configure free public remote job feeds.", publicFeedsBody)}
+      ${cardHtml("API Aggregators", "Env-var names only; raw API keys are never stored.", apiAggBody)}
+      ${saveBarHtml("save-feeds-btn")}
     `;
+
+    el("adzuna-add-query-btn").addEventListener("click", () => {
+      const next = collectFeedsPayload(panel, false);
+      next.api_aggregators.adzuna.queries.push({
+        name: "",
+        enabled: true,
+        country: "us",
+        what: "",
+        where: "",
+        max_days_old: null,
+        results_per_page: 50,
+        max_pages: 1,
+      });
+      cachedSources = next;
+      renderFeedsPanel(extra);
+    });
+
+    panel.querySelectorAll("[data-adzuna-del]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-adzuna-del"));
+        const next = collectFeedsPayload(panel, false);
+        next.api_aggregators.adzuna.queries = next.api_aggregators.adzuna.queries.filter((_, i) => i !== idx);
+        cachedSources = next;
+        renderFeedsPanel(extra);
+      });
+    });
+
+    el("jsearch-add-query-btn").addEventListener("click", () => {
+      const next = collectFeedsPayload(panel, false);
+      next.api_aggregators.jsearch.queries.push({
+        name: "",
+        enabled: true,
+        query: "",
+        date_posted: "week",
+        remote_jobs_only: false,
+        num_pages: 1,
+      });
+      cachedSources = next;
+      renderFeedsPanel(extra);
+    });
+
+    panel.querySelectorAll("[data-jsearch-del]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-jsearch-del"));
+        const next = collectFeedsPayload(panel, false);
+        next.api_aggregators.jsearch.queries = next.api_aggregators.jsearch.queries.filter((_, i) => i !== idx);
+        cachedSources = next;
+        renderFeedsPanel(extra);
+      });
+    });
 
     el("save-feeds-btn").addEventListener("click", async () => {
       try {
-        const adzunaAppIdEnv = validateEnvName(el("adzuna-app-id-env").value, "Adzuna App ID Env Var");
-        const adzunaAppKeyEnv = validateEnvName(el("adzuna-app-key-env").value, "Adzuna App Key Env Var");
-        const jsearchKeyEnv = validateEnvName(el("jsearch-api-key-env").value, "JSearch API Key Env Var");
-
-        const next = Object.assign({}, cachedSources || {}, {
-          public_feeds: {
-            ...(pf || {}),
-            enabled: el("pf-enabled").checked,
-            delay_between_requests_sec: Number(el("pf-delay").value || 1.0),
-            himalayas: { ...(himalayas || {}), enabled: el("pf-himalayas-enabled").checked, max_pages: Number(el("pf-himalayas-pages").value || 3) },
-            remotive: { ...(remotive || {}), enabled: el("pf-remotive-enabled").checked, categories: el("pf-remotive-cats").value.split(",").map((s) => s.trim()).filter(Boolean) },
-            jobicy: { ...(jobicy || {}), enabled: el("pf-jobicy-enabled").checked, count: Number(el("pf-jobicy-count").value || 50) },
-          },
-          api_aggregators: {
-            ...(apiAgg || {}),
-            enabled: el("agg-enabled").checked,
-            delay_between_requests_sec: Number(el("agg-delay").value || 1.0),
-            adzuna: {
-              ...(adzuna || {}),
-              enabled: el("adzuna-enabled").checked,
-              app_id_env: adzunaAppIdEnv,
-              app_key_env: adzunaAppKeyEnv,
-              queries: JSON.parse(el("adzuna-queries").value || "[]"),
-            },
-            jsearch: {
-              ...(jsearch || {}),
-              enabled: el("jsearch-enabled").checked,
-              api_key_env: jsearchKeyEnv,
-              queries: JSON.parse(el("jsearch-queries").value || "[]"),
-            },
-          },
-        });
+        const next = collectFeedsPayload(panel, true);
         await saveSourcesPayload(next, "Feeds & APIs saved.");
       } catch (err) {
         showToast(err.message || "Failed to save Feeds & APIs", "error");
       }
+    });
+  }
+
+  function renderJobSpyQueryCard(q, idx) {
+    return `
+      <div class="query-row-card" data-js-q-idx="${idx}">
+        <div class="query-row-fields">
+          <label class="query-field"><span>Name</span><input type="text" class="input input-sm js-q-name" value="${escapeHtml(q.name || "")}" placeholder="us_python" /></label>
+          <label class="query-field"><span>Sites (comma-sep)</span><input type="text" class="input input-sm js-q-sites" value="${escapeHtml((q.sites || ["indeed", "linkedin"]).join(", "))}" placeholder="indeed, linkedin" /></label>
+          <label class="query-field"><span>Search Term</span><input type="text" class="input input-sm js-q-term" value="${escapeHtml(q.search_term || "")}" placeholder="Software Engineer" /></label>
+          <label class="query-field"><span>Location</span><input type="text" class="input input-sm js-q-loc" value="${escapeHtml(q.location || "")}" placeholder="Remote" /></label>
+          <label class="query-field"><span>Country (Indeed)</span><input type="text" class="input input-sm js-q-country" value="${escapeHtml(q.country_indeed ?? "")}" placeholder="USA" /></label>
+          <label class="query-field"><span>Results Wanted</span><input type="number" min="1" class="input input-sm js-q-results" value="${escapeHtml(q.results_wanted ?? 25)}" /></label>
+          <label class="query-field"><span>Hours Old</span><input type="number" min="1" class="input input-sm js-q-hours" value="${escapeHtml(q.hours_old ?? "")}" placeholder="any" /></label>
+          <label class="checkbox-label query-field-check"><input type="checkbox" class="js-q-remote" ${q.is_remote ? "checked" : ""} /> Remote Only</label>
+          <label class="checkbox-label query-field-check"><input type="checkbox" class="js-q-enabled" ${q.enabled !== false ? "checked" : ""} /> Enabled</label>
+        </div>
+        <button type="button" class="btn btn-sm btn-danger" data-js-del="${idx}">Delete</button>
+      </div>
+    `;
+  }
+
+  function collectJobSpyPayload(panel) {
+    const src = cachedSources || {};
+    const js = src.jobspy_searches || {};
+    const existingQueries = Array.isArray(js.queries) ? js.queries : [];
+
+    const updatedQueries = Array.from(panel.querySelectorAll("[data-js-q-idx]")).map((row, idx) => {
+      const base = existingQueries[idx] || {};
+      const sites = splitCsv(row.querySelector(".js-q-sites").value);
+      const country = row.querySelector(".js-q-country").value.trim();
+      return Object.assign({}, base, {
+        name: row.querySelector(".js-q-name").value.trim(),
+        enabled: row.querySelector(".js-q-enabled").checked,
+        sites: sites.length ? sites : ["indeed"],
+        search_term: row.querySelector(".js-q-term").value.trim(),
+        location: row.querySelector(".js-q-loc").value.trim(),
+        country_indeed: country || null,
+        is_remote: row.querySelector(".js-q-remote").checked,
+        hours_old: optionalPosInt(row.querySelector(".js-q-hours").value),
+        results_wanted: Number(row.querySelector(".js-q-results").value || 25),
+      });
+    });
+
+    return Object.assign({}, src, {
+      jobspy_searches: {
+        ...js,
+        enabled: el("js-enabled").checked,
+        delay_between_queries_sec: Number(el("js-delay").value || 5),
+        proxies: splitCsv(el("js-proxies").value),
+        linkedin_delay_sec: Number(el("js-li-delay").value || 5),
+        linkedin_jitter_sec: Number(el("js-li-jitter").value || 2),
+        linkedin_circuit_breaker: el("js-li-cb").checked,
+        linkedin_search_fallback: el("js-li-fb").checked,
+        linkedin_fallback_backends: splitCsv(el("js-li-backends").value),
+        queries: updatedQueries,
+      },
     });
   }
 
@@ -485,80 +825,61 @@
     const js = (cachedSources && cachedSources.jobspy_searches) || {};
     const queries = Array.isArray(js.queries) ? js.queries : [];
 
-    panel.innerHTML = `
-      <div class="card">
-        <h3>JobSpy Searches</h3>
-        <div class="form-grid">
-          <label class="checkbox-label"><input type="checkbox" id="js-enabled" ${js.enabled ? "checked" : ""} /> Enabled</label>
-          <label>Delay Between Queries (sec) <input type="number" step="0.5" id="js-delay" value="${escapeHtml(js.delay_between_queries_sec ?? 5)}" /></label>
-          <label>Proxies (comma-sep) <input type="text" id="js-proxies" value="${escapeHtml((js.proxies || []).join(", "))}" /></label>
-          <label>LinkedIn Delay (sec) <input type="number" step="0.5" id="js-li-delay" value="${escapeHtml(js.linkedin_delay_sec ?? 5)}" /></label>
-          <label>LinkedIn Jitter (sec) <input type="number" step="0.5" id="js-li-jitter" value="${escapeHtml(js.linkedin_jitter_sec ?? 2)}" /></label>
-          <label class="checkbox-label"><input type="checkbox" id="js-li-cb" ${js.linkedin_circuit_breaker ? "checked" : ""} /> LinkedIn Circuit Breaker</label>
-          <label class="checkbox-label"><input type="checkbox" id="js-li-fb" ${js.linkedin_search_fallback ? "checked" : ""} /> LinkedIn Search Fallback</label>
-          <label>Fallback Backends (comma-sep) <input type="text" id="js-li-backends" value="${escapeHtml((js.linkedin_fallback_backends || []).join(", "))}" /></label>
-        </div>
+    const jobspyBody = `
+      <div class="setting-stack">
+        ${settingRowHtml("Enabled", `<label class="checkbox-label"><input type="checkbox" id="js-enabled" ${js.enabled ? "checked" : ""} /> Enable JobSpy searches</label>`)}
+        ${settingRowHtml("Delay Between Queries (sec)", `<input type="number" step="0.5" min="0" id="js-delay" class="input input-sm" value="${escapeHtml(js.delay_between_queries_sec ?? 5)}" />`)}
+        ${settingRowHtml("Proxies (comma-sep)", `<input type="text" id="js-proxies" class="input input-sm" value="${escapeHtml((js.proxies || []).join(", "))}" />`)}
+        ${settingRowHtml("LinkedIn Delay (sec)", `<input type="number" step="0.5" min="0" id="js-li-delay" class="input input-sm" value="${escapeHtml(js.linkedin_delay_sec ?? 5)}" />`)}
+        ${settingRowHtml("LinkedIn Jitter (sec)", `<input type="number" step="0.5" min="0" id="js-li-jitter" class="input input-sm" value="${escapeHtml(js.linkedin_jitter_sec ?? 2)}" />`)}
+        ${settingRowHtml("LinkedIn Circuit Breaker", `<label class="checkbox-label"><input type="checkbox" id="js-li-cb" ${js.linkedin_circuit_breaker ? "checked" : ""} /> Pause LinkedIn on repeated blocks</label>`)}
+        ${settingRowHtml("LinkedIn Search Fallback", `<label class="checkbox-label"><input type="checkbox" id="js-li-fb" ${js.linkedin_search_fallback ? "checked" : ""} /> Fall back to web search when blocked</label>`)}
+        ${settingRowHtml("Fallback Backends (comma-sep)", `<input type="text" id="js-li-backends" class="input input-sm" value="${escapeHtml((js.linkedin_fallback_backends || []).join(", "))}" />`)}
+      </div>
+      <div class="sources-queries-section">
         <h4>Queries</h4>
         <div id="js-queries-list">
-          ${queries
-            .map(
-              (q, i) => `
-            <div class="query-card" data-js-q-idx="${i}">
-              <input type="text" class="js-q-term" value="${escapeHtml(q.search_term || "")}" placeholder="search_term" />
-              <input type="text" class="js-q-loc" value="${escapeHtml(q.location || "")}" placeholder="location" />
-              <button type="button" class="btn btn-sm btn-danger" data-js-del="${i}">Delete</button>
-            </div>`
-            )
-            .join("")}
+          ${queries.map((q, i) => renderJobSpyQueryCard(q, i)).join("")}
         </div>
         <button type="button" id="js-add-query-btn" class="btn btn-sm btn-secondary">+ Add Query</button>
-        <button type="button" id="save-jobspy-btn" class="btn btn-primary">Save</button>
       </div>
     `;
 
+    panel.innerHTML = `
+      ${cardHtml("JobSpy Searches", "Configure JobSpy scraping queries and rate limits.", jobspyBody)}
+      ${saveBarHtml("save-jobspy-btn")}
+    `;
+
     el("js-add-query-btn").addEventListener("click", () => {
-      const nextQueries = queries.concat([{ search_term: "", location: "" }]);
-      cachedSources = Object.assign({}, cachedSources || {}, {
-        jobspy_searches: Object.assign({}, js, { queries: nextQueries }),
+      const next = collectJobSpyPayload(panel);
+      next.jobspy_searches.queries.push({
+        name: "",
+        enabled: true,
+        sites: ["indeed", "linkedin"],
+        search_term: "",
+        location: "",
+        country_indeed: "USA",
+        is_remote: false,
+        hours_old: null,
+        results_wanted: 25,
       });
+      cachedSources = next;
       renderJobSpyPanel(extra);
     });
 
     panel.querySelectorAll("[data-js-del]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const idx = Number(btn.getAttribute("data-js-del"));
-        const nextQueries = queries.filter((_, i) => i !== idx);
-        cachedSources = Object.assign({}, cachedSources || {}, {
-          jobspy_searches: Object.assign({}, js, { queries: nextQueries }),
-        });
+        const next = collectJobSpyPayload(panel);
+        next.jobspy_searches.queries = next.jobspy_searches.queries.filter((_, i) => i !== idx);
+        cachedSources = next;
         renderJobSpyPanel(extra);
       });
     });
 
     el("save-jobspy-btn").addEventListener("click", async () => {
       try {
-        const updatedQueries = Array.from(panel.querySelectorAll("[data-js-q-idx]")).map((row, idx) => {
-          const base = queries[idx] || {};
-          return Object.assign({}, base, {
-            search_term: row.querySelector(".js-q-term").value.trim(),
-            location: row.querySelector(".js-q-loc").value.trim(),
-          });
-        });
-
-        const next = Object.assign({}, cachedSources || {}, {
-          jobspy_searches: {
-            ...js,
-            enabled: el("js-enabled").checked,
-            delay_between_queries_sec: Number(el("js-delay").value || 5),
-            proxies: el("js-proxies").value.split(",").map((s) => s.trim()).filter(Boolean),
-            linkedin_delay_sec: Number(el("js-li-delay").value || 5),
-            linkedin_jitter_sec: Number(el("js-li-jitter").value || 2),
-            linkedin_circuit_breaker: el("js-li-cb").checked,
-            linkedin_search_fallback: el("js-li-fb").checked,
-            linkedin_fallback_backends: el("js-li-backends").value.split(",").map((s) => s.trim()).filter(Boolean),
-            queries: updatedQueries,
-          },
-        });
+        const next = collectJobSpyPayload(panel);
         await saveSourcesPayload(next, "JobSpy settings saved.");
       } catch (err) {
         showToast(err.message || "Failed to save JobSpy settings", "error");
@@ -578,36 +899,37 @@
     const bh = src.board_harvesting || {};
     const st = src.settings || {};
 
-    panel.innerHTML = `
-      <div class="card">
-        <h3>Board Harvesting</h3>
-        <div class="form-grid">
-          <label class="checkbox-label"><input type="checkbox" id="bh-enabled" ${bh.enabled ? "checked" : ""} /> Enabled</label>
-          <label class="checkbox-label"><input type="checkbox" id="bh-from-db" ${bh.harvest_from_db ? "checked" : ""} /> Harvest from DB</label>
-          <label class="checkbox-label"><input type="checkbox" id="bh-from-search" ${bh.harvest_from_search ? "checked" : ""} /> Harvest from Search</label>
-          <label class="checkbox-label"><input type="checkbox" id="bh-prefilter" ${bh.require_prefilter_match_on_search ? "checked" : ""} /> Require Prefilter Match on Search</label>
-          <label>Search Delay (sec) <input type="number" step="0.5" id="bh-delay" value="${escapeHtml(bh.search_delay_sec ?? 2)}" /></label>
-          <label>Max Results / Query <input type="number" id="bh-max-res" value="${escapeHtml(bh.max_results_per_query ?? 20)}" /></label>
-          <label>Max New Boards / Run <input type="number" id="bh-max-new" value="${escapeHtml(bh.max_new_boards_per_run ?? 25)}" /></label>
-          <label>Search Backends (comma-sep) <input type="text" id="bh-backends" value="${escapeHtml((bh.search_backends || []).join(", "))}" /></label>
-          <label>Search Queries (newline-sep) <textarea id="bh-queries" rows="3">${escapeHtml((bh.search_queries || []).join("\n"))}</textarea></label>
-        </div>
+    const harvestingBody = `
+      <div class="setting-stack">
+        ${settingRowHtml("Enabled", `<label class="checkbox-label"><input type="checkbox" id="bh-enabled" ${bh.enabled ? "checked" : ""} /> Enable board harvesting</label>`)}
+        ${settingRowHtml("Harvest from DB", `<label class="checkbox-label"><input type="checkbox" id="bh-from-db" ${bh.harvest_from_db ? "checked" : ""} /> Extract ATS boards from stored jobs</label>`)}
+        ${settingRowHtml("Harvest from Search", `<label class="checkbox-label"><input type="checkbox" id="bh-from-search" ${bh.harvest_from_search ? "checked" : ""} /> Discover boards via web search</label>`)}
+        ${settingRowHtml("Require Prefilter Match on Search", `<label class="checkbox-label"><input type="checkbox" id="bh-prefilter" ${bh.require_prefilter_match_on_search ? "checked" : ""} /> Only add boards matching prefilter</label>`)}
+        ${settingRowHtml("Search Delay (sec)", `<input type="number" step="0.5" min="0" id="bh-delay" class="input input-sm" value="${escapeHtml(bh.search_delay_sec ?? 2)}" />`)}
+        ${settingRowHtml("Max Results / Query", `<input type="number" min="1" id="bh-max-res" class="input input-sm" value="${escapeHtml(bh.max_results_per_query ?? 20)}" />`)}
+        ${settingRowHtml("Max New Boards / Run", `<input type="number" min="1" id="bh-max-new" class="input input-sm" value="${escapeHtml(bh.max_new_boards_per_run ?? 25)}" />`)}
+        ${settingRowHtml("Search Backends (comma-sep)", `<input type="text" id="bh-backends" class="input input-sm" value="${escapeHtml((bh.search_backends || []).join(", "))}" />`)}
+        ${settingRowHtml("Search Queries (newline-sep)", `<textarea id="bh-queries" class="input" rows="3">${escapeHtml((bh.search_queries || []).join("\n"))}</textarea>`)}
       </div>
+    `;
 
-      <div class="card">
-        <h3>General Source Settings</h3>
-        <div class="form-grid">
-          <label>Request Timeout (sec) <input type="number" id="st-timeout" value="${escapeHtml(st.request_timeout_sec ?? 20)}" /></label>
-          <label>ATS Delay (sec) <input type="number" step="0.1" id="st-ats-delay" value="${escapeHtml(st.ats_delay_sec ?? 0.5)}" /></label>
-          <label>ATS Max Workers <input type="number" id="st-ats-workers" value="${escapeHtml(st.ats_max_workers ?? 4)}" /></label>
-          <label>Workday Max Jobs <input type="number" id="st-wd-max" value="${escapeHtml(st.workday_max_jobs ?? 200)}" /></label>
-          <label>Prune Max Consecutive Errors <input type="number" id="st-prune-err" value="${escapeHtml(st.prune_max_consecutive_errors ?? 5)}" /></label>
-          <label>Prune Stale Days <input type="number" id="st-prune-days" value="${escapeHtml(st.prune_stale_days ?? 30)}" /></label>
-          <label class="checkbox-label"><input type="checkbox" id="st-resolve-redir" ${st.resolve_aggregator_redirects ? "checked" : ""} /> Resolve Aggregator Redirects</label>
-          <label>Max Job Age (days) <input type="number" id="st-max-age" value="${escapeHtml(st.max_job_age_days ?? 30)}" /></label>
-        </div>
-        <button type="button" id="save-discovery-btn" class="btn btn-primary">Save</button>
+    const generalBody = `
+      <div class="setting-stack">
+        ${settingRowHtml("Request Timeout (sec)", `<input type="number" min="1" id="st-timeout" class="input input-sm" value="${escapeHtml(st.request_timeout_sec ?? 20)}" />`)}
+        ${settingRowHtml("ATS Delay (sec)", `<input type="number" step="0.1" min="0" id="st-ats-delay" class="input input-sm" value="${escapeHtml(st.ats_delay_sec ?? 0.5)}" />`)}
+        ${settingRowHtml("ATS Max Workers", `<input type="number" min="1" id="st-ats-workers" class="input input-sm" value="${escapeHtml(st.ats_max_workers ?? 4)}" />`)}
+        ${settingRowHtml("Workday Max Jobs", `<input type="number" min="1" id="st-wd-max" class="input input-sm" value="${escapeHtml(st.workday_max_jobs ?? 200)}" />`)}
+        ${settingRowHtml("Prune Max Consecutive Errors", `<input type="number" min="1" id="st-prune-err" class="input input-sm" value="${escapeHtml(st.prune_max_consecutive_errors ?? 5)}" />`)}
+        ${settingRowHtml("Prune Stale Days", `<input type="number" min="1" id="st-prune-days" class="input input-sm" value="${escapeHtml(st.prune_stale_days ?? 30)}" />`)}
+        ${settingRowHtml("Resolve Aggregator Redirects", `<label class="checkbox-label"><input type="checkbox" id="st-resolve-redir" ${st.resolve_aggregator_redirects ? "checked" : ""} /> Follow aggregator apply URLs</label>`)}
+        ${settingRowHtml("Max Job Age (days)", `<input type="number" min="1" id="st-max-age" class="input input-sm" value="${escapeHtml(st.max_job_age_days ?? 30)}" />`)}
       </div>
+    `;
+
+    panel.innerHTML = `
+      ${cardHtml("Board Harvesting", "Automatic discovery of new ATS boards.", harvestingBody)}
+      ${cardHtml("General Source Settings", "Timeouts, concurrency, and pruning thresholds.", generalBody)}
+      ${saveBarHtml("save-discovery-btn")}
     `;
 
     el("save-discovery-btn").addEventListener("click", async () => {
@@ -622,7 +944,7 @@
             search_delay_sec: Number(el("bh-delay").value || 2),
             max_results_per_query: Number(el("bh-max-res").value || 20),
             max_new_boards_per_run: Number(el("bh-max-new").value || 25),
-            search_backends: el("bh-backends").value.split(",").map((s) => s.trim()).filter(Boolean),
+            search_backends: splitCsv(el("bh-backends").value),
             search_queries: el("bh-queries").value.split("\n").map((s) => s.trim()).filter(Boolean),
           },
           settings: {
@@ -644,13 +966,24 @@
     });
   }
 
+  function extractSourcesObject(data) {
+    if (!data || typeof data !== "object") return {};
+    const src = data.sources && typeof data.sources === "object" ? data.sources : data;
+    const cleaned = Object.assign({}, src);
+    delete cleaned.allowed_ats;
+    delete cleaned.env_status;
+    delete cleaned.boards;
+    return cleaned;
+  }
+
   async function saveSourcesPayload(payload, successMsg) {
+    const cleanPayload = extractSourcesObject(payload);
     const res = await apiFetch("/api/sources", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sources: payload }),
+      body: JSON.stringify(cleanPayload),
     });
-    cachedSources = res.sources || payload;
+    cachedSources = extractSourcesObject(res);
     cachedEnvStatus = res.env_status || cachedEnvStatus;
     showToast(successMsg, "success");
     await refreshAll();
@@ -658,7 +991,7 @@
 
   async function loadSourcesData() {
     const data = await apiFetch("/api/sources");
-    cachedSources = data.sources || {};
+    cachedSources = extractSourcesObject(data);
     cachedEnvStatus = data.env_status || {};
     renderBlockedBoardsSection();
     const extra = el("sources-extra-panels");
