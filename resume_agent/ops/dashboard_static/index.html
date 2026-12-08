@@ -77,10 +77,10 @@
         <span class="kpi-label">Active Boards</span>
         <strong class="kpi-value" id="kpi-boards">0 / 0</strong>
       </article>
-      <article class="kpi-card">
-        <span class="kpi-label">Unanswered Qs</span>
-        <strong class="kpi-value" id="kpi-unanswered">0</strong>
-        <span class="kpi-meta" id="kpi-unanswered-jobs">0 jobs</span>
+      <article class="kpi-card" id="kpi-answer-pool-card" data-jump-tab="vault">
+        <span class="kpi-label">Answer Pool</span>
+        <strong class="kpi-value" id="kpi-answer-pool">0</strong>
+        <span class="kpi-meta" id="kpi-answer-pool-meta">0 Auto to review</span>
       </article>
     </section>
 
@@ -241,7 +241,7 @@
 
         <aside class="card detail-card" id="job-detail-pane">
           <div id="detail-empty" class="detail-empty">
-            <p>Select a job row to inspect its tailored resume PDF, custom answers, status controls, and event history.</p>
+            <p>Select a job row to inspect its tailored resume PDF, status controls, and event history.</p>
           </div>
 
           <div id="detail-content" class="hidden">
@@ -343,10 +343,10 @@
 
             <div class="detail-section" id="detail-answers-section">
               <div class="section-row">
-                <h3>Custom Application Answers</h3>
-                <button type="button" class="btn btn-primary btn-sm" id="draft-answers-btn">Draft</button>
+                <h3>Application Q&amp;A</h3>
+                <button type="button" class="btn btn-secondary btn-sm" id="open-answer-pool-btn">Open Q&amp;A Pool</button>
               </div>
-              <div id="answers-list" class="answers-list"></div>
+              <p class="muted">Custom application answers are managed centrally in the Q&amp;A Answer Pool.</p>
             </div>
 
             <details class="detail-section events-details">
@@ -556,7 +556,7 @@
       <div class="card filter-bar" id="vault-filter-bar">
         <div class="filter-bar-primary">
           <div class="filter-group filter-group-grow">
-            <label for="vault-search">Search Vault</label>
+            <label for="vault-search">Search Answer Pool</label>
             <input type="search" id="vault-search" placeholder="Search question or answer text...">
           </div>
           <div class="filter-actions">
@@ -566,11 +566,11 @@
         </div>
         <div id="vault-filters-panel" class="filter-bar-secondary">
           <div class="filter-group">
-            <label for="vault-source-filter">Source</label>
-            <select id="vault-source-filter">
-              <option value="">All (Human &amp; Vault)</option>
-              <option value="human">human</option>
-              <option value="vault">vault</option>
+            <label for="vault-source-filter">Tag</label>
+            <select id="vault-source-filter" data-tag-filter>
+              <option value="">All Tags</option>
+              <option value="Human">Human</option>
+              <option value="Auto">Auto</option>
             </select>
           </div>
         </div>
@@ -578,7 +578,7 @@
 
       <div id="vault-add-form" class="card vault-form-card hidden">
         <div class="card-header">
-          <h2>New Reusable Answer</h2>
+          <h2>Add Generic Q&amp;A to Answer Pool</h2>
         </div>
         <div class="vault-form-body">
           <div class="filter-group">
@@ -586,8 +586,8 @@
             <input type="text" id="vault-new-question" placeholder="e.g. Why do you want to work here?">
           </div>
           <div class="filter-group">
-            <label for="vault-new-answer">Reusable Answer</label>
-            <textarea id="vault-new-answer" rows="3" placeholder="Enter your crisp, factual reusable answer..."></textarea>
+            <label for="vault-new-answer">Generic Answer</label>
+            <textarea id="vault-new-answer" rows="3" placeholder="Enter your crisp, factual generic answer..."></textarea>
           </div>
           <div class="action-buttons">
             <button type="button" id="vault-save-new-btn" class="btn btn-primary btn-sm">Save</button>
@@ -598,11 +598,11 @@
 
       <div class="card" id="vault-list-card">
         <div class="card-header">
-          <h2>Answer Vault</h2>
+          <h2>Answer Pool</h2>
           <span class="muted" id="vault-count-label">0 answers</span>
         </div>
         <div id="vault-list" class="vault-list scrollable-list-box">
-          <p class="empty-cell">Loading reusable answers...</p>
+          <p class="empty-cell">Loading Answer Pool...</p>
         </div>
       </div>
     </section>
@@ -909,6 +909,51 @@
           </div>
           <div id="digest-viewer" class="digest-viewer">
             <p class="muted">No daily Markdown digest found yet.</p>
+          </div>
+        </div>
+
+        <div class="card danger-zone-card" id="danger-zone-card">
+          <div class="card-header">
+            <div>
+              <h2>Danger Zone — Destructive Actions</h2>
+              <p class="card-subtitle danger-zone-subtitle">Irreversible actions that permanently delete stored pipeline data, metadata, answers, or user configuration.</p>
+            </div>
+          </div>
+          <div class="danger-zone-body">
+            <div class="danger-zone-warning" role="alert">
+              <strong>Warning:</strong> These actions are destructive and irreversible. Each action asks for confirmation before deleting data and cannot run while the pipeline is active.
+            </div>
+            <div class="danger-zone-list">
+              <div class="danger-zone-row">
+                <div class="danger-zone-row-info">
+                  <strong>Reset All Pipeline Data</strong>
+                  <p class="muted">Deletes all runtime data including the DB, jobs, tailored resumes, backups, digests, logs, queues, and Answer Pool. Keeps <span class="mono">user_data/</span> and browser profile.</p>
+                </div>
+                <button type="button" id="reset-pipeline-data-btn" class="btn btn-danger">Reset All Pipeline Data</button>
+              </div>
+              <div class="danger-zone-row">
+                <div class="danger-zone-row-info">
+                  <strong>Clear Pipeline Metadata</strong>
+                  <p class="muted">Clears discovery runs, pipeline runs, job events, failed board cache, tracked ATS boards, and company overrides. Keeps jobs, Answer Pool, and <span class="mono">user_data/</span>.</p>
+                </div>
+                <button type="button" id="reset-pipeline-metadata-btn" class="btn btn-danger">Clear Pipeline Metadata</button>
+              </div>
+              <div class="danger-zone-row">
+                <div class="danger-zone-row-info">
+                  <strong>Clear All Data &amp; User Data</strong>
+                  <p class="muted">Wipes all pipeline data AND clears <span class="mono">user_data/</span> (profile, config, and resume bank), restoring blank template files.</p>
+                </div>
+                <button type="button" id="reset-user-data-btn" class="btn btn-danger">Clear All Data &amp; User Data</button>
+              </div>
+              <div class="danger-zone-row">
+                <div class="danger-zone-row-info">
+                  <strong>Reset Answer Pool</strong>
+                  <p class="muted">Clears all saved Human and Auto entries in the Answer Pool. Keeps jobs, metadata, and <span class="mono">user_data/</span>.</p>
+                </div>
+                <button type="button" id="reset-answer-pool-btn" class="btn btn-danger">Reset Answer Pool</button>
+              </div>
+            </div>
+            <p id="danger-zone-status-msg" class="muted mono" aria-live="polite"></p>
           </div>
         </div>
       </div>

@@ -496,15 +496,16 @@
 
     const draft = (s.answer_drafting = s.answer_drafting || {});
     const draftCard = createFieldGroup("Answer Drafting");
-    addCheckboxField(draftCard.stack, "Enabled", draft.enabled, (c) => {
-      draft.enabled = c;
-    });
     addCheckboxField(
       draftCard.stack,
-      "Auto Draft on Apply",
-      draft.auto_draft_on_apply,
+      "Auto-Draft Unmatched Questions (AI)",
+      draft.enabled,
       (c) => {
+        draft.enabled = c;
         draft.auto_draft_on_apply = c;
+      },
+      {
+        hint: "When off, unmatched application questions stay blank. When on, AI drafts answers and tags them 'Auto' in Q&A for review.",
       }
     );
     addCheckboxField(
