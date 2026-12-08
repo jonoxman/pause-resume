@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import pytest
 
-from resume_agent.core import db
+from resume_agent.core import config_loader, db
 
 
 def test_ats_boards_migration_on_existing_db_is_idempotent(tmp_path: Path):
@@ -481,3 +481,51 @@ def test_cli_boards_and_status(tmp_path: Path, capsys: pytest.CaptureFixture[str
     assert "deadco" in disabled_out
     assert "HTTP 404 Not Found" in disabled_out
     assert "anthropic" not in disabled_out
+
+
+def test_manual_board_pinned_validation_and_db_sync(tmp_path: Path):
+    # YAML validation: pinned defaults to True when omitted, accepts bool, rejects non-bool
+    default_board = config_loader._validate_ats_board(
+        {"company": "Acme", "ats": "greenhouse", "slug": "acme"},
+        "sources.ats_boards[0]",
+    )
+    assert default_board["pinned"] is True
+
+    unpinned_board = config_loader._validate_ats_board(
+        {"company": "Beta", "ats": "lever", "slug": "beta", "pinned": False},
+        "sources.ats_boards[1]",
+    )
+    assert unpinned_board["pinned"] is False
+
+    for bad_val in ("yes", 1, None):
+        with pytest.raises(config_loader.ConfigValidationError):
+            config_loader._validate_ats_board(
+                {"company": "Bad", "ats": "greenhouse", "slug": "bad", "pinned": bad_val},
+                "sources.ats_boards[2]",
+            )
+
+    # DB sync and reconcile honor pinned=False vs pinned=True
+    db_file = tmp_path / "pinned_boards.db"
+    res = db.sync_manual_boards(
+        [
+            {"ats": "greenhouse", "slug": "acme", "company": "Acme", "pinned": True},
+            {"ats": "lever", "slug": "beta", "company": "Beta", "pinned": False},
+        ],
+        db_path=db_file,
+    )
+    assert res == {"inserted": 2, "updated": 0, "unpinned": 0}
+    assert db.get_board_by_key("greenhouse", "acme", db_path=db_file)["pinned"] == 1
+    assert db.get_board_by_key("lever", "beta", db_path=db_file)["pinned"] == 0
+
+    # Updating pinned=True -> False unpins it, and reconcile keeps unpinned YAML board
+    res_rec = db.reconcile_manual_boards(
+        [
+            {"ats": "greenhouse", "slug": "acme", "company": "Acme", "pinned": False},
+            {"ats": "lever", "slug": "beta", "company": "Beta", "pinned": False},
+        ],
+        db_path=db_file,
+    )
+    assert res_rec["updated"] == 2
+    assert res_rec["deleted"] == 0
+    assert db.get_board_by_key("greenhouse", "acme", db_path=db_file)["pinned"] == 0
+    assert db.get_board_by_key("lever", "beta", db_path=db_file)["pinned"] == 0

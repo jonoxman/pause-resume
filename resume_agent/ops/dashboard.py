@@ -115,6 +115,7 @@ class BoardCreateRequest(BaseModel):
     slug: str
     region: str = "global"
     enabled: bool = True
+    pinned: bool = True
 
 
 class BoardUnblockRequest(BaseModel):
@@ -1463,6 +1464,7 @@ def create_app(
             "slug": slug_raw,
             "region": region_norm,
             "enabled": bool(body.enabled),
+            "pinned": bool(body.pinned),
         }
 
         boards_list = list(sources_data.get("ats_boards") or [])
