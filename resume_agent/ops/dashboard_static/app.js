@@ -298,14 +298,6 @@
     }
   }
 
-  function answerSourceBadgeClass(source, hasAnswer) {
-    if (!hasAnswer) return "badge badge-warn";
-    if (source === "human") return "badge badge-success";
-    if (source === "llm_draft") return "badge badge-accent";
-    if (source === "vault") return "badge badge-neutral";
-    return "badge badge-neutral";
-  }
-
   function formatTimestamp(iso) {
     if (!iso) return "-";
     return String(iso).replace("T", " ").replace("+00:00", "Z").slice(0, 19);
@@ -322,9 +314,11 @@
     const bc = data.board_counts || {};
     el("kpi-boards").textContent = `${bc.active ?? 0} / ${bc.total ?? 0}`;
 
-    el("kpi-unanswered").textContent = String(data.unanswered_questions_count ?? 0);
-    const jobCnt = data.jobs_with_unanswered_count ?? 0;
-    el("kpi-unanswered-jobs").textContent = `${jobCnt} job${jobCnt === 1 ? "" : "s"}`;
+    const apc = data.answer_pool_counts || {};
+    const poolTotal = Number(apc.total ?? 0);
+    const poolAuto = Number(apc.auto ?? 0);
+    el("kpi-answer-pool").textContent = String(poolTotal);
+    el("kpi-answer-pool-meta").textContent = `${poolAuto} Auto to review`;
 
     state.runs = data.recent_discovery_runs || [];
     renderRunsTable();
@@ -562,7 +556,6 @@
 
     updatePdfPreview(job);
 
-    renderAnswers(job.answers || []);
     renderEvents(job.events || []);
   }
 
@@ -606,75 +599,6 @@
           }
         }, 0);
       }
-    }
-  }
-
-  function renderAnswers(answers) {
-    const wrap = el("answers-list");
-    wrap.innerHTML = "";
-    if (!answers.length) {
-      const p = document.createElement("p");
-      p.className = "muted";
-      p.textContent = "No custom application questions recorded for this job.";
-      wrap.appendChild(p);
-      return;
-    }
-
-    for (const ans of answers) {
-      const item = document.createElement("div");
-      item.className = "answer-item";
-
-      const head = document.createElement("div");
-      head.className = "answer-item-head";
-
-      const qSpan = document.createElement("span");
-      qSpan.className = "answer-question";
-      qSpan.textContent = ans.question_text || "";
-      head.appendChild(qSpan);
-
-      const hasAnswer = Boolean(ans.answer_text && String(ans.answer_text).trim());
-      const badge = document.createElement("span");
-      badge.className = answerSourceBadgeClass(ans.source, hasAnswer);
-      badge.textContent = hasAnswer ? (ans.source || "human") : "unanswered";
-      head.appendChild(badge);
-      item.appendChild(head);
-
-      const textarea = document.createElement("textarea");
-      textarea.value = ans.answer_text || "";
-      textarea.placeholder = "Enter answer...";
-      item.appendChild(textarea);
-
-      const foot = document.createElement("div");
-      foot.className = "answer-item-foot";
-
-      const ts = document.createElement("span");
-      ts.className = "muted mono";
-      ts.style.fontSize = "11px";
-      ts.textContent = ans.updated_at ? `Updated ${formatTimestamp(ans.updated_at)}` : "";
-      foot.appendChild(ts);
-
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.className = "btn btn-secondary btn-sm";
-      saveBtn.textContent = "Save";
-      saveBtn.addEventListener("click", async () => {
-        saveBtn.disabled = true;
-        try {
-          await apiFetch(`/api/answers/${ans.id}`, {
-            method: "PUT",
-            body: JSON.stringify({ answer_text: textarea.value }),
-          });
-          showToast("Saved answer as human.", "success");
-          await Promise.all([selectJob(state.selectedJobId), loadSummary(), loadJobs()]);
-        } catch (err) {
-          showToast(`Failed to save answer: ${err.message}`, "error");
-        } finally {
-          saveBtn.disabled = false;
-        }
-      });
-      foot.appendChild(saveBtn);
-      item.appendChild(foot);
-      wrap.appendChild(item);
     }
   }
 
@@ -1026,13 +950,19 @@
   async function loadVault() {
     const params = new URLSearchParams();
     const q = el("vault-search").value.trim();
-    const src = el("vault-source-filter").value.trim();
+    const tag = el("vault-source-filter").value.trim();
     if (q) params.set("q", q);
-    if (src) params.set("source", src);
+    if (tag) params.set("tag", tag);
     const qs = params.toString();
-    const data = await apiFetch(qs ? `/api/answer-vault?${qs}` : "/api/answer-vault");
+    const data = await apiFetch(qs ? `/api/answer-pool?${qs}` : "/api/answer-pool");
     state.vaultItems = data.items || [];
-    el("vault-count-label").textContent = `${data.total ?? state.vaultItems.length} answers`;
+    const total = data.total ?? state.vaultItems.length;
+    const counts = data.counts || {};
+    if (typeof counts.human === "number" && typeof counts.auto === "number") {
+      el("vault-count-label").textContent = `${total} answers (${counts.human} Human · ${counts.auto} Auto)`;
+    } else {
+      el("vault-count-label").textContent = `${total} answers`;
+    }
     renderVaultList();
   }
 
@@ -1042,14 +972,17 @@
     if (!state.vaultItems.length) {
       const p = document.createElement("p");
       p.className = "empty-cell";
-      p.textContent = "No reusable answers match your filter.";
+      p.textContent = "No Answer Pool entries match your filter.";
       wrap.appendChild(p);
       return;
     }
 
     for (const ans of state.vaultItems) {
+      const tag = ans.tag === "Auto" ? "Auto" : "Human";
+      const isAuto = tag === "Auto";
+
       const card = document.createElement("div");
-      card.className = "vault-item";
+      card.className = isAuto ? "vault-item vault-item-auto" : "vault-item";
 
       const head = document.createElement("div");
       head.className = "vault-item-head";
@@ -1061,17 +994,19 @@
       qInput.setAttribute("aria-label", "Question text");
       head.appendChild(qInput);
 
-      const ctxBadge = document.createElement("span");
-      ctxBadge.className = "badge badge-neutral";
-      ctxBadge.textContent = ans.company ? `${ans.company}${ans.role ? ` — ${ans.role}` : ""}` : "Global Vault";
-      head.appendChild(ctxBadge);
-
-      const srcBadge = document.createElement("span");
-      srcBadge.className = answerSourceBadgeClass(ans.source, true);
-      srcBadge.textContent = ans.source || "human";
-      head.appendChild(srcBadge);
+      const tagBadge = document.createElement("span");
+      tagBadge.className = isAuto ? "badge badge-auto" : "badge badge-human";
+      tagBadge.textContent = tag;
+      head.appendChild(tagBadge);
 
       card.appendChild(head);
+
+      if (isAuto) {
+        const hint = document.createElement("p");
+        hint.className = "vault-auto-hint";
+        hint.textContent = "Auto-drafted — review & save to mark as Human";
+        card.appendChild(hint);
+      }
 
       const aTextarea = document.createElement("textarea");
       aTextarea.value = ans.answer_text || "";
@@ -1097,18 +1032,20 @@
       saveBtn.addEventListener("click", async () => {
         saveBtn.disabled = true;
         try {
-          await apiFetch(`/api/answer-vault/${ans.id}`, {
+          await apiFetch(`/api/answer-pool/${ans.id}`, {
             method: "PUT",
             body: JSON.stringify({
               question_text: qInput.value,
               answer_text: aTextarea.value,
-              source: "human",
             }),
           });
-          showToast("Vault answer updated.", "success");
-          await loadVault();
+          showToast(
+            isAuto ? "Saved answer and marked as Human." : "Answer Pool entry updated.",
+            "success"
+          );
+          await Promise.all([loadVault(), loadSummary()]);
         } catch (err) {
-          showToast(`Failed to update vault answer: ${err.message}`, "error");
+          showToast(`Failed to update Answer Pool entry: ${err.message}`, "error");
         } finally {
           saveBtn.disabled = false;
         }
@@ -1122,9 +1059,9 @@
       delBtn.addEventListener("click", async () => {
         delBtn.disabled = true;
         try {
-          await apiFetch(`/api/answer-vault/${ans.id}`, { method: "DELETE" });
-          showToast("Vault answer deleted.", "success");
-          await loadVault();
+          await apiFetch(`/api/answer-pool/${ans.id}`, { method: "DELETE" });
+          showToast("Answer deleted from pool.", "success");
+          await Promise.all([loadVault(), loadSummary()]);
         } catch (err) {
           showToast(`Delete failed: ${err.message}`, "error");
         } finally {
@@ -2770,6 +2707,17 @@
       });
     });
 
+    document.querySelectorAll(".kpi-card[data-jump-tab]").forEach((card) => {
+      card.addEventListener("click", () => {
+        const tab = card.dataset.jumpTab;
+        if (!tab) return;
+        activateTab(tab);
+        if (tab === "vault") {
+          loadVault().catch((e) => showToast(e.message, "error"));
+        }
+      });
+    });
+
     ["filter-status", "filter-ats", "filter-min-fit", "filter-login", "filter-sort"].forEach((id) => {
       el(id).addEventListener("change", () => {
         loadJobs().catch((e) => showToast(e.message, "error"));
@@ -2940,29 +2888,13 @@
       }
     });
 
-    el("draft-answers-btn").addEventListener("click", async () => {
-      if (!state.selectedJobId) return;
-      const btn = el("draft-answers-btn");
-      btn.disabled = true;
-      btn.textContent = "Drafting...";
-      try {
-        const res = await apiFetch(`/api/jobs/${state.selectedJobId}/draft-answers`, {
-          method: "POST",
-          body: JSON.stringify({ force: false }),
-        });
-        const c = (res.draft_result && res.draft_result.counts) || {};
-        showToast(
-          `Draft complete: ${c.drafted || 0} drafted, ${c.reused || 0} reused, ${c.blocked || 0} blocked.`,
-          "success"
-        );
-        await Promise.all([selectJob(state.selectedJobId), loadSummary(), loadJobs()]);
-      } catch (err) {
-        showToast(`Drafting failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Draft";
-      }
-    });
+    const openPoolBtn = el("open-answer-pool-btn");
+    if (openPoolBtn) {
+      openPoolBtn.addEventListener("click", () => {
+        activateTab("vault");
+        loadVault().catch((e) => showToast(e.message, "error"));
+      });
+    }
 
     ["board-filter-ats", "board-filter-source", "board-filter-state"].forEach((id) => {
       el(id).addEventListener("change", renderBoardsTable);
@@ -3072,19 +3004,19 @@
       const btn = el("vault-save-new-btn");
       btn.disabled = true;
       try {
-        await apiFetch("/api/answer-vault", {
+        await apiFetch("/api/answer-pool", {
           method: "POST",
           body: JSON.stringify({
             question_text: qVal,
             answer_text: aVal,
-            source: "human",
+            tag: "Human",
           }),
         });
         el("vault-new-question").value = "";
         el("vault-new-answer").value = "";
         el("vault-add-form").classList.add("hidden");
-        showToast("Reusable answer added to vault.", "success");
-        await loadVault();
+        showToast("Added Q&A to Answer Pool as Human.", "success");
+        await Promise.all([loadVault(), loadSummary()]);
       } catch (err) {
         showToast(`Failed to add answer: ${err.message}`, "error");
       } finally {
@@ -3174,6 +3106,123 @@
         btn.disabled = false;
       }
     });
+
+    const dangerResetIds = [
+      "reset-pipeline-data-btn",
+      "reset-pipeline-metadata-btn",
+      "reset-user-data-btn",
+      "reset-answer-pool-btn",
+    ];
+
+    async function runDangerZoneReset(opts) {
+      if (!window.confirm(opts.confirmText)) return;
+      const buttons = dangerResetIds.map((id) => el(id)).filter(Boolean);
+      buttons.forEach((b) => {
+        b.disabled = true;
+      });
+      const statusEl = el("danger-zone-status-msg");
+      if (statusEl) {
+        statusEl.textContent = opts.pendingText;
+      }
+      try {
+        const res = await apiFetch(opts.endpoint, {
+          method: "POST",
+          body: JSON.stringify({ confirm: true }),
+        });
+        const msg = opts.formatResult(res);
+        const errList = Array.isArray(res?.errors) ? res.errors : [];
+        if (statusEl) {
+          statusEl.textContent = errList.length ? `${msg} Errors: ${errList.join("; ")}` : msg;
+        }
+        showToast(msg, errList.length ? "error" : "success");
+        if (opts.clearSelection) {
+          state.selectedJobId = null;
+          state.selectedJobDetail = null;
+          el("detail-content").classList.add("hidden");
+          el("detail-empty").classList.remove("hidden");
+        }
+        const refreshes = [loadSummary(), loadJobs(), loadBoards(), loadVault(), loadOperations()];
+        if (opts.refreshMeta) {
+          refreshes.push(loadFiltersMeta(), loadHome());
+        }
+        await Promise.all(refreshes);
+      } catch (err) {
+        const errMsg = `${opts.label} failed: ${err.message}`;
+        if (statusEl) {
+          statusEl.textContent = errMsg;
+        }
+        showToast(errMsg, "error");
+      } finally {
+        buttons.forEach((b) => {
+          b.disabled = false;
+        });
+      }
+    }
+
+    const dangerConfigs = [
+      {
+        id: "reset-pipeline-data-btn",
+        label: "Reset All Pipeline Data",
+        endpoint: "/api/ops/reset/pipeline-data",
+        pendingText: "Resetting all pipeline runtime data...",
+        confirmText:
+          "Reset All Pipeline Data?\n\nThis permanently deletes the SQLite DB, jobs, tailored resumes, backups, digests, logs, queues, and Answer Pool. Your user_data/ folder and browser profile will be kept.\n\nThis cannot be undone.",
+        clearSelection: true,
+        refreshMeta: false,
+        formatResult: (res) => {
+          const files = Array.isArray(res?.removed_files) ? res.removed_files.length : 0;
+          const dirs = Array.isArray(res?.removed_dirs) ? res.removed_dirs.length : 0;
+          return `Pipeline data reset complete: removed ${files} file(s) and ${dirs} directory(ies).`;
+        },
+      },
+      {
+        id: "reset-pipeline-metadata-btn",
+        label: "Clear Pipeline Metadata",
+        endpoint: "/api/ops/reset/pipeline-metadata",
+        pendingText: "Clearing pipeline metadata...",
+        confirmText:
+          "Clear Pipeline Metadata?\n\nThis permanently clears discovery runs, pipeline runs, job events, failed board cache, tracked ATS boards, and company overrides. Jobs, Answer Pool, and user_data/ will be kept.\n\nThis cannot be undone.",
+        clearSelection: false,
+        refreshMeta: true,
+        formatResult: (res) =>
+          `Pipeline metadata cleared (${Number(res?.total_deleted ?? 0)} row(s) deleted).`,
+      },
+      {
+        id: "reset-user-data-btn",
+        label: "Clear All Data & User Data",
+        endpoint: "/api/ops/reset/user-data",
+        pendingText: "Clearing all pipeline data and user_data/...",
+        confirmText:
+          "Clear All Data & User Data?\n\nThis permanently wipes ALL pipeline runtime data AND deletes your user_data/ profile, config, filters, and resume bank, restoring blank template files.\n\nThis cannot be undone.",
+        clearSelection: true,
+        refreshMeta: true,
+        formatResult: (res) => {
+          const files = Array.isArray(res?.removed_files) ? res.removed_files.length : 0;
+          const dirs = Array.isArray(res?.removed_dirs) ? res.removed_dirs.length : 0;
+          const restored = Array.isArray(res?.restored_files) ? res.restored_files.length : 0;
+          return `All data & user_data cleared: removed ${files} file(s), ${dirs} directory(ies), restored ${restored} template file(s).`;
+        },
+      },
+      {
+        id: "reset-answer-pool-btn",
+        label: "Reset Answer Pool",
+        endpoint: "/api/ops/reset/answer-pool",
+        pendingText: "Resetting Answer Pool...",
+        confirmText:
+          "Reset Answer Pool?\n\nThis permanently deletes all saved Human and Auto entries in the Answer Pool. Jobs, pipeline metadata, and user_data/ will be kept.\n\nThis cannot be undone.",
+        clearSelection: false,
+        refreshMeta: false,
+        formatResult: (res) =>
+          `Answer Pool reset complete (${Number(res?.deleted_count ?? 0)} entry(ies) deleted).`,
+      },
+    ];
+
+    for (const cfg of dangerConfigs) {
+      const btn = el(cfg.id);
+      if (btn) {
+        btn.addEventListener("click", () => runDangerZoneReset(cfg));
+      }
+    }
 
     el("theme-toggle-btn").addEventListener("click", toggleTheme);
     el("toast-dismiss-btn").addEventListener("click", dismissToast);
@@ -3908,7 +3957,6 @@
 
     [
       el("jobs-table-card"),
-      el("detail-answers-section"),
       el("analytics-fit-tiers-card"),
       el("analytics-source-ats-card"),
       el("vault-list-card"),
