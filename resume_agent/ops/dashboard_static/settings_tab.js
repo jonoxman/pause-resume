@@ -2,11 +2,11 @@
   "use strict";
 
   const SUBTABS = [
-    { id: "operations", label: "Operations & Runs" },
+    { id: "operations", label: "Operations" },
     { id: "ai-pipeline", label: "AI & Pipeline" },
-    { id: "browser-assist", label: "Browser & Assist" },
-    { id: "detection-phrases", label: "Detection Phrases" },
-    { id: "system-scheduler", label: "System, Lifecycle & Scheduler" },
+    { id: "browser-assist", label: "Browser" },
+    { id: "detection-phrases", label: "Detection" },
+    { id: "system-scheduler", label: "System" },
   ];
 
   const state = {
@@ -76,11 +76,13 @@
 
   function renderSubtabsBar(subtabsBar) {
     subtabsBar.innerHTML = "";
+    const row = document.createElement("div");
+    row.className = "rb-subtabs";
     SUBTABS.forEach((tab) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className =
-        "settings-subtab-btn" + (state.activeSubtab === tab.id ? " active" : "");
+        "rb-subtab-btn" + (state.activeSubtab === tab.id ? " active" : "");
       btn.dataset.subtab = tab.id;
       btn.textContent = tab.label;
       btn.addEventListener("click", () => {
@@ -91,8 +93,10 @@
           render();
         }
       });
-      subtabsBar.appendChild(btn);
+      row.appendChild(btn);
     });
+    subtabsBar.appendChild(row);
+    window.PauseResume?.bindResponsiveRow?.(row, { mode: "priority-nav" });
   }
 
   function createFieldGroup(title, description) {
@@ -974,13 +978,13 @@
     saveBtn.id = "settings-save-btn";
     saveBtn.className = "btn btn-primary";
     saveBtn.disabled = state.saving;
-    saveBtn.textContent = state.saving ? "Saving..." : "Save Settings";
+    saveBtn.textContent = state.saving ? "Saving..." : "Save";
     saveBtn.addEventListener("click", saveSettings);
     stickyBar.appendChild(saveBtn);
     configPanels.appendChild(stickyBar);
   }
 
-  document.addEventListener("pause-resume:tab", (ev) => {
+  window.addEventListener("pause-resume:tab", (ev) => {
     if (ev && ev.detail && ev.detail.tab === "ops") {
       render();
       if (state.activeSubtab !== "operations" && !state.loaded && !state.loading) {
@@ -989,7 +993,7 @@
     }
   });
 
-  document.addEventListener("pause-resume:refresh", () => {
+  window.addEventListener("pause-resume:refresh", () => {
     if (state.activeSubtab !== "operations") {
       loadSettings();
     }
