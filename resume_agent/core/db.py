@@ -121,6 +121,22 @@ ALLOWED_ANSWER_SOURCES = (
     "human",
 )
 
+ALLOWED_POOL_TAGS = (
+    "Human",
+    "Auto",
+)
+
+_SENTINEL_ANSWERS = {"FILL_ME", "PAUSE_FOR_HUMAN"}
+
+_PIPELINE_METADATA_TABLES = (
+    "discovery_runs",
+    "pipeline_runs",
+    "failed_board_candidates",
+    "job_events",
+    "ats_boards",
+    "company_overrides",
+)
+
 ALLOWED_BOARD_ATS_TYPES = (
     "greenhouse",
     "lever",
@@ -664,6 +680,68 @@ def _migrate_application_answers_nullable(conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA foreign_keys = ON;")
 
 
+def _migrate_application_answers_to_pool(conn: sqlite3.Connection) -> int:
+    """
+    Idempotently migrates non-empty, non-sentinel legacy `application_answers` rows
+    into `answer_pool`, deduplicated by `normalize_question_text(question_text)`.
+    Prefers source IN ('human', 'vault') -> tag='Human' over source='llm_draft' -> tag='Auto',
+    with newest updated_at winning ties.
+    """
+    has_legacy = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='application_answers'"
+    ).fetchone()
+    if has_legacy is None:
+        return 0
+
+    existing_norms = {
+        str(r["question_normalized"])
+        for r in conn.execute("SELECT question_normalized FROM answer_pool").fetchall()
+    }
+    rows = conn.execute(
+        """
+        SELECT id, question_text, answer_text, source, updated_at
+          FROM application_answers
+         WHERE answer_text IS NOT NULL
+           AND TRIM(answer_text) != ''
+         ORDER BY CASE
+                    WHEN source IN ('human', 'vault') THEN 0
+                    WHEN source = 'llm_draft' THEN 1
+                    ELSE 2
+                  END ASC,
+                  COALESCE(updated_at, '') DESC,
+                  id DESC
+        """
+    ).fetchall()
+
+    now = utc_now_iso()
+    migrated = 0
+    for r in rows:
+        clean_q = str(r["question_text"] or "").strip()
+        norm_q = normalize_question_text(clean_q)
+        if not norm_q or norm_q in existing_norms:
+            continue
+        clean_ans = str(r["answer_text"] or "").strip()
+        if not clean_ans or clean_ans in _SENTINEL_ANSWERS:
+            continue
+
+        src = str(r["source"] or "").strip().lower()
+        tag = "Auto" if src == "llm_draft" else "Human"
+        raw_ts = str(r["updated_at"] or "").strip()
+        ts = raw_ts if raw_ts else now
+
+        conn.execute(
+            """
+            INSERT INTO answer_pool (
+                question_text, question_normalized, answer_text, tag, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (clean_q, norm_q, clean_ans, tag, ts, ts),
+        )
+        existing_norms.add(norm_q)
+        migrated += 1
+    return migrated
+
+
 _INITIALIZED_DB_CACHE: set[tuple[str, int, bool]] = set()
 
 
@@ -738,6 +816,11 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
                 if any(r["name"] == "job_db_id" and int(r["notnull"]) == 1 for r in aa_cols):
                     _migrate_application_answers_nullable(conn)
 
+            ap_row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='answer_pool'"
+            ).fetchone()
+            pool_tag_sql = ", ".join(f"'{t}'" for t in ALLOWED_POOL_TAGS)
+
             with conn:
                 conn.executescript(
                     f"""
@@ -748,6 +831,16 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
                         answer_text TEXT,
                         source TEXT CHECK (source IS NULL OR source IN ({ans_src_sql})),
                         updated_at TEXT
+                    );
+
+                    CREATE TABLE IF NOT EXISTS answer_pool (
+                        id INTEGER PRIMARY KEY,
+                        question_text TEXT NOT NULL,
+                        question_normalized TEXT NOT NULL UNIQUE,
+                        answer_text TEXT NOT NULL,
+                        tag TEXT NOT NULL DEFAULT 'Human' CHECK (tag IN ({pool_tag_sql})),
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
                     );
 
                     CREATE TABLE IF NOT EXISTS job_events (
@@ -810,8 +903,13 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
                     CREATE INDEX IF NOT EXISTS idx_app_answers_job_id ON application_answers(job_db_id);
                     CREATE INDEX IF NOT EXISTS idx_pipeline_runs_started_at ON pipeline_runs(started_at);
                     CREATE INDEX IF NOT EXISTS idx_company_overrides_rule ON company_overrides(rule);
+                    CREATE INDEX IF NOT EXISTS idx_answer_pool_tag ON answer_pool(tag);
                     """
                 )
+
+            if ap_row is None:
+                with conn:
+                    _migrate_application_answers_to_pool(conn)
 
             ab_row = conn.execute(
                 "SELECT sql FROM sqlite_master WHERE type='table' AND name='ats_boards'"
@@ -2920,6 +3018,7 @@ def get_dashboard_summary(db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, An
     ats_counts = get_ats_counts(db_path=db_path)
     board_counts = get_board_counts(db_path=db_path)
     recent_runs = fetch_recent_discovery_runs(limit=10, db_path=db_path)
+    answer_pool_counts = get_answer_pool_counts(db_path=db_path)
 
     conn = get_connection(db_path)
     try:
@@ -2947,6 +3046,7 @@ def get_dashboard_summary(db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, An
         "recent_discovery_runs": recent_runs,
         "jobs_with_unanswered_count": jobs_with_unanswered_count,
         "unanswered_questions_count": unanswered_questions_count,
+        "answer_pool_counts": answer_pool_counts,
     }
 
 
@@ -3006,8 +3106,6 @@ _FUNNEL_STAGE_RANK = {
     "INTERVIEWING": 5,
     "OFFER": 6,
 }
-
-_SENTINEL_ANSWERS = {"FILL_ME", "PAUSE_FOR_HUMAN"}
 
 
 def _pct(num: int, den: int) -> float:
@@ -4017,6 +4115,331 @@ def delete_reusable_answer(
             return cur.rowcount > 0
     finally:
         conn.close()
+
+
+def _validate_pool_tag(tag: str) -> str:
+    if not isinstance(tag, str) or tag not in ALLOWED_POOL_TAGS:
+        raise ValueError(f"Invalid pool tag '{tag}'. Allowed: {ALLOWED_POOL_TAGS}")
+    return tag
+
+
+def _validate_pool_question(question_text: str) -> tuple[str, str]:
+    if not isinstance(question_text, str) or not question_text.strip():
+        raise ValueError("question_text must be a non-empty string.")
+    clean_q = question_text.strip()
+    norm_q = normalize_question_text(clean_q)
+    if not norm_q:
+        raise ValueError("question_text must contain non-punctuation characters.")
+    return clean_q, norm_q
+
+
+def _validate_pool_answer(answer_text: str) -> str:
+    if not isinstance(answer_text, str) or not answer_text.strip():
+        raise ValueError("answer_text must be a non-empty string.")
+    clean_ans = answer_text.strip()
+    if clean_ans in _SENTINEL_ANSWERS:
+        raise ValueError(f"answer_text cannot be sentinel value '{clean_ans}'.")
+    return clean_ans
+
+
+def list_answer_pool(
+    search: Optional[str] = None,
+    tag: Optional[str] = None,
+    limit: int = 500,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> list[dict[str, Any]]:
+    """
+    Lists centralized `answer_pool` entries ordered with 'Auto' entries first for review,
+    then newest updated_at DESC, id DESC.
+    """
+    if tag is not None:
+        _validate_pool_tag(tag)
+    lim = int(limit)
+    if lim <= 0:
+        return []
+
+    init_db(db_path)
+    clauses: list[str] = []
+    params: list[Any] = []
+
+    if tag is not None:
+        clauses.append("tag = ?")
+        params.append(tag)
+
+    if search is not None and str(search).strip():
+        term = str(search).strip().lower()
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pat = f"%{escaped}%"
+        clauses.append(
+            "(LOWER(COALESCE(question_text, '')) LIKE ? ESCAPE '\\' "
+            "OR LOWER(COALESCE(answer_text, '')) LIKE ? ESCAPE '\\')"
+        )
+        params.extend([pat, pat])
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    sql = f"""
+        SELECT id, question_text, question_normalized, answer_text, tag, created_at, updated_at
+          FROM answer_pool
+          {where_sql}
+         ORDER BY CASE tag WHEN 'Auto' THEN 0 ELSE 1 END ASC, updated_at DESC, id DESC
+         LIMIT ?
+    """
+    params.append(lim)
+
+    conn = get_connection(db_path)
+    try:
+        rows = conn.execute(sql, tuple(params)).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def get_pool_answer(
+    answer_id: int,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> Optional[dict[str, Any]]:
+    """Returns a single `answer_pool` row by ID, or None if not found."""
+    init_db(db_path)
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            """
+            SELECT id, question_text, question_normalized, answer_text, tag, created_at, updated_at
+              FROM answer_pool
+             WHERE id = ?
+            """,
+            (int(answer_id),),
+        ).fetchone()
+        return dict(row) if row is not None else None
+    finally:
+        conn.close()
+
+
+def find_exact_pool_answer(
+    question_text: str,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> Optional[dict[str, Any]]:
+    """Finds an exact `answer_pool` entry matching `normalize_question_text(question_text)`."""
+    norm_q = normalize_question_text(question_text)
+    if not norm_q:
+        return None
+    init_db(db_path)
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            """
+            SELECT id, question_text, question_normalized, answer_text, tag, created_at, updated_at
+              FROM answer_pool
+             WHERE question_normalized = ?
+            """,
+            (norm_q,),
+        ).fetchone()
+        return dict(row) if row is not None else None
+    finally:
+        conn.close()
+
+
+def upsert_pool_answer(
+    question_text: str,
+    answer_text: str,
+    tag: str = "Human",
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """
+    Upserts an `answer_pool` row keyed by `question_normalized`.
+    Never downgrades an existing 'Human' row to 'Auto'.
+    """
+    clean_q, norm_q = _validate_pool_question(question_text)
+    clean_ans = _validate_pool_answer(answer_text)
+    valid_tag = _validate_pool_tag(tag)
+    now = utc_now_iso()
+
+    def _tx(conn: sqlite3.Connection) -> dict[str, Any]:
+        existing = conn.execute(
+            """
+            SELECT id, question_text, question_normalized, answer_text, tag, created_at, updated_at
+              FROM answer_pool
+             WHERE question_normalized = ?
+            """,
+            (norm_q,),
+        ).fetchone()
+        if existing is not None:
+            if valid_tag == "Auto" and existing["tag"] == "Human":
+                return dict(existing)
+            conn.execute(
+                """
+                UPDATE answer_pool
+                   SET question_text = ?,
+                       answer_text = ?,
+                       tag = ?,
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (clean_q, clean_ans, valid_tag, now, int(existing["id"])),
+            )
+            row = conn.execute(
+                """
+                SELECT id, question_text, question_normalized, answer_text, tag, created_at, updated_at
+                  FROM answer_pool
+                 WHERE id = ?
+                """,
+                (int(existing["id"]),),
+            ).fetchone()
+            return dict(row)
+
+        cur = conn.execute(
+            """
+            INSERT INTO answer_pool (
+                question_text, question_normalized, answer_text, tag, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (clean_q, norm_q, clean_ans, valid_tag, now, now),
+        )
+        row = conn.execute(
+            """
+            SELECT id, question_text, question_normalized, answer_text, tag, created_at, updated_at
+              FROM answer_pool
+             WHERE id = ?
+            """,
+            (int(cur.lastrowid),),
+        ).fetchone()
+        return dict(row)
+
+    return _run_write_transaction(db_path, _tx)
+
+
+def update_pool_answer(
+    answer_id: int,
+    answer_text: str,
+    question_text: Optional[str] = None,
+    tag: str = "Human",
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """
+    Updates an `answer_pool` row by ID. Default tag='Human' promotes 'Auto' rows to 'Human'.
+    Raises KeyError if answer_id does not exist, or ValueError on invalid input/collision.
+    """
+    clean_ans = _validate_pool_answer(answer_text)
+    valid_tag = _validate_pool_tag(tag)
+    parsed_q: Optional[tuple[str, str]] = None
+    if question_text is not None:
+        parsed_q = _validate_pool_question(question_text)
+    now = utc_now_iso()
+    target_id = int(answer_id)
+
+    def _tx(conn: sqlite3.Connection) -> dict[str, Any]:
+        existing = conn.execute(
+            """
+            SELECT id, question_text, question_normalized, answer_text, tag, created_at, updated_at
+              FROM answer_pool
+             WHERE id = ?
+            """,
+            (target_id,),
+        ).fetchone()
+        if existing is None:
+            raise KeyError(f"Answer pool entry {answer_id} does not exist.")
+
+        if parsed_q is not None:
+            new_q, new_norm = parsed_q
+            collision = conn.execute(
+                "SELECT id FROM answer_pool WHERE question_normalized = ? AND id != ?",
+                (new_norm, target_id),
+            ).fetchone()
+            if collision is not None:
+                raise ValueError(
+                    f"Question '{new_q}' collides with existing answer pool entry #{collision['id']}."
+                )
+        else:
+            new_q = str(existing["question_text"])
+            new_norm = str(existing["question_normalized"])
+
+        conn.execute(
+            """
+            UPDATE answer_pool
+               SET question_text = ?,
+                   question_normalized = ?,
+                   answer_text = ?,
+                   tag = ?,
+                   updated_at = ?
+             WHERE id = ?
+            """,
+            (new_q, new_norm, clean_ans, valid_tag, now, target_id),
+        )
+        row = conn.execute(
+            """
+            SELECT id, question_text, question_normalized, answer_text, tag, created_at, updated_at
+              FROM answer_pool
+             WHERE id = ?
+            """,
+            (target_id,),
+        ).fetchone()
+        return dict(row)
+
+    return _run_write_transaction(db_path, _tx)
+
+
+def delete_pool_answer(
+    answer_id: int,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> bool:
+    """Deletes an `answer_pool` row by ID. Returns True if deleted, else False."""
+    target_id = int(answer_id)
+
+    def _tx(conn: sqlite3.Connection) -> bool:
+        cur = conn.execute("DELETE FROM answer_pool WHERE id = ?", (target_id,))
+        return cur.rowcount > 0
+
+    return _run_write_transaction(db_path, _tx)
+
+
+def clear_answer_pool(db_path: Path | str = DEFAULT_DB_PATH) -> int:
+    """Deletes all rows from `answer_pool` and returns the deleted row count."""
+    def _tx(conn: sqlite3.Connection) -> int:
+        deleted = int(conn.execute("SELECT COUNT(*) FROM answer_pool").fetchone()[0])
+        conn.execute("DELETE FROM answer_pool")
+        return deleted
+
+    return _run_write_transaction(db_path, _tx)
+
+
+def get_answer_pool_counts(db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, int]:
+    """Returns `{"total": int, "human": int, "auto": int}` counts for `answer_pool`."""
+    init_db(db_path)
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            """
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN tag = 'Human' THEN 1 ELSE 0 END), 0) AS human,
+                   COALESCE(SUM(CASE WHEN tag = 'Auto' THEN 1 ELSE 0 END), 0) AS auto
+              FROM answer_pool
+            """
+        ).fetchone()
+        return {
+            "total": int(row["total"] or 0),
+            "human": int(row["human"] or 0),
+            "auto": int(row["auto"] or 0),
+        }
+    finally:
+        conn.close()
+
+
+def clear_pipeline_metadata(db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, int]:
+    """
+    Clears all pipeline metadata tables (`discovery_runs`, `pipeline_runs`,
+    `failed_board_candidates`, `job_events`, `ats_boards`, `company_overrides`)
+    while preserving `jobs` and `answer_pool`.
+    """
+    def _tx(conn: sqlite3.Connection) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for table in _PIPELINE_METADATA_TABLES:
+            cnt = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+            conn.execute(f"DELETE FROM {table}")
+            counts[table] = cnt
+        counts["total_deleted"] = sum(counts.values())
+        return counts
+
+    return _run_write_transaction(db_path, _tx)
 
 
 def start_pipeline_run(
