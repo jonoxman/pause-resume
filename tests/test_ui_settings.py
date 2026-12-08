@@ -50,6 +50,56 @@ def test_settings_tab_js_served_and_valid(tmp_path: Path) -> None:
     assert "setup_scheduler.bat --install" in js
     assert "/api/settings" in js
 
+    # Card / header / single-column setting-row layout
+    for cls in (
+        '"card"',
+        '"card-header"',
+        '"card-subtitle muted"',
+        '"rb-panel-body"',
+        '"setting-stack"',
+        '"setting-row"',
+        '"setting-row-label"',
+        '"setting-row-control"',
+        '"setting-row-hint"',
+        '"setting-row settings-locked-row"',
+        '"badge badge-accent"',
+        '"badge badge-neutral"',
+        '"settings-inline-notice"',
+        '"settings-sticky-save-bar"',
+        "settings-banner settings-banner-",
+    ):
+        assert cls in js
+
+    # Legacy grid/chip classes removed
+    for legacy in (
+        "settings-card",
+        "settings-grid",
+        "settings-field",
+        "settings-locked-item",
+        "settings-chip",
+    ):
+        assert legacy not in js
+
+    # Unified Detection tag box classes & behavior
+    for tag_token in (
+        '"tag-filter-row"',
+        '"search"',
+        '"Filter phrases..."',
+        '"tag-box"',
+        '"tag-pill"',
+        '"tag-pill-remove"',
+        '"aria-label", "Remove"',
+        '"tag-inline-input"',
+        '"Type phrase and press Enter..."',
+        '"btn btn-secondary btn-sm tag-add-btn"',
+        '"+ Add"',
+        'e.key === "Enter"',
+        "!items.includes(val)",
+        "items.splice(idx, 1)",
+        "toLowerCase().includes(needle)",
+    ):
+        assert tag_token in js
+
 
 def test_architecture_doc_invariants() -> None:
     arch_path = Path(__file__).resolve().parent.parent / "docs" / "ARCHITECTURE.md"
