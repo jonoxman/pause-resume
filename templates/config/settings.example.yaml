@@ -71,7 +71,7 @@ eligibility_guard:
     - "polygraph"
 
 answer_drafting:
-  enabled: true
+  enabled: false                     # Opt-in via Dashboard Settings toggle; when false, unmatched questions stay blank
   auto_draft_on_apply: true
   timeout_sec: 90
   max_words_default: 120

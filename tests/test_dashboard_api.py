@@ -261,6 +261,7 @@ def test_dashboard_static_and_summary_and_jobs_filtering(tmp_path: Path):
     assert summary["board_counts"]["disabled"] == 1
     assert summary["jobs_with_unanswered_count"] == 1
     assert summary["unanswered_questions_count"] == 1
+    assert summary["answer_pool_counts"] == {"total": 0, "human": 0, "auto": 0}
     assert len(summary["recent_discovery_runs"]) == 1
 
     # Jobs list default sort (fit_desc) + has_pdf enrichment
@@ -387,14 +388,8 @@ def test_dashboard_pdf_path_jailing(tmp_path: Path):
     assert r_missing.status_code == 404
 
 
-def test_dashboard_answers_edit_and_mocked_draft(tmp_path: Path):
+def test_dashboard_retired_per_job_answer_endpoints_return_404(tmp_path: Path):
     fx = _seed_dashboard_fixture(tmp_path)
-    llm_calls: list[str] = []
-
-    def fake_llm(prompt: str) -> str:
-        llm_calls.append(prompt)
-        return "I enjoy building reliable Python services — and SQLite pipelines."
-
     app = dashboard.create_app(
         db_path=fx["db_path"],
         apply_config_path=fx["apply_cfg_path"],
@@ -402,40 +397,24 @@ def test_dashboard_answers_edit_and_mocked_draft(tmp_path: Path):
         tailored_dir=fx["tailored_dir"],
         csv_path=fx["csv_path"],
         project_root=tmp_path,
-        llm_client=fake_llm,
     )
     client = TestClient(app)
 
-    # Update answer -> promotes to human
     r_put = client.put(
         f"/api/answers/{fx['ans2_id']}",
         json={"answer_text": "Python and SQL"},
     )
-    assert r_put.status_code == 200
-    ans2 = r_put.json()
-    assert ans2["answer_text"] == "Python and SQL"
-    assert ans2["source"] == "human"
+    assert r_put.status_code == 404
 
-    assert client.put("/api/answers/99999", json={"answer_text": "x"}).status_code == 404
-
-    # Draft unanswered questions for job1 via mocked llm_client
     r_draft = client.post(
         f"/api/jobs/{fx['job1_id']}/draft-answers",
         json={"force": False},
     )
-    assert r_draft.status_code == 200
-    payload = r_draft.json()
-    assert payload["job_id"] == fx["job1_id"]
-    assert payload["draft_result"]["counts"]["drafted"] == 1
-    assert payload["draft_result"]["counts"]["skipped"] == 1
-    assert len(llm_calls) == 1
+    assert r_draft.status_code == 404
 
-    answers_by_id = {a["id"]: a for a in payload["answers"]}
-    assert answers_by_id[fx["ans1_id"]]["source"] == "llm_draft"
-    assert "—" not in answers_by_id[fx["ans1_id"]]["answer_text"]
-    # Existing human answer was preserved
-    assert answers_by_id[fx["ans2_id"]]["answer_text"] == "Python and SQL"
-    assert answers_by_id[fx["ans2_id"]]["source"] == "human"
+    # Job detail still exposes historical application_answers rows read-only
+    detail = client.get(f"/api/jobs/{fx['job1_id']}").json()
+    assert len(detail["answers"]) == 2
 
 
 def test_dashboard_boards_toggle_and_launch_apply(tmp_path: Path):
@@ -1005,3 +984,394 @@ def test_dashboard_home_markdown_and_maintenance_prunes_rejected(
     assert db.get_job(rej_rules_id, db_path=fx["db_path"])["raw_text"] == ""
     assert db.get_job(rej_llm_id, db_path=fx["db_path"])["raw_text"] == ""
     assert db.get_job(fx["job1_id"], db_path=fx["db_path"])["raw_text"] != ""
+
+
+def test_dashboard_answer_pool_crud_and_aliases(tmp_path: Path):
+    fx = _seed_dashboard_fixture(tmp_path)
+    app = dashboard.create_app(
+        db_path=fx["db_path"],
+        apply_config_path=fx["apply_cfg_path"],
+        tailored_dir=fx["tailored_dir"],
+        csv_path=fx["csv_path"],
+        project_root=tmp_path,
+    )
+    client = TestClient(app)
+
+    # Create Human entry via /api/answer-pool and Auto entry via /api/answer-vault alias
+    r_human = client.post(
+        "/api/answer-pool",
+        json={
+            "question_text": "Are you legally authorized to work in Canada?",
+            "answer_text": "Yes, permanent resident.",
+            "tag": "Human",
+        },
+    )
+    assert r_human.status_code == 200
+    human_entry = r_human.json()
+    assert human_entry["tag"] == "Human"
+    assert human_entry["question_normalized"] == db.normalize_question_text(
+        "Are you legally authorized to work in Canada?"
+    )
+
+    r_auto = client.post(
+        "/api/answer-vault",
+        json={
+            "question_text": "Why do you want to join our team?",
+            "answer_text": "Drafted reason based on resume bank.",
+            "tag": "Auto",
+        },
+    )
+    assert r_auto.status_code == 200
+    auto_entry = r_auto.json()
+    assert auto_entry["tag"] == "Auto"
+
+    # Reject empty / sentinel / invalid tag on POST
+    for bad_payload in (
+        {"question_text": "", "answer_text": "Valid"},
+        {"question_text": "***", "answer_text": "Valid"},
+        {"question_text": "Valid question", "answer_text": "   "},
+        {"question_text": "Valid question", "answer_text": "FILL_ME"},
+        {"question_text": "Valid question", "answer_text": "PAUSE_FOR_HUMAN"},
+        {"question_text": "Valid question", "answer_text": "Valid", "tag": "Bogus"},
+    ):
+        assert client.post("/api/answer-pool", json=bad_payload).status_code == 422
+
+    # GET returns items, total, counts; Auto ordered before Human; q/search/tag filters work
+    r_all = client.get("/api/answer-pool")
+    assert r_all.status_code == 200
+    all_data = r_all.json()
+    assert all_data["total"] == 2
+    assert all_data["counts"] == {"total": 2, "human": 1, "auto": 1}
+    assert [it["id"] for it in all_data["items"]] == [auto_entry["id"], human_entry["id"]]
+
+    r_alias_q = client.get("/api/answer-vault?q=Canada")
+    assert r_alias_q.status_code == 200
+    assert r_alias_q.json()["total"] == 1
+    assert r_alias_q.json()["items"][0]["id"] == human_entry["id"]
+
+    r_search = client.get("/api/answer-pool?search=Drafted")
+    assert r_search.status_code == 200
+    assert r_search.json()["total"] == 1
+    assert r_search.json()["items"][0]["id"] == auto_entry["id"]
+
+    r_tag_human = client.get("/api/answer-pool?tag=Human")
+    assert r_tag_human.status_code == 200
+    assert [it["id"] for it in r_tag_human.json()["items"]] == [human_entry["id"]]
+    assert r_tag_human.json()["counts"] == {"total": 2, "human": 1, "auto": 1}
+
+    r_tag_auto = client.get("/api/answer-pool?tag=Auto")
+    assert r_tag_auto.status_code == 200
+    assert [it["id"] for it in r_tag_auto.json()["items"]] == [auto_entry["id"]]
+
+    assert client.get("/api/answer-pool?tag=InvalidTag").status_code == 422
+
+    # PUT promotes Auto -> Human and updates question_text + answer_text
+    r_put = client.put(
+        f"/api/answer-pool/{auto_entry['id']}",
+        json={
+            "question_text": "Why do you want to join our engineering team?",
+            "answer_text": "Edited human answer.",
+        },
+    )
+    assert r_put.status_code == 200
+    promoted = r_put.json()
+    assert promoted["tag"] == "Human"
+    assert promoted["question_text"] == "Why do you want to join our engineering team?"
+    assert promoted["answer_text"] == "Edited human answer."
+
+    # Missing ID -> 404; duplicate normalized question collision -> 422; sentinel/empty -> 422
+    assert (
+        client.put("/api/answer-pool/99999", json={"answer_text": "Valid"}).status_code
+        == 404
+    )
+    assert (
+        client.put(
+            f"/api/answer-pool/{promoted['id']}",
+            json={
+                "question_text": "  are you legally authorized   to work in canada? * ",
+                "answer_text": "Colliding question.",
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        client.put(
+            f"/api/answer-pool/{promoted['id']}",
+            json={"answer_text": "FILL_ME"},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.put(
+            f"/api/answer-vault/{promoted['id']}",
+            json={"answer_text": "PAUSE_FOR_HUMAN"},
+        ).status_code
+        == 422
+    )
+
+    # DELETE via /api/answer-vault alias & /api/answer-pool; missing ID -> 404
+    r_del = client.delete(f"/api/answer-vault/{promoted['id']}")
+    assert r_del.status_code == 200
+    assert r_del.json() == {"deleted": True, "id": promoted["id"]}
+    assert client.delete(f"/api/answer-pool/{promoted['id']}").status_code == 404
+    assert client.get("/api/answer-pool").json()["counts"] == {"total": 1, "human": 1, "auto": 0}
+
+
+def test_dashboard_settings_syncs_answer_drafting_toggles(tmp_path: Path):
+    fx = _seed_dashboard_fixture(tmp_path)
+    settings_path = tmp_path / "settings.yaml"
+    tpl_settings = Path("templates/config/settings.example.yaml")
+    settings_path.write_text(tpl_settings.read_text(encoding="utf-8"), encoding="utf-8")
+
+    app = dashboard.create_app(
+        db_path=fx["db_path"],
+        settings_path=settings_path,
+        tailored_dir=fx["tailored_dir"],
+        csv_path=fx["csv_path"],
+        project_root=tmp_path,
+    )
+    client = TestClient(app)
+
+    # Template has enabled: false, auto_draft_on_apply: true; GET syncs auto_draft_on_apply -> false
+    r_get = client.get("/api/settings")
+    assert r_get.status_code == 200
+    settings_body = r_get.json()["settings"]
+    assert settings_body["answer_drafting"]["enabled"] is False
+    assert settings_body["answer_drafting"]["auto_draft_on_apply"] is False
+
+    # PUT with enabled=True forces auto_draft_on_apply=True and persists on disk
+    enable_payload = copy.deepcopy(settings_body)
+    enable_payload["answer_drafting"]["enabled"] = True
+    enable_payload["answer_drafting"]["auto_draft_on_apply"] = False
+    r_enable = client.put("/api/settings", json=enable_payload)
+    assert r_enable.status_code == 200
+    assert r_enable.json()["settings"]["answer_drafting"]["enabled"] is True
+    assert r_enable.json()["settings"]["answer_drafting"]["auto_draft_on_apply"] is True
+
+    persisted_on = yaml.safe_load(settings_path.read_text(encoding="utf-8"))
+    assert persisted_on["answer_drafting"]["enabled"] is True
+    assert persisted_on["answer_drafting"]["auto_draft_on_apply"] is True
+
+    # PUT with enabled=False forces auto_draft_on_apply=False and persists on disk
+    disable_payload = copy.deepcopy(r_enable.json()["settings"])
+    disable_payload["answer_drafting"]["enabled"] = False
+    disable_payload["answer_drafting"]["auto_draft_on_apply"] = True
+    r_disable = client.put("/api/settings", json=disable_payload)
+    assert r_disable.status_code == 200
+    assert r_disable.json()["settings"]["answer_drafting"]["enabled"] is False
+    assert r_disable.json()["settings"]["answer_drafting"]["auto_draft_on_apply"] is False
+
+    persisted_off = yaml.safe_load(settings_path.read_text(encoding="utf-8"))
+    assert persisted_off["answer_drafting"]["enabled"] is False
+    assert persisted_off["answer_drafting"]["auto_draft_on_apply"] is False
+
+
+def test_dashboard_destructive_reset_endpoints(tmp_path: Path):
+    import json
+    import os
+    import shutil
+
+    from resume_agent.core import ops_utils
+
+    repo_root = Path(__file__).resolve().parent.parent
+
+    def _build_isolated_workspace(ws_root: Path, *, with_templates: bool = False) -> dict[str, Any]:
+        if with_templates:
+            shutil.copytree(repo_root / "templates", ws_root / "templates")
+
+        user_dir = ws_root / "user_data"
+        (user_dir / "config").mkdir(parents=True, exist_ok=True)
+        (user_dir / "resume_bank").mkdir(parents=True, exist_ok=True)
+        (user_dir / "jobs.txt").write_text("Custom job URL\n", encoding="utf-8")
+        (user_dir / "custom_note.txt").write_text("Keep me unless user-data reset\n", encoding="utf-8")
+        shutil.copyfile(repo_root / "templates" / "config" / "profile.example.yaml", user_dir / "config" / "profile.yaml")
+        prof_data = yaml.safe_load((user_dir / "config" / "profile.yaml").read_text(encoding="utf-8"))
+        prof_data["personal"]["full_name"] = "Custom Test Candidate"
+        (user_dir / "config" / "profile.yaml").write_text(
+            yaml.safe_dump(prof_data, sort_keys=False), encoding="utf-8"
+        )
+        shutil.copyfile(repo_root / "templates" / "config" / "settings.example.yaml", user_dir / "config" / "settings.yaml")
+        shutil.copyfile(repo_root / "templates" / "resume_bank" / "bank.yaml", user_dir / "resume_bank" / "bank.yaml")
+
+        data_dir = ws_root / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        db_path = data_dir / "jobs.db"
+        tailored_dir = ws_root / "tailored_resumes"
+        queue_dir = ws_root / "queue"
+        sandbox_dir = ws_root / "sandbox"
+        digest_dir = data_dir / "digests"
+        backup_dir = data_dir / "backups"
+        log_dir = data_dir / "logs"
+        screenshot_dir = data_dir / "apply_screenshots"
+        browser_dir = data_dir / "browser_profile"
+        for d in (tailored_dir, queue_dir, sandbox_dir, digest_dir, backup_dir, log_dir, screenshot_dir, browser_dir):
+            d.mkdir(parents=True, exist_ok=True)
+
+        (tailored_dir / "resume.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+        (queue_dir / "job_1.txt").write_text("queued", encoding="utf-8")
+        (sandbox_dir / "draft.tex").write_text("tex", encoding="utf-8")
+        (digest_dir / "2026-12-01.md").write_text("# Digest", encoding="utf-8")
+        (backup_dir / "jobs_bak.db").write_text("bak", encoding="utf-8")
+        (log_dir / "pipeline.log").write_text("log", encoding="utf-8")
+        (screenshot_dir / "err.png").write_bytes(b"png")
+        (browser_dir / "Cookies").write_text("session-cookie", encoding="utf-8")
+
+        db.init_db(db_path)
+        job_id, _ = db.upsert_job(
+            raw_text="Isolated test SWE posting",
+            canonical_url="https://boards.greenhouse.io/isolated/jobs/1",
+            company="Isolated Co",
+            role="SWE",
+            job_id="1",
+            ats_type="greenhouse",
+            source="manual",
+            status="TAILORED",
+            db_path=db_path,
+        )
+        db.update_job_status(job_id, "READY_FOR_REVIEW", note="seeded event", db_path=db_path)
+        db.sync_manual_boards(
+            [{"company": "Isolated Co", "ats": "greenhouse", "slug": "isolated", "enabled": True}],
+            db_path=db_path,
+        )
+        d_run = db.start_discovery_run("ats_poller", db_path=db_path)
+        db.finish_discovery_run(d_run, fetched_count=1, inserted_count=1, db_path=db_path)
+        p_run = db.start_pipeline_run("manual", db_path=db_path)
+        db.finish_pipeline_run(p_run, status="completed", db_path=db_path)
+        db.record_failed_board_candidate("greenhouse", "badslug", db_path=db_path)
+        db.upsert_company_override("Isolated Co", "preferred", db_path=db_path)
+        db.upsert_pool_answer("Authorized to work?", "Yes", tag="Human", db_path=db_path)
+        db.upsert_pool_answer("Why Isolated Co?", "Great engineering", tag="Auto", db_path=db_path)
+
+        app = dashboard.create_app(
+            db_path=db_path,
+            settings_path=user_dir / "config" / "settings.yaml",
+            profile_path=user_dir / "config" / "profile.yaml",
+            tailored_dir=tailored_dir,
+            queue_dir=queue_dir,
+            digest_dir=digest_dir,
+            backup_dir=backup_dir,
+            project_root=ws_root,
+        )
+        return {
+            "ws_root": ws_root,
+            "user_dir": user_dir,
+            "db_path": db_path,
+            "tailored_dir": tailored_dir,
+            "queue_dir": queue_dir,
+            "sandbox_dir": sandbox_dir,
+            "digest_dir": digest_dir,
+            "backup_dir": backup_dir,
+            "log_dir": log_dir,
+            "screenshot_dir": screenshot_dir,
+            "browser_cookie": browser_dir / "Cookies",
+            "lock_path": data_dir / "pipeline.lock",
+            "job_id": job_id,
+            "client": TestClient(app),
+        }
+
+    # 1. All 4 endpoints reject unconfirmed requests (omitted body & confirm=false) with 400 and no side effects
+    ws1 = _build_isolated_workspace(tmp_path / "ws_guards")
+    c1 = ws1["client"]
+    reset_endpoints = (
+        "/api/ops/reset/pipeline-data",
+        "/api/ops/reset/pipeline-metadata",
+        "/api/ops/reset/user-data",
+        "/api/ops/reset/answer-pool",
+    )
+    for ep in reset_endpoints:
+        assert c1.post(ep).status_code == 400
+        assert c1.post(ep, json={"confirm": False}).status_code == 400
+
+    assert ws1["db_path"].is_file()
+    assert db.get_job(ws1["job_id"], db_path=ws1["db_path"]) is not None
+    assert db.get_answer_pool_counts(db_path=ws1["db_path"])["total"] == 2
+    assert (ws1["user_dir"] / "custom_note.txt").is_file()
+
+    # 2. All 4 endpoints reject with 409 when an active pipeline lock exists (with no side effects)
+    ws1["lock_path"].write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
+    try:
+        for ep in reset_endpoints:
+            r_locked = c1.post(ep, json={"confirm": True})
+            assert r_locked.status_code == 409
+    finally:
+        ws1["lock_path"].unlink(missing_ok=True)
+
+    assert ws1["db_path"].is_file()
+    assert db.get_answer_pool_counts(db_path=ws1["db_path"])["total"] == 2
+    assert len(db.fetch_all_boards(include_disabled=True, db_path=ws1["db_path"])) == 1
+    assert (ws1["user_dir"] / "custom_note.txt").is_file()
+
+    # 3. Mode 1: POST /api/ops/reset/pipeline-data
+    r_pd = c1.post("/api/ops/reset/pipeline-data", json={"confirm": True})
+    assert r_pd.status_code == 200
+    assert r_pd.json()["reset"] == "pipeline_data"
+    assert not ws1["db_path"].exists()
+    assert not ws1["tailored_dir"].exists()
+    assert not ws1["queue_dir"].exists()
+    assert not ws1["sandbox_dir"].exists()
+    assert not ws1["digest_dir"].exists()
+    assert not ws1["backup_dir"].exists()
+    assert not ws1["log_dir"].exists()
+    assert not ws1["screenshot_dir"].exists()
+    assert ws1["browser_cookie"].read_text(encoding="utf-8") == "session-cookie"
+    assert (ws1["user_dir"] / "custom_note.txt").read_text(encoding="utf-8") == "Keep me unless user-data reset\n"
+
+    # 4. Mode 2: POST /api/ops/reset/pipeline-metadata
+    ws2 = _build_isolated_workspace(tmp_path / "ws_meta")
+    r_pm = ws2["client"].post("/api/ops/reset/pipeline-metadata", json={"confirm": True})
+    assert r_pm.status_code == 200
+    pm_data = r_pm.json()
+    assert pm_data["reset"] == "pipeline_metadata"
+    assert pm_data["total_deleted"] > 0
+    import sqlite3
+
+    conn = sqlite3.connect(str(ws2["db_path"]))
+    try:
+        meta_counts = {
+            t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+            for t in db._PIPELINE_METADATA_TABLES
+        }
+    finally:
+        conn.close()
+    assert meta_counts == {t: 0 for t in db._PIPELINE_METADATA_TABLES}
+    assert db.get_job(ws2["job_id"], db_path=ws2["db_path"]) is not None
+    assert db.get_answer_pool_counts(db_path=ws2["db_path"])["total"] == 2
+    assert (ws2["user_dir"] / "custom_note.txt").is_file()
+
+    # 5. Mode 3: POST /api/ops/reset/answer-pool
+    r_ap = ws2["client"].post("/api/ops/reset/answer-pool", json={"confirm": True})
+    assert r_ap.status_code == 200
+    assert r_ap.json() == {"reset": "answer_pool", "deleted_count": 2}
+    assert db.get_answer_pool_counts(db_path=ws2["db_path"]) == {"total": 0, "human": 0, "auto": 0}
+    assert db.get_job(ws2["job_id"], db_path=ws2["db_path"]) is not None
+    assert (ws2["user_dir"] / "custom_note.txt").is_file()
+
+    # 6. Mode 4: POST /api/ops/reset/user-data restores blank template files in tmp_path without touching repo user_data/
+    ws3 = _build_isolated_workspace(tmp_path / "ws_userdata", with_templates=True)
+    r_ud = ws3["client"].post("/api/ops/reset/user-data", json={"confirm": True})
+    assert r_ud.status_code == 200
+    ud_data = r_ud.json()
+    assert ud_data["reset"] == "user_data"
+    assert ud_data["errors"] == []
+    assert len(ud_data["restored_files"]) > 0
+    assert all(
+        Path(p).resolve().is_relative_to(ws3["user_dir"].resolve())
+        for p in ud_data["restored_files"]
+    )
+    assert not ws3["db_path"].exists()
+    assert not ws3["tailored_dir"].exists()
+    assert not (ws3["user_dir"] / "custom_note.txt").exists()
+    assert ws3["browser_cookie"].is_file()
+
+    # Restored files match templates/
+    assert (ws3["user_dir"] / "jobs.txt").read_text(encoding="utf-8") == (
+        repo_root / "templates" / "jobs.example.txt"
+    ).read_text(encoding="utf-8")
+    assert (ws3["user_dir"] / "config" / "profile.yaml").read_text(encoding="utf-8") == (
+        repo_root / "templates" / "config" / "profile.example.yaml"
+    ).read_text(encoding="utf-8")
+    assert (ws3["user_dir"] / "resume_bank" / "bank.yaml").read_text(encoding="utf-8") == (
+        repo_root / "templates" / "resume_bank" / "bank.yaml"
+    ).read_text(encoding="utf-8")
+    _ = ops_utils  # referenced via lock test semantics
+
