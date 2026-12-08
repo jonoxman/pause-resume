@@ -95,7 +95,7 @@ Creates missing `user_data/` files from `templates/`, activates the `.githooks` 
   - `config/profile.yaml`: Country/postal code, work authorization, Equal Employment defaults, `never_auto_fill` topics, and optional overrides for contact info, links, and education (omitted or blank fields inherit from `user_data/resume_bank/` at runtime). Replace any remaining `FILL_ME` values. Keep `PAUSE_FOR_HUMAN` on fields you always want to answer yourself.
   - `config/filters.yaml`: Role titles, required skills (empty `keywords_any: []` defaults to `resume_bank/skills.yaml` at runtime), blocked words, max years of experience, allowed/disallowed locations (`allowed_locations`, optional `disallowed_locations`), geo-locked remote filtering, degree check (`enforce_degree_match`), resume match threshold (`min_resume_match_score`), and minimum fit score (`1`-`10`).
   - `config/sources.yaml`: Company job boards (Greenhouse global/EU, Lever global/EU, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, Workday with bounded pagination, Pinpoint, Breezy HR, Personio `.de`/`.com`, and Teamtailor), free remote JSON feeds (`public_feeds`: Himalayas, Remotive, Jobicy), optional env-var API aggregators (`api_aggregators`: Adzuna `ADZUNA_APP_ID`/`ADZUNA_APP_KEY`, JSearch `JSEARCH_API_KEY`), board harvesting, and multi-site JobSpy queries (with optional `proxies` and LinkedIn pacing/fallback settings).
-  - `config/settings.yaml`: Unified runtime settings for `llm` (centralized `cli_command` and `default_model` with optional stage overrides), `pipeline` (daily tailoring cap `max_tailor_per_run`, `tailor_batch_size`, parallel worker counts), `browser` & `pacing`, `safety`, `eligibility_guard`, `answer_drafting`, `custom_site_assist` (including `allow_authenticated_portals`), `dashboard`, `lifecycle`, `maintenance`, and `scheduler`.
+  - `config/settings.yaml`: Unified runtime settings for `llm` (centralized `cli_command` and `default_model` with optional stage overrides), `pipeline` (daily tailoring cap `max_tailor_per_run`, `tailor_batch_size`, parallel worker counts), `browser` & `pacing`, `safety`, `eligibility_guard`, `answer_drafting` (opt-in `enabled: false` toggle controlling AI auto-drafting of unmatched questions into `answer_pool`), `custom_site_assist` (including `allow_authenticated_portals`), `dashboard`, `lifecycle`, `maintenance`, and `scheduler`.
 
 ---
 
@@ -191,7 +191,7 @@ Scores queued jobs in concurrent 10-job batches against `user_data/resume_bank/`
 
 ### 6. Pre-Write Application Answers (`draft_answers.bat`)
 
-Pulls custom application questions for tailored Greenhouse, Lever, and Ashby jobs, reuses saved answers from your Answer Vault, or writes concise grounded answers per job from your resume. Skips sensitive topics listed in `never_auto_fill`.
+Pulls custom application questions for tailored Greenhouse, Lever, and Ashby jobs and resolves them against the centralized **Answer Pool** (`answer_pool` table with `Human` and `Auto` tags) using exact normalized-text matching plus compact LLM semantic fit (`resume_agent/apply/answer_matcher.py`). When `answer_drafting.enabled` is `true` (via `config/settings.yaml` or **Settings -> Browser -> Auto-Draft Unmatched Questions (AI)**), unmatched questions get concise grounded generic answers saved into `answer_pool` tagged `Auto`; when `false` (default), unmatched questions remain blank for manual review. Always skips sensitive topics listed in `never_auto_fill`.
 
 - Draft answers for all pending questions:
   ```bat
@@ -207,7 +207,7 @@ Pulls custom application questions for tailored Greenhouse, Lever, and Ashby job
 
 ### 7. Fill & Review Applications (`apply_batch.bat`)
 
-Opens a visible browser window, uploads your tailored PDF (plus a short grounded cover letter only when a form marks cover letter as required), navigates embedded ATS iframes and multi-step `Next` / `Continue` pages, fills work/education sections and known profile fields, and fills pre-drafted or auto-drafted custom answers marked with `[REVIEW]` in the prompt card.
+Opens a visible browser window, uploads your tailored PDF (plus a short grounded cover letter only when a form marks cover letter as required), navigates embedded ATS iframes and multi-step `Next` / `Continue` pages, fills work/education sections and known profile fields, and fills matched **Answer Pool** entries (or AI-drafted `Auto` answers when `answer_drafting.enabled` is `true`, marking `Auto` answers with `[REVIEW]` in the prompt card).
 
 Safety rules:
 - It **never** clicks final Submit for you, and stops immediately if a CAPTCHA appears.
@@ -231,8 +231,8 @@ Safety rules:
 #### Prompt Controls During Each Application
 After the form is prefilled, review the browser page, click Submit yourself if ready, then type a letter in Command Prompt:
 - `s` : Mark **Submitted**
-- `c` : **Capture** custom answers you typed on the page to reuse later
-- `d` : **Draft** answers for blank custom questions (and optionally type `y` to fill them into the page)
+- `c` : **Capture** custom answers you typed on the page into the centralized **Answer Pool** (`Human`) to reuse later
+- `d` : **Draft** answers for blank custom questions into the **Answer Pool** (`Auto`) and optionally type `y` to fill them into the page
 - `r` : **Defer** for later review
 - `x` : Mark **Closed / Skip**
 - `f` : Mark **Failed** (saves an error screenshot)
@@ -257,13 +257,13 @@ Opens a local web page (`http://127.0.0.1:8765`) to add jobs, trigger runs, revi
 #### Dashboard Tabs (**Pause-Resume**)
 Click **Pause-Resume** at the top-left anytime to return to the default **Homepage** (renders customizable Markdown from `docs/dashboard_home.md` with top summary KPI shortcuts). Light/dark theme and refresh icons sit at the top-right, and all navigation, filter, and action bars adapt responsively on a single row with progressive **More** overflow drawers and collapsible, scrollable list boxes with **↑ Top** buttons.
 
-- **Jobs**: Add jobs via **+ Add Job** (with a **Filter Preset** selector), run manual **Refilter** against your active preset, search/filter jobs, inspect capped 5-location rows (`and another X`) with full locations and a collapsible **Job Posting** text viewer in the detail pane, **Generate** / **Regenerate** tailored PDFs on demand (ignoring `min_llm_fit_score`, with confirmation before resetting already-submitted jobs), click **Apply** to launch `apply_batch.bat`, **Draft** or edit custom answers, mark **Prefer** / **Block** on companies (updates only the active preset in `filters.yaml`), and track interview outcomes and follow-up dates.
+- **Jobs**: Add jobs via **+ Add Job** (with a **Filter Preset** selector), run manual **Refilter** against your active preset, search/filter jobs, inspect capped 5-location rows (`and another X`) with full locations and a collapsible **Job Posting** text viewer in the detail pane, **Generate** / **Regenerate** tailored PDFs on demand (ignoring `min_llm_fit_score`, with confirmation before resetting already-submitted jobs), click **Apply** to launch `apply_batch.bat`, jump from **Application Q&A** via **Open Q&A Pool** to manage reusable answers, mark **Prefer** / **Block** on companies (updates only the active preset in `filters.yaml`), and track interview outcomes and follow-up dates.
 - **Analytics**: View your cumulative pipeline conversion funnel chart, **Fit Score Tiers**, and **Source & ATS Breakdown**.
-- **Q&A**: Search, add, edit, or delete reusable answers in the Answer Vault.
+- **Q&A**: Search, filter by tag (`All Tags`, `Human`, `Auto`), add, edit (editing an `Auto` answer automatically promotes it to `Human`), or delete reusable generic answers in the centralized **Answer Pool** (`/api/answer-pool`, with `/api/answer-vault` alias).
 - **Profile**: View, edit, import (`.tex` paste verbatim/smart), and preview your modular resume (`Header`, `Experience`, `Education`, `Skills`, `Projects`, `Template`) in **Base Resume Preview** (`default` 1-page selection, `Show all entries`, or **Preview** unsaved edits), plus edit `user_data/config/profile.yaml` in **App Profile** (shows `Pulled from Resume` inherited fields with optional overrides and `PAUSE_FOR_HUMAN` controls). Saving Resume Bank changes resets unsubmitted jobs to `DISCOVERED` while preserving submitted/interviewing/rejected/ghosted/closed records; saving **App Profile** does not reset tailored jobs.
 - **Filters**: Visually create, switch, activate, delete, and edit presets in `user_data/config/filters.yaml` (with automatic resume-skill fallback preview when `keywords_any` is empty). Saving updates `filters.yaml` without auto-refiltering; click **Refilter** in **Jobs** when ready.
 - **Sources**: Manage `user_data/config/sources.yaml` and tracked boards across 5 sub-tabs: **Boards** (inline top-row **Add** with `Pinned` dropdown, enable/disable, block/unblock, remove, and 12 ATS platforms), **Feeds & APIs** (Himalayas, Remotive, Jobicy, plus structured Adzuna/JSearch query cards with env-var status badges), **JobSpy**, **Discovery** (board harvesting and polling settings), and **Runs** (recent discovery history).
-- **Settings**: Manage operations and unified `user_data/config/settings.yaml` across 5 sub-tabs: **Operations** (**Run Pipeline**, **Maintenance**, **Backup DB**, daily run history, and latest Markdown digest), **AI & Pipeline** (models, `max_tailor_per_run`, `tailor_batch_size`, workers), **Browser** (browser/pacing, answer drafting, custom site assist, and locked safety indicators), **Detection** (unified pill tag editor for closed and knockout phrases), and **System** (dashboard loopback host/port, lifecycle thresholds, retention, and scheduler settings).
+- **Settings**: Manage operations and unified `user_data/config/settings.yaml` across 5 sub-tabs: **Operations** (**Run Pipeline**, **Maintenance**, **Backup DB**, daily run history, latest Markdown digest, and the red **Danger Zone** destructive resets via `/api/ops/reset/*`), **AI & Pipeline** (models, `max_tailor_per_run`, `tailor_batch_size`, workers), **Browser** (browser/pacing, **Auto-Draft Unmatched Questions (AI)** toggle synced to `answer_drafting.enabled`, custom site assist, and locked safety indicators), **Detection** (unified pill tag editor for closed and knockout phrases), and **System** (dashboard loopback host/port, lifecycle thresholds, retention, and scheduler settings).
 
 ---
 
@@ -314,10 +314,15 @@ Creates or removes a daily Windows Task Scheduler job that runs `run_daily.bat` 
 
 ---
 
-### 11. Reset Pipeline Data (`reset_data.bat`)
+### 11. Reset Pipeline Data (`reset_data.bat` & Dashboard Danger Zone)
 
-Safely deletes all pipeline-generated runtime artifacts (`data/jobs.db`, backups, digests, logs, error screenshots, lockfiles, `queue/`, `sandbox/`, `tailored_resumes/`, and stray root LaTeX build files) while keeping all pipeline source code, `user_data/` (`resume_bank/`, `jobs.txt`, `config/*.yaml`), and your Patchright `data/browser_profile/` login session intact by default.
+The lock-checked, path-jailed reset engine in `resume_agent/ops/reset_data.py` supports 4 reset modes:
+- **Reset All Pipeline Data** (`reset_data.bat` CLI or **Settings -> Operations -> Danger Zone** -> `POST /api/ops/reset/pipeline-data`): deletes `data/jobs.db`, backups, digests, logs, error screenshots, lockfiles, `queue/`, `sandbox/`, `tailored_resumes/`, and stray root LaTeX build files while keeping pipeline source code, `user_data/` (`resume_bank/`, `jobs.txt`, `config/*.yaml`), and your Patchright `data/browser_profile/` login session intact by default.
+- **Clear Pipeline Metadata** (**Danger Zone** -> `POST /api/ops/reset/pipeline-metadata`): clears `discovery_runs`, `pipeline_runs`, `job_events`, `failed_board_candidates`, `ats_boards`, and `company_overrides` while keeping `jobs`, `answer_pool`, and `user_data/`.
+- **Clear All Data & User Data** (**Danger Zone** -> `POST /api/ops/reset/user-data`): wipes all pipeline runtime data and `user_data/`, then restores blank template files from `templates/`.
+- **Reset Answer Pool** (**Danger Zone** -> `POST /api/ops/reset/answer-pool`): clears all saved `Human` and `Auto` entries in `answer_pool` while keeping `jobs`, pipeline metadata, and `user_data/`.
 
+CLI options (`reset_data.bat`):
 - Preview what would be deleted without changing disk:
   ```bat
   reset_data.bat --dry-run
