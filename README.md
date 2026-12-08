@@ -20,7 +20,7 @@ By default, the model used is Gemini 4 Hydrogen (Low), which consumes very littl
 - Root (`*.bat`, `README.md`, `requirements.txt`): user-facing Windows CLI entrypoints.
 - `.githooks/`: local `pre-commit` privacy hook blocking accidental commits of `user_data/` paths or personal contact tokens.
 - `resume_agent/`: internal Python package grouped into `core/`, `discovery/`, `tailoring/`, `apply/`, and `ops/`.
-- `docs/`: developer reference docs ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+- `docs/`: developer reference docs ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)) and customizable dashboard homepage ([docs/dashboard_home.md](docs/dashboard_home.md)).
 - `templates/` (tracked): sanitized `resume_bank/`, `jobs.example.txt`, and `templates/config/*.example.yaml`.
 - `user_data/` (gitignored): your private `resume_bank/`, `jobs.txt`, and live `user_data/config/*.yaml` (override location via `RESUME_AGENT_USER_DIR`).
 - `data/`, `queue/`, `sandbox/`, `tailored_resumes/`: gitignored runtime directories.
@@ -170,14 +170,20 @@ Loads job links (including Greenhouse, Lever, Ashby, and company career pages) o
 
 ### 5. Tailor Resumes (`run_agent.bat`)
 
-Scores queued jobs in concurrent 10-job batches against `user_data/resume_bank/`, enforces hard geo-residency checks, skips low-scoring jobs, and selects priority-ordered experience/project/bullet/skill IDs in JSON, then deterministically renders `.tex` (preserving original YAML bullet order) and fits verified 1-page PDFs with live progress and rolling ETA.
+Scores queued jobs in concurrent 10-job batches against `user_data/resume_bank/`, enforces hard geo-residency checks, skips low-scoring jobs, and selects priority-ordered experience/project/bullet/skill IDs in JSON using direct `stdin` prompts and configurable 3-job selection batches (`tailor_batch_size: 3`, daily cap `max_tailor_per_run: 5`), then deterministically renders `.tex` (preserving original YAML bullet order) and fits verified 1-page PDFs with live progress and rolling ETA.
 
 - Tailor all queued jobs:
   ```bat
   run_agent.bat
   ```
+- Tailor one specific job by database ID (bypasses `min_llm_fit_score` and resets status to `TAILORED`; prompts before regenerating already-submitted jobs unless `--yes` is passed):
+  ```bat
+  run_agent.bat --job-id <id>
+  ```
 - Common options:
   - `run_agent.bat --workers 4` (override `tailor_max_workers` parallel workers, default `3`)
+  - `run_agent.bat --batch-size 3` (override `tailor_batch_size` jobs per selection call, default `3`)
+  - `run_agent.bat --job-id <id> --yes` (regenerate a specific job without interactive submitted-job prompt)
   - `run_agent.bat --skip-fit-prepass` (skip batch fit pre-scoring and score during tailoring)
 - Results are saved in `tailored_resumes/` alongside `batch_summary.csv`.
 
@@ -248,19 +254,22 @@ Opens a local web page (`http://127.0.0.1:8765`) to add jobs, trigger runs, revi
   - `launch_dashboard.bat --check` (verify dashboard setup without modifying data and exit)
 - Press `Ctrl+C` in Command Prompt to stop the dashboard.
 
-#### Dashboard Tabs
-- **Jobs**: Add new jobs directly via **+ Add Job URL / Text**, filter and search jobs, preview tailored PDFs, click **Launch HITL Apply** to open `apply_batch.bat` for a job, draft or edit custom answers (with `[REVIEW]` indicators on pre-drafted answers), mark Prefer/Block on companies, and log interview stages, follow-up dates, and notes.
-- **Analytics & Attention**: View your application funnel chart, score breakdown, open unanswered question counts, expiring tailored resumes, and overdue follow-ups.
-- **Answer Vault**: Search, add, edit, or delete deduplicated saved answers reused across applications.
-- **Resume Bank**: View, edit, import (`.tex` paste verbatim/smart), and preview your modular resume (`bank.yaml`, `experience.yaml`, `education.yaml`, `skills.yaml`, `projects/*.yaml`, and optional `template.tex`) in **Base Resume Preview** (`default` 1-page selection or `Show all entries`, plus **Preview Unsaved** in every section); saving changes automatically resets unsubmitted jobs to `DISCOVERED` for reprocessing while preserving submitted/interviewing/rejected/ghosted/closed records. Toggle light/dark mode from the header bar (defaults to system theme).
-- **Boards & Runs**: Enable or disable tracked company job boards (persisted across runs) and view recent discovery counts.
-- **Operations**: Click **Run Daily Pipeline** or **Run Maintenance**, run a manual backup, manage Preferred/Blocked company rules, view daily run history, and read the latest daily summary report.
+#### Dashboard Tabs (**Pause-Resume**)
+Click **Pause-Resume** at the top-left anytime to return to the default **Homepage** (renders customizable Markdown from `docs/dashboard_home.md` with top summary KPI shortcuts). Light/dark theme and refresh icons sit at the top-right, and all navigation, filter, and action bars adapt responsively on a single row with progressive **More** overflow drawers and collapsible, scrollable list boxes with **↑ Top** buttons.
+
+- **Jobs**: Add jobs via **+ Add Job** (with a **Filter Preset** selector), run manual **Refilter** against your active preset, search/filter jobs, inspect capped 5-location rows (`and another X`) with full locations and a collapsible **Job Posting** text viewer in the detail pane, **Generate** / **Regenerate** tailored PDFs on demand (ignoring `min_llm_fit_score`, with confirmation before resetting already-submitted jobs), click **Apply** to launch `apply_batch.bat`, **Draft** or edit custom answers, mark **Prefer** / **Block** on companies (updates only the active preset in `filters.yaml`), and track interview outcomes and follow-up dates.
+- **Analytics**: View your cumulative pipeline conversion funnel chart, **Fit Score Tiers**, and **Source & ATS Breakdown**.
+- **Q&A**: Search, add, edit, or delete reusable answers in the Answer Vault.
+- **Profile**: View, edit, import (`.tex` paste verbatim/smart), and preview your modular resume (`Header`, `Experience`, `Education`, `Skills`, `Projects`, `Template`) in **Base Resume Preview** (`default` 1-page selection, `Show all entries`, or **Preview** unsaved edits), plus edit `user_data/config/profile.yaml` in **App Profile** (shows `Pulled from Resume` inherited fields with optional overrides and `PAUSE_FOR_HUMAN` controls). Saving Resume Bank changes resets unsubmitted jobs to `DISCOVERED` while preserving submitted/interviewing/rejected/ghosted/closed records; saving **App Profile** does not reset tailored jobs.
+- **Filters**: Visually create, switch, activate, delete, and edit presets in `user_data/config/filters.yaml` (with automatic resume-skill fallback preview when `keywords_any` is empty). Saving updates `filters.yaml` without auto-refiltering; click **Refilter** in **Jobs** when ready.
+- **Sources**: Manage `user_data/config/sources.yaml` and tracked boards across 5 sub-tabs: **Boards** (inline top-row **Add** with `Pinned` dropdown, enable/disable, block/unblock, remove, and 12 ATS platforms), **Feeds & APIs** (Himalayas, Remotive, Jobicy, plus structured Adzuna/JSearch query cards with env-var status badges), **JobSpy**, **Discovery** (board harvesting and polling settings), and **Runs** (recent discovery history).
+- **Settings**: Manage operations and unified `user_data/config/settings.yaml` across 5 sub-tabs: **Operations** (**Run Pipeline**, **Maintenance**, **Backup DB**, daily run history, and latest Markdown digest), **AI & Pipeline** (models, `max_tailor_per_run`, `tailor_batch_size`, workers), **Browser** (browser/pacing, answer drafting, custom site assist, and locked safety indicators), **Detection** (unified pill tag editor for closed and knockout phrases), and **System** (dashboard loopback host/port, lifecycle thresholds, retention, and scheduler settings).
 
 ---
 
 ### 9. Clean Up & Back Up Data (`run_maintenance.bat`)
 
-Checks open jobs for closed links (including Ashby board status and active-form checks), marks 30-day unanswered submissions as ghosted, refreshes `batch_summary.csv`, backs up your job database, and deletes expired error screenshots and old digests.
+Checks open jobs for closed links (including Ashby board status and active-form checks), marks 30-day unanswered submissions as ghosted, prunes stored full posting text (`raw_text`) from `REJECTED_RULES` and `REJECTED_LLM` jobs to save disk space, refreshes `batch_summary.csv`, backs up your job database, and deletes expired error screenshots and old digests.
 
 - Run all cleanup tasks:
   ```bat
