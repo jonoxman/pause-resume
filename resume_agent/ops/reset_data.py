@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
@@ -13,6 +14,7 @@ import yaml
 
 from resume_agent import PROJECT_ROOT
 from resume_agent.core import config_loader, db, ops_utils
+from resume_agent.ops import init_workspace
 
 _PROTECTED_DIR_NAMES = (
     "user_data",
@@ -165,9 +167,89 @@ def _find_active_lock_pid(lock_paths: Sequence[Path]) -> Optional[int]:
     return None
 
 
+def _resolve_lock_candidates(
+    root_res: Path,
+    *,
+    settings_path: Optional[Path | str] = None,
+    operations_path: Optional[Path | str] = None,
+    apply_config_path: Optional[Path | str] = None,
+) -> list[Path]:
+    settings_file, ops_path, _apply_path = _resolve_config_paths(
+        root_res, operations_path, apply_config_path, settings_path=settings_path
+    )
+    settings_data = _load_optional_yaml(settings_file)
+    ops_data = _load_optional_yaml(ops_path)
+    pipe_cfg = (
+        settings_data.get("pipeline")
+        if isinstance(settings_data.get("pipeline"), dict)
+        else (ops_data.get("pipeline") if isinstance(ops_data.get("pipeline"), dict) else {})
+    )
+    lock_candidates = [root_res / "data" / "pipeline.lock"]
+    raw_lock = pipe_cfg.get("lockfile_path")
+    if isinstance(raw_lock, str) and raw_lock.strip():
+        lock_candidates.append(_resolve_workspace_path(raw_lock.strip(), root_res))
+    return lock_candidates
+
+
+def _assert_no_active_pipeline(lock_candidates: Sequence[Path], *, dry_run: bool) -> Optional[int]:
+    active_pid = _find_active_lock_pid(lock_candidates)
+    if active_pid is not None and not dry_run:
+        raise ops_utils.PipelineAlreadyRunningError(
+            f"Refusing to reset while pipeline process PID {active_pid} is running."
+        )
+    return active_pid
+
+
+def _resolve_safe_db_path(root_res: Path, db_path: Optional[Path | str]) -> Path:
+    target_db = (
+        _resolve_workspace_path(db_path, root_res)
+        if db_path is not None
+        else (root_res / "data" / "jobs.db")
+    )
+    preserved = [root_res / "data" / "browser_profile"]
+    if not _is_safe_reset_target(target_db, root_res, preserved_paths=preserved):
+        raise ValueError(f"Refusing to access database outside safe reset scope: {target_db}")
+    return target_db.resolve()
+
+
+def _resolve_safe_user_dir(root_res: Path, user_dir: Optional[Path | str]) -> Path:
+    if user_dir is not None:
+        candidate = _resolve_workspace_path(user_dir, root_res)
+    elif root_res != PROJECT_ROOT.resolve():
+        candidate = root_res / "user_data"
+    else:
+        candidate = config_loader.get_user_data_dir()
+
+    resolved_user_dir = candidate.resolve()
+    if resolved_user_dir == root_res or not resolved_user_dir.is_relative_to(root_res):
+        raise ValueError(f"Refusing to reset user_data directory outside project_root: {resolved_user_dir}")
+
+    for prot_name in _PROTECTED_DIR_NAMES:
+        if prot_name == "user_data":
+            continue
+        prot_res = (root_res / prot_name).resolve()
+        if (
+            resolved_user_dir == prot_res
+            or resolved_user_dir.is_relative_to(prot_res)
+            or prot_res.is_relative_to(resolved_user_dir)
+        ):
+            raise ValueError(f"Refusing to reset protected directory as user_data: {resolved_user_dir}")
+
+    data_dir = (root_res / "data").resolve()
+    if (
+        resolved_user_dir == data_dir
+        or resolved_user_dir.is_relative_to(data_dir)
+        or data_dir.is_relative_to(resolved_user_dir)
+    ):
+        raise ValueError(f"Refusing to reset pipeline data directory as user_data: {resolved_user_dir}")
+
+    return resolved_user_dir
+
+
 def collect_reset_targets(
     project_root: Path = PROJECT_ROOT,
     *,
+    db_path: Optional[Path | str] = None,
     include_browser_profile: bool = False,
     settings_path: Optional[Path | str] = None,
     operations_path: Optional[Path | str] = None,
@@ -240,6 +322,10 @@ def collect_reset_targets(
         *(root_res / "data" / name for name in _DB_ARTIFACT_NAMES),
         root_res / "data" / "pipeline.lock",
     ]
+    if db_path is not None:
+        custom_db = _resolve_workspace_path(db_path, root_res)
+        for sfx in ("", "-wal", "-shm", "-journal"):
+            file_candidates.append(custom_db.with_name(custom_db.name + sfx))
     raw_lock = pipe_cfg.get("lockfile_path")
     if isinstance(raw_lock, str) and raw_lock.strip():
         file_candidates.append(_resolve_workspace_path(raw_lock.strip(), root_res))
@@ -298,6 +384,7 @@ def collect_reset_targets(
 def reset_pipeline_data(
     *,
     project_root: Path | str = PROJECT_ROOT,
+    db_path: Optional[Path | str] = None,
     dry_run: bool = False,
     include_browser_profile: bool = False,
     settings_path: Optional[Path | str] = None,
@@ -311,16 +398,13 @@ def reset_pipeline_data(
     root_res = Path(project_root).resolve()
     targets = collect_reset_targets(
         root_res,
+        db_path=db_path,
         include_browser_profile=include_browser_profile,
         settings_path=settings_path,
         operations_path=operations_path,
         apply_config_path=apply_config_path,
     )
-    active_pid = _find_active_lock_pid(targets["lock_candidates"])
-    if active_pid is not None and not dry_run:
-        raise ops_utils.PipelineAlreadyRunningError(
-            f"Refusing to reset while pipeline process PID {active_pid} is running."
-        )
+    active_pid = _assert_no_active_pipeline(targets["lock_candidates"], dry_run=dry_run)
 
     summary: dict[str, Any] = {
         "dry_run": bool(dry_run),
@@ -362,6 +446,215 @@ def reset_pipeline_data(
         db._INITIALIZED_DB_CACHE.clear()
 
     return summary
+
+
+def clear_pipeline_metadata(
+    *,
+    project_root: Path | str = PROJECT_ROOT,
+    db_path: Optional[Path | str] = None,
+    dry_run: bool = False,
+    settings_path: Optional[Path | str] = None,
+    operations_path: Optional[Path | str] = None,
+    apply_config_path: Optional[Path | str] = None,
+) -> dict[str, Any]:
+    """
+    Clears all pipeline metadata tables (`discovery_runs`, `pipeline_runs`,
+    `failed_board_candidates`, `job_events`, `ats_boards`, `company_overrides`)
+    while preserving `jobs`, `answer_pool`, and `user_data/`.
+    """
+    root_res = Path(project_root).resolve()
+    lock_candidates = _resolve_lock_candidates(
+        root_res,
+        settings_path=settings_path,
+        operations_path=operations_path,
+        apply_config_path=apply_config_path,
+    )
+    active_pid = _assert_no_active_pipeline(lock_candidates, dry_run=dry_run)
+    target_db = _resolve_safe_db_path(root_res, db_path)
+
+    if dry_run:
+        deleted_counts = {table: 0 for table in db._PIPELINE_METADATA_TABLES}
+        if target_db.is_file():
+            conn = sqlite3.connect(str(target_db), timeout=5.0)
+            try:
+                existing_tables = {
+                    str(r[0])
+                    for r in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+                for table in db._PIPELINE_METADATA_TABLES:
+                    if table in existing_tables:
+                        deleted_counts[table] = int(
+                            conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                        )
+            finally:
+                conn.close()
+        return {
+            "dry_run": True,
+            "deleted_counts": deleted_counts,
+            "total_deleted": sum(deleted_counts.values()),
+            "active_pid": active_pid,
+        }
+
+    if not target_db.is_file():
+        deleted_counts = {table: 0 for table in db._PIPELINE_METADATA_TABLES}
+        return {
+            "dry_run": False,
+            "deleted_counts": deleted_counts,
+            "total_deleted": 0,
+            "active_pid": active_pid,
+        }
+
+    raw_counts = db.clear_pipeline_metadata(db_path=target_db)
+    total_deleted = int(raw_counts.pop("total_deleted", 0))
+    return {
+        "dry_run": False,
+        "deleted_counts": raw_counts,
+        "total_deleted": total_deleted,
+        "active_pid": active_pid,
+    }
+
+
+def reset_all_including_user_data(
+    *,
+    project_root: Path | str = PROJECT_ROOT,
+    user_dir: Optional[Path | str] = None,
+    db_path: Optional[Path | str] = None,
+    dry_run: bool = False,
+    include_browser_profile: bool = False,
+    settings_path: Optional[Path | str] = None,
+    operations_path: Optional[Path | str] = None,
+    apply_config_path: Optional[Path | str] = None,
+) -> dict[str, Any]:
+    """
+    Wipes all pipeline-generated runtime data AND clears `user_data/` contents
+    (strictly path-jailed to `user_dir`), then restores blank template files.
+    """
+    root_res = Path(project_root).resolve()
+    resolved_user_dir = _resolve_safe_user_dir(root_res, user_dir)
+
+    pipeline_reset = reset_pipeline_data(
+        project_root=root_res,
+        db_path=db_path,
+        dry_run=dry_run,
+        include_browser_profile=include_browser_profile,
+        settings_path=settings_path,
+        operations_path=operations_path,
+        apply_config_path=apply_config_path,
+    )
+    active_pid = pipeline_reset["active_pid"]
+
+    if dry_run:
+        return {
+            "dry_run": True,
+            "pipeline_reset": pipeline_reset,
+            "removed_dirs": [],
+            "removed_files": [],
+            "user_data_dir": resolved_user_dir,
+            "restored_files": [],
+            "errors": [],
+            "active_pid": active_pid,
+        }
+
+    removed_dirs: list[Path] = list(pipeline_reset["removed_dirs"])
+    removed_files: list[Path] = list(pipeline_reset["removed_files"])
+    errors: list[str] = list(pipeline_reset["errors"])
+
+    if resolved_user_dir.is_dir():
+        for entry in sorted(resolved_user_dir.iterdir(), key=lambda p: p.as_posix().lower()):
+            try:
+                if entry.is_symlink():
+                    entry.unlink(missing_ok=True)
+                    removed_files.append(entry)
+                elif entry.is_dir():
+                    if not entry.resolve().is_relative_to(resolved_user_dir):
+                        errors.append(f"{entry}: Refusing to delete directory escaping user_data_dir")
+                        continue
+                    shutil.rmtree(entry)
+                    removed_dirs.append(entry)
+                else:
+                    entry.unlink(missing_ok=True)
+                    removed_files.append(entry)
+            except OSError as exc:
+                errors.append(f"{entry}: {exc}")
+
+    init_summary = init_workspace.init_workspace(
+        project_root=root_res,
+        user_dir=resolved_user_dir,
+        force=True,
+        no_git_hooks=True,
+    )
+    restored_files = [Path(p) for p in (init_summary.get("copied") or [])]
+
+    return {
+        "dry_run": False,
+        "pipeline_reset": pipeline_reset,
+        "removed_dirs": removed_dirs,
+        "removed_files": removed_files,
+        "user_data_dir": resolved_user_dir,
+        "restored_files": restored_files,
+        "errors": errors,
+        "active_pid": active_pid,
+    }
+
+
+def reset_answer_pool(
+    *,
+    project_root: Path | str = PROJECT_ROOT,
+    db_path: Optional[Path | str] = None,
+    dry_run: bool = False,
+    settings_path: Optional[Path | str] = None,
+    operations_path: Optional[Path | str] = None,
+    apply_config_path: Optional[Path | str] = None,
+) -> dict[str, Any]:
+    """
+    Clears all entries in the centralized `answer_pool` table while preserving
+    `jobs`, metadata tables, and `user_data/`.
+    """
+    root_res = Path(project_root).resolve()
+    lock_candidates = _resolve_lock_candidates(
+        root_res,
+        settings_path=settings_path,
+        operations_path=operations_path,
+        apply_config_path=apply_config_path,
+    )
+    active_pid = _assert_no_active_pipeline(lock_candidates, dry_run=dry_run)
+    target_db = _resolve_safe_db_path(root_res, db_path)
+
+    if dry_run:
+        deleted_count = 0
+        if target_db.is_file():
+            conn = sqlite3.connect(str(target_db), timeout=5.0)
+            try:
+                has_pool = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='answer_pool'"
+                ).fetchone()
+                if has_pool is not None:
+                    deleted_count = int(
+                        conn.execute("SELECT COUNT(*) FROM answer_pool").fetchone()[0]
+                    )
+            finally:
+                conn.close()
+        return {
+            "dry_run": True,
+            "deleted_count": deleted_count,
+            "active_pid": active_pid,
+        }
+
+    if not target_db.is_file():
+        return {
+            "dry_run": False,
+            "deleted_count": 0,
+            "active_pid": active_pid,
+        }
+
+    deleted_count = int(db.clear_answer_pool(db_path=target_db))
+    return {
+        "dry_run": False,
+        "deleted_count": deleted_count,
+        "active_pid": active_pid,
+    }
 
 
 def _rel_display(path: Path, project_root: Path) -> str:
