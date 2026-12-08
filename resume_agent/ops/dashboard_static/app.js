@@ -439,10 +439,15 @@
 
   function activateTab(tab) {
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    const brandBtn = el("brand-home-btn");
+    if (brandBtn) {
+      brandBtn.classList.toggle("active", tab === "home");
+    }
     document.querySelectorAll(".tab-panel").forEach((p) => {
       p.classList.toggle("active", p.id === `tab-${tab}`);
     });
     window.dispatchEvent(new CustomEvent("pause-resume:tab", { detail: { tab } }));
+    window.requestAnimationFrame(() => refreshResponsiveRows());
   }
 
   function findCompanyOverride(company) {
@@ -512,8 +517,35 @@
       a.target = "_blank";
       a.rel = "noopener noreferrer";
       a.className = "btn btn-secondary btn-sm";
-      a.textContent = "Open Apply URL";
+      a.textContent = "Apply Link";
       linksWrap.appendChild(a);
+    }
+
+    const postingDetails = el("detail-posting-section");
+    if (postingDetails) {
+      postingDetails.open = false;
+    }
+    const postingTextEl = el("detail-posting-text");
+    if (postingTextEl) {
+      const raw = String(job.raw_text || "").replace(/\r\n/g, "\n");
+      const lines = raw.split("\n");
+      let startIdx = 0;
+      while (startIdx < lines.length) {
+        const trimmed = lines[startIdx].trim();
+        if (!trimmed || /^(SOURCE_URL|DB_ID|ATS_TYPE)\s*:/i.test(trimmed)) {
+          startIdx += 1;
+        } else {
+          break;
+        }
+      }
+      const cleaned = lines.slice(startIdx).join("\n").trim();
+      if (cleaned) {
+        postingTextEl.textContent = cleaned;
+        postingTextEl.classList.remove("muted");
+      } else {
+        postingTextEl.textContent = "Full posting text not available.";
+        postingTextEl.classList.add("muted");
+      }
     }
 
     el("detail-fit-reason").textContent = job.fit_reason || "(No fit reason recorded)";
@@ -624,7 +656,7 @@
       const saveBtn = document.createElement("button");
       saveBtn.type = "button";
       saveBtn.className = "btn btn-secondary btn-sm";
-      saveBtn.textContent = "Save (Human)";
+      saveBtn.textContent = "Save";
       saveBtn.addEventListener("click", async () => {
         saveBtn.disabled = true;
         try {
@@ -720,6 +752,7 @@
 
     for (const b of filtered) {
       const tr = document.createElement("tr");
+      tr.dataset.boardId = String(b.id);
 
       const cells = [
         { text: String(b.id), cls: "mono" },
@@ -1460,6 +1493,13 @@
       i++;
     }
     flushList();
+  }
+
+  async function loadHome() {
+    const container = el("home-markdown");
+    if (!container) return;
+    const data = await apiFetch("/api/home");
+    renderMarkdownSafe(container, (data && data.content) || "");
   }
 
   async function loadLatestDigest() {
@@ -2393,7 +2433,7 @@
     previewProjBtn.type = "button";
     previewProjBtn.id = "rb-preview-unsaved-project-btn";
     previewProjBtn.className = "btn btn-secondary btn-sm";
-    previewProjBtn.textContent = "Preview Unsaved";
+    previewProjBtn.textContent = "Preview";
     previewProjBtn.addEventListener("click", async () => {
       previewProjBtn.disabled = true;
       try {
@@ -2696,6 +2736,14 @@
   }
 
   function bindEvents() {
+    const brandBtn = el("brand-home-btn");
+    if (brandBtn) {
+      brandBtn.addEventListener("click", () => {
+        activateTab("home");
+        loadHome().catch((e) => showToast(e.message, "error"));
+      });
+    }
+
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const tab = btn.dataset.tab;
@@ -2716,6 +2764,7 @@
 
     document.querySelectorAll(".kpi-card[data-filter-status]").forEach((card) => {
       card.addEventListener("click", () => {
+        activateTab("jobs");
         el("filter-status").value = card.dataset.filterStatus || "";
         loadJobs().catch((e) => showToast(e.message, "error"));
       });
@@ -2911,7 +2960,7 @@
         showToast(`Drafting failed: ${err.message}`, "error");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Draft Unanswered";
+        btn.textContent = "Draft";
       }
     });
 
@@ -3148,7 +3197,9 @@
           await selectJob(state.selectedJobId);
         }
         const activeTab = document.querySelector(".tab-btn.active")?.dataset.tab;
-        if (activeTab === "analytics") {
+        if (el("tab-home")?.classList.contains("active")) {
+          await loadHome();
+        } else if (activeTab === "analytics") {
           await loadAnalytics();
         } else if (activeTab === "vault") {
           await loadVault();
@@ -3538,11 +3589,221 @@
     });
   }
 
+  const responsiveEvaluators = [];
+
+  function refreshResponsiveRows() {
+    for (const fn of responsiveEvaluators) {
+      try {
+        fn();
+      } catch (_err) {
+        // Ignore transient detached DOM errors
+      }
+    }
+  }
+
+  function bindResponsiveRow(containerEl, opts = {}) {
+    if (!containerEl || containerEl.dataset.responsiveBound === "1") {
+      return () => {};
+    }
+    containerEl.dataset.responsiveBound = "1";
+    const mode = opts.mode || "priority-nav";
+    let evaluating = false;
+
+    if (mode === "filter-bar") {
+      const secondary = containerEl.querySelector(".filter-bar-secondary");
+      const toggleBtn = containerEl.querySelector(".filter-drawer-toggle");
+
+      const evaluateFilterBar = () => {
+        if (evaluating || containerEl.clientWidth <= 0) return;
+        evaluating = true;
+        try {
+          containerEl.classList.remove("filter-bar-collapsed");
+          const overflows = containerEl.scrollWidth > containerEl.clientWidth + 1;
+          if (overflows) {
+            containerEl.classList.add("filter-bar-collapsed");
+          } else {
+            if (secondary) secondary.classList.remove("expanded");
+            if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
+          }
+        } finally {
+          evaluating = false;
+        }
+      };
+
+      responsiveEvaluators.push(evaluateFilterBar);
+      if (typeof window.ResizeObserver === "function") {
+        const ro = new window.ResizeObserver(() => {
+          window.requestAnimationFrame(evaluateFilterBar);
+        });
+        ro.observe(containerEl);
+      } else {
+        window.addEventListener("resize", evaluateFilterBar);
+      }
+      window.requestAnimationFrame(evaluateFilterBar);
+      return evaluateFilterBar;
+    }
+
+    // mode === "priority-nav"
+    const moreWrap = document.createElement("div");
+    moreWrap.className = "overflow-more-wrap hidden";
+
+    const moreBtn = document.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.className = "overflow-more-btn";
+    moreBtn.textContent = "More \u25BE";
+    moreBtn.setAttribute("aria-expanded", "false");
+    moreWrap.appendChild(moreBtn);
+
+    const drawer = document.createElement("div");
+    drawer.className = "overflow-drawer hidden";
+    moreWrap.appendChild(drawer);
+    containerEl.appendChild(moreWrap);
+
+    const getManagedItems = () => {
+      const direct = Array.from(containerEl.children).filter((ch) => ch !== moreWrap);
+      const inDrawer = Array.from(drawer.children);
+      if (!inDrawer.length) {
+        return direct;
+      }
+      // Preserve original order stored in WeakMap/array if possible
+      const known = containerEl._responsiveItems || [];
+      const currentSet = new Set([...direct, ...inDrawer]);
+      const ordered = known.filter((item) => currentSet.has(item));
+      for (const item of currentSet) {
+        if (!ordered.includes(item)) ordered.push(item);
+      }
+      return ordered;
+    };
+
+    const closeDrawer = () => {
+      drawer.classList.add("hidden");
+      moreBtn.setAttribute("aria-expanded", "false");
+    };
+
+    moreBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = drawer.classList.contains("hidden");
+      drawer.classList.toggle("hidden", !willOpen);
+      moreBtn.setAttribute("aria-expanded", String(willOpen));
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!moreWrap.contains(e.target)) {
+        closeDrawer();
+      }
+    });
+
+    drawer.addEventListener("click", () => {
+      closeDrawer();
+      window.requestAnimationFrame(evaluatePriorityNav);
+    });
+
+    const evaluatePriorityNav = () => {
+      if (evaluating || containerEl.clientWidth <= 0) return;
+      evaluating = true;
+      try {
+        const items = getManagedItems();
+        containerEl._responsiveItems = items;
+
+        // Restore all items into main row in original order before measuring
+        for (const item of items) {
+          containerEl.insertBefore(item, moreWrap);
+        }
+        moreWrap.classList.add("hidden");
+        closeDrawer();
+
+        if (containerEl.scrollWidth <= containerEl.clientWidth + 1) {
+          return;
+        }
+
+        moreWrap.classList.remove("hidden");
+        const overflowed = [];
+        // First pass: move non-active items from right to left
+        for (let i = items.length - 1; i >= 0; i--) {
+          if (containerEl.scrollWidth <= containerEl.clientWidth + 1) break;
+          const item = items[i];
+          if (item.classList.contains("active")) continue;
+          overflowed.unshift(item);
+          drawer.insertBefore(item, drawer.firstChild);
+        }
+        // Second pass: if even active item + More overflows, move it too
+        if (containerEl.scrollWidth > containerEl.clientWidth + 1) {
+          for (let i = items.length - 1; i >= 0; i--) {
+            if (containerEl.scrollWidth <= containerEl.clientWidth + 1) break;
+            const item = items[i];
+            if (item.parentElement === drawer) continue;
+            overflowed.unshift(item);
+            drawer.insertBefore(item, drawer.firstChild);
+          }
+        }
+        // Ensure drawer items are in original order
+        for (const item of items) {
+          if (item.parentElement === drawer) {
+            drawer.appendChild(item);
+          }
+        }
+        if (!drawer.children.length) {
+          moreWrap.classList.add("hidden");
+        }
+      } finally {
+        evaluating = false;
+      }
+    };
+
+    responsiveEvaluators.push(evaluatePriorityNav);
+    if (typeof window.ResizeObserver === "function") {
+      const ro = new window.ResizeObserver(() => {
+        window.requestAnimationFrame(evaluatePriorityNav);
+      });
+      ro.observe(containerEl);
+    } else {
+      window.addEventListener("resize", evaluatePriorityNav);
+    }
+    window.addEventListener("pause-resume:rb-subtab", () => {
+      window.requestAnimationFrame(evaluatePriorityNav);
+    });
+    window.requestAnimationFrame(evaluatePriorityNav);
+    return evaluatePriorityNav;
+  }
+
+  function initResponsiveEngine() {
+    ["jobs-filter-bar", "boards-filter-bar", "vault-filter-bar"].forEach((id) => {
+      const node = el(id);
+      if (node) bindResponsiveRow(node, { mode: "filter-bar" });
+    });
+
+    const topTabs = document.querySelector(".topbar .tabs");
+    if (topTabs) bindResponsiveRow(topTabs, { mode: "priority-nav" });
+
+    document.querySelectorAll(".rb-subtabs").forEach((node) => {
+      bindResponsiveRow(node, { mode: "priority-nav" });
+    });
+
+    document.querySelectorAll("#job-detail-pane .action-buttons").forEach((node) => {
+      if (node.closest(".detail-section")) {
+        bindResponsiveRow(node, { mode: "priority-nav" });
+      }
+    });
+
+    // Auto-bind dynamically populated subtab bars (Sources / Settings)
+    ["sources-subtabs-bar", "settings-subtabs-bar"].forEach((barId) => {
+      const bar = el(barId);
+      if (!bar || typeof window.MutationObserver !== "function") return;
+      const mo = new window.MutationObserver(() => {
+        bar.querySelectorAll(".rb-subtabs").forEach((sub) => {
+          bindResponsiveRow(sub, { mode: "priority-nav" });
+        });
+      });
+      mo.observe(bar, { childList: true, subtree: true });
+    });
+  }
+
   window.PauseResume = {
     apiFetch,
     showToast,
     el,
     activateTab,
+    loadHome,
     loadSummary,
     loadJobs,
     loadBoards,
@@ -3553,11 +3814,13 @@
     makeCardCollapsible,
     attachScrollJumpTop,
     formatLocationSummary,
+    bindResponsiveRow,
   };
 
   async function init() {
     initTheme();
     bindEvents();
+    initResponsiveEngine();
 
     [
       el("jobs-table-card"),
@@ -3579,10 +3842,11 @@
     ].forEach(attachScrollJumpTop);
 
     try {
-      await Promise.all([loadSummary(), loadJobs(), loadBoards(), loadFiltersMeta()]);
+      await Promise.all([loadHome(), loadSummary(), loadJobs(), loadBoards(), loadFiltersMeta()]);
     } catch (err) {
       showToast(`Failed to load dashboard data: ${err.message}`, "error");
     }
+    refreshResponsiveRows();
   }
 
   document.addEventListener("DOMContentLoaded", init);

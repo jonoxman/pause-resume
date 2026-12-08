@@ -641,8 +641,38 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
         'id="settings-config-panels"',
         'id="pipeline-runs-tbody"',
         'id="digest-viewer"',
+        'id="brand-home-btn"',
+        'id="tab-home"',
+        'id="home-markdown"',
+        'id="detail-posting-section"',
+        'id="detail-posting-text"',
+        'id="boards-table"',
+        'id="boards-add-tbody"',
     ):
         assert dom_id in html
+
+    # Shortened button/control labels
+    for label in (
+        "+ Add Job",
+        "Add &amp; Filter",
+        ">Skip<",
+        ">Apply<",
+        ">Save<",
+        ">Prefer<",
+        ">Block<",
+        ">Open PDF<",
+        ">Draft<",
+        "+ Add Answer",
+        ">Header<",
+        ">Template<",
+        ">App Profile<",
+        ">Run Pipeline<",
+        ">Maintenance<",
+        ">Backup DB<",
+    ):
+        assert label in html
+
+    assert "bindResponsiveRow" in js
 
     # Removed Attention & legacy Company Overrides DOM elements
     for removed_id in (
@@ -655,7 +685,8 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
 
     # T6 header, tabs order, SVG icons, ATS options, and sibling script tags
     assert "<title>Pause-Resume</title>" in html
-    assert "<h1>Pause-Resume</h1>" in html
+    assert 'id="brand-home-btn"' in html
+    assert ">Pause-Resume</button>" in html
     assert "Localhost Operations Dashboard" not in html
     assert '<select id="jobs-intake-profile">' in html
     assert "http://www.w3.org/2000/svg" in html
@@ -799,6 +830,15 @@ def test_phase5_browser_ui_digest_gfm_tables_xss_and_lifecycle_refresh(tmp_path:
                     content=body_bytes,
                     headers={"content-type": req.headers.get("content-type", "application/json")},
                 )
+                if parsed.path == "/api/home" and resp.status_code == 404:
+                    import json as _json
+
+                    route.fulfill(
+                        status=200,
+                        headers={"content-type": "application/json"},
+                        body=_json.dumps({"content": "# Pause-Resume Home\n\nWelcome."}),
+                    )
+                    return
                 route.fulfill(
                     status=resp.status_code,
                     headers=dict(resp.headers),
@@ -808,10 +848,26 @@ def test_phase5_browser_ui_digest_gfm_tables_xss_and_lifecycle_refresh(tmp_path:
             page.route("http://127.0.0.1:8765/**", handle_route)
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
+            # 0. Home is the default landing tab with zero clickable elements inside #tab-home
+            assert page.locator("#tab-home.active").count() == 1
+            assert page.locator("#tab-jobs.active").count() == 0
+            assert page.locator("#tab-home a, #tab-home button, #tab-home input").count() == 0
+            assert page.locator("#home-markdown").inner_text().strip() != ""
+
+            # Switch to Jobs tab
+            page.click('.tab-btn[data-tab="jobs"]')
+            page.wait_for_selector("#tab-jobs.active")
+
             # 1. Select Job 1 (TAILORED with PDF), set READY_FOR_REVIEW + past follow_up_at, click Save Outcome
             page.locator("#jobs-tbody tr").first.click()
             page.wait_for_selector("#detail-content:not(.hidden)")
             page.wait_for_timeout(30)
+            assert page.locator("#detail-posting-section").evaluate("el => el.open") is False
+            posting_text = page.locator("#detail-posting-text").text_content().strip()
+            assert posting_text == "Acme Corp Backend Python Engineer role."
+            page.locator("#detail-posting-section summary").click()
+            assert page.locator("#detail-posting-section").evaluate("el => el.open") is True
+            assert page.locator("#detail-posting-text").inner_text().strip() == "Acme Corp Backend Python Engineer role."
             initial_pdf_src = page.locator("#pdf-iframe").get_attribute("src")
             assert initial_pdf_src == f"/api/jobs/{fx['job1_id']}/pdf"
 
@@ -827,10 +883,11 @@ def test_phase5_browser_ui_digest_gfm_tables_xss_and_lifecycle_refresh(tmp_path:
             # Saving lifecycle refreshed analytics immediately
             assert len(analytics_hits) == hits_before_save + 1
 
-            # Switching to Job 2 (no PDF) clears src without about:blank
+            # Switching to Job 2 (no PDF) clears src without about:blank and collapses Job Posting
             page.locator("#jobs-tbody tr").nth(1).click()
             page.wait_for_timeout(30)
             assert page.locator("#pdf-iframe").get_attribute("src") is None
+            assert page.locator("#detail-posting-section").evaluate("el => el.open") is False
 
             # 2. Switch to Operations tab and verify GFM pipe-table rendering + XSS safety
             page.click('.tab-btn[data-tab="ops"]')
@@ -857,6 +914,29 @@ def test_phase5_browser_ui_digest_gfm_tables_xss_and_lifecycle_refresh(tmp_path:
             assert page.locator("#digest-viewer img").count() == 0
             assert page.evaluate("() => window.__xss") is None
             assert page.locator("#digest-viewer em").inner_text() == "None."
+
+            # 3. Brand home button, KPI tab switch, boards dataset.boardId, and responsive checks
+            page.click("#brand-home-btn")
+            page.wait_for_selector("#tab-home.active")
+
+            page.locator('.kpi-card[data-filter-status="TAILORED"]').click()
+            page.wait_for_selector("#tab-jobs.active")
+
+            page.click('.tab-btn[data-tab="boards"]')
+            page.wait_for_selector("#tab-boards.active")
+            assert page.locator("#boards-tbody tr[data-board-id]").count() >= 1
+
+            # Narrow viewport (480px): brand stays visible, top tabs & filter bar fit without horizontal overflow
+            page.set_viewport_size({"width": 480, "height": 800})
+            page.click('.tab-btn[data-tab="jobs"]')
+            page.wait_for_timeout(120)
+            assert page.locator("#brand-home-btn").is_visible() is True
+            tabs_fit = page.locator(".topbar .tabs").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+            assert tabs_fit is True
+            assert page.locator("#jobs-filter-bar.filter-bar-collapsed").count() == 1
+            assert page.locator("#jobs-filters-toggle-btn").is_visible() is True
+            filter_fit = page.locator("#jobs-filter-bar").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+            assert filter_fit is True
         finally:
             browser.close()
 
