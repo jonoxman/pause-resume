@@ -231,7 +231,9 @@ class CustomAIAdapter(BaseATSAdapter):
         self,
         profile: dict[str, Any],
         apply_config: dict[str, Any],
-        reusable_answer_lookup: Optional[Callable[[str], Optional[str]]] = None,
+        reusable_answer_lookup: Optional[
+            Callable[[str], Optional[str] | tuple[Optional[str], Optional[str]]]
+        ] = None,
         llm_client: Any = None,
         open_browser_on_fallback: bool = False,
         print_fn: Optional[Callable[[str], None]] = None,
@@ -965,6 +967,17 @@ class CustomAIAdapter(BaseATSAdapter):
             actions_taken = 0
             action_cap_exceeded = False
 
+            lookup_cache: dict[str, Optional[str] | tuple[Optional[str], Optional[str]]] = {}
+
+            def _lookup_reusable(label: str) -> Optional[str] | tuple[Optional[str], Optional[str]]:
+                if self.reusable_answer_lookup is None:
+                    return None
+                if label not in lookup_cache:
+                    lookup_cache[label] = self.reusable_answer_lookup(label)
+                return lookup_cache[label]
+
+            effective_lookup = _lookup_reusable if self.reusable_answer_lookup is not None else None
+
             for step_idx in range(max_wizard_steps):
                 inventory = self._extract_dom_inventory(page)
                 if not inventory:
@@ -1030,7 +1043,7 @@ class CustomAIAdapter(BaseATSAdapter):
                     decision: FieldDecision = map_field(
                         spec,
                         self.profile,
-                        reusable_answer_lookup=self.reusable_answer_lookup,
+                        reusable_answer_lookup=effective_lookup,
                         job_location=job.get("location"),
                     )
                     if decision.action == "PAUSE_FOR_HUMAN":
@@ -1071,17 +1084,19 @@ class CustomAIAdapter(BaseATSAdapter):
                             break
 
                         reusable_keys: list[str] = []
-                        if self.reusable_answer_lookup is not None:
+                        if effective_lookup is not None:
                             for c in turn_remaining:
                                 lbl = str(c.get("label") or "").strip()
                                 if lbl:
                                     try:
-                                        ans = self.reusable_answer_lookup(lbl)
-                                        if isinstance(ans, tuple):
-                                            ans = ans[0] if len(ans) >= 1 else None
+                                        raw_ans = effective_lookup(lbl)
+                                        if isinstance(raw_ans, tuple):
+                                            ans = raw_ans[0] if len(raw_ans) >= 1 else None
+                                        else:
+                                            ans = raw_ans
                                     except Exception:
                                         ans = None
-                                    if ans and not _is_sentinel(ans):
+                                    if isinstance(ans, str) and ans.strip() and not _is_sentinel(ans):
                                         reusable_keys.append(lbl)
 
                         mappable_remaining = [

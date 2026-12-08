@@ -542,7 +542,14 @@ def run_daily_pipeline(
                     logger.exception("Queue sync failed: %s", exc)
 
             # Step 4: Answer Pre-Drafting
-            if pipe_cfg.get("run_answer_drafting", True) and not discover_only and not no_draft and not dry_run:
+            auto_draft_enabled = bool((ops_cfg.get("answer_drafting") or {}).get("enabled", False))
+            if (
+                pipe_cfg.get("run_answer_drafting", True)
+                and auto_draft_enabled
+                and not discover_only
+                and not no_draft
+                and not dry_run
+            ):
                 steps_attempted += 1
                 try:
                     try:
