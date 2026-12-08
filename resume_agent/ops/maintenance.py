@@ -609,6 +609,11 @@ def run_maintenance(
             dry_run=dry_run,
         )
 
+    summary["pruned_rejected_text"] = db.prune_rejected_raw_text(
+        db_path=db_path,
+        dry_run=dry_run,
+    )
+
     closed_count = int((summary.get("links") or {}).get("closed", 0))
     ghosted_count = int((summary.get("ghosted") or {}).get("count", 0))
     if not dry_run and (closed_count > 0 or ghosted_count > 0):

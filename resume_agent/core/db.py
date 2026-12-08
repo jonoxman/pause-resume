@@ -3721,6 +3721,50 @@ def auto_mark_ghosted(
         conn.close()
 
 
+def prune_rejected_raw_text(
+    db_path: Path | str = DEFAULT_DB_PATH,
+    *,
+    dry_run: bool = False,
+) -> int:
+    """
+    Clears raw_text (sets to '') for rejected jobs (REJECTED_RULES, REJECTED_LLM)
+    that still have non-empty raw_text. When dry_run=True, returns the count of
+    matching rows without modifying the database.
+    """
+    if dry_run and not Path(db_path).exists():
+        return 0
+
+    init_db(db_path)
+    conn = get_connection(db_path)
+    try:
+        if dry_run:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS cnt
+                  FROM jobs
+                 WHERE status IN ('REJECTED_RULES', 'REJECTED_LLM')
+                   AND raw_text != ''
+                """
+            ).fetchone()
+            return int(row["cnt"] or 0) if row is not None else 0
+
+        now_iso = utc_now_iso()
+        with conn:
+            cur = conn.execute(
+                """
+                UPDATE jobs
+                   SET raw_text = '',
+                       updated_at = ?
+                 WHERE status IN ('REJECTED_RULES', 'REJECTED_LLM')
+                   AND raw_text != ''
+                """,
+                (now_iso,),
+            )
+            return int(cur.rowcount)
+    finally:
+        conn.close()
+
+
 def upsert_company_override(
     company: str,
     rule: str,

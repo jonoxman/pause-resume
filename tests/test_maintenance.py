@@ -667,3 +667,87 @@ def test_ashby_stale_check_batches_per_slug_and_form_prevents_false_closed(
     signals = browser.detect_page_signals(_FakePage(), {"detect_closed_phrases": ["this job is closed"]})
     assert signals["is_closed"] is False
     assert signals["closed_matches"] == []
+
+
+def test_prune_rejected_raw_text_dry_run_and_live(tmp_path: Path) -> None:
+    missing_db = tmp_path / "missing.db"
+    assert db.prune_rejected_raw_text(db_path=missing_db, dry_run=True) == 0
+    assert not missing_db.exists()
+
+    db_file = tmp_path / "jobs.db"
+    apply_cfg = _write_apply_config(tmp_path / "apply.yaml", tmp_path / "screenshots")
+    ops_cfg = _write_operations_config(
+        tmp_path / "operations.yaml",
+        backup_dir=tmp_path / "backups",
+        digest_dir=tmp_path / "digests",
+        log_dir=tmp_path / "logs",
+    )
+
+    rej_rules_id = _insert_job(
+        db_file,
+        url="https://boards.greenhouse.io/acme/jobs/rej1",
+        ats_type="greenhouse",
+        status="REJECTED_RULES",
+    )
+    future_rej_id = _insert_job(
+        db_file,
+        url="https://boards.greenhouse.io/acme/jobs/rej2",
+        ats_type="greenhouse",
+        status="PREFILTER_PASSED",
+    )
+    # Transitioning via update_job_status must NOT auto-delete raw_text.
+    db.update_job_status(future_rej_id, "REJECTED_LLM", db_path=db_file)
+    assert db.get_job(future_rej_id, db_path=db_file)["raw_text"] != ""
+
+    already_empty_id = _insert_job(
+        db_file,
+        url="https://boards.greenhouse.io/acme/jobs/rej3",
+        ats_type="greenhouse",
+        status="REJECTED_RULES",
+    )
+    conn = sqlite3.connect(str(db_file))
+    try:
+        with conn:
+            conn.execute("UPDATE jobs SET raw_text = '' WHERE id = ?", (already_empty_id,))
+    finally:
+        conn.close()
+
+    active_id = _insert_job(
+        db_file,
+        url="https://boards.greenhouse.io/acme/jobs/active1",
+        ats_type="greenhouse",
+        status="TAILORED",
+    )
+    submitted_id = _insert_job(
+        db_file,
+        url="https://boards.greenhouse.io/acme/jobs/sub1",
+        ats_type="greenhouse",
+        status="SUBMITTED",
+    )
+
+    dry_summary = maintenance.run_maintenance(
+        cleanup=True,
+        dry_run=True,
+        db_path=db_file,
+        operations_path=ops_cfg,
+        apply_config_path=apply_cfg,
+    )
+    assert dry_summary["pruned_rejected_text"] == 2
+    assert db.get_job(rej_rules_id, db_path=db_file)["raw_text"] != ""
+    assert db.get_job(future_rej_id, db_path=db_file)["raw_text"] != ""
+
+    live_summary = maintenance.run_maintenance(
+        cleanup=True,
+        dry_run=False,
+        db_path=db_file,
+        operations_path=ops_cfg,
+        apply_config_path=apply_cfg,
+    )
+    assert live_summary["pruned_rejected_text"] == 2
+    assert db.get_job(rej_rules_id, db_path=db_file)["raw_text"] == ""
+    assert db.get_job(future_rej_id, db_path=db_file)["raw_text"] == ""
+    assert db.get_job(already_empty_id, db_path=db_file)["raw_text"] == ""
+    assert db.get_job(active_id, db_path=db_file)["raw_text"] != ""
+    assert db.get_job(submitted_id, db_path=db_file)["raw_text"] != ""
+
+    assert db.prune_rejected_raw_text(db_path=db_file, dry_run=False) == 0
