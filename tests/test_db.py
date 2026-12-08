@@ -22,7 +22,12 @@ def test_schema_and_pragmas(tmp_path: Path):
             r[0]
             for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         }
-        assert {"jobs", "application_answers", "job_events"}.issubset(tables)
+        assert {"jobs", "application_answers", "answer_pool", "job_events"}.issubset(tables)
+        indexes = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()
+        }
+        assert "idx_answer_pool_tag" in indexes
     finally:
         conn.close()
 
@@ -209,3 +214,236 @@ def test_upsert_job_backfills_unknown_company_and_role(tmp_path: Path):
     row_after = db.get_job(jid, db_path=db_file)
     assert row_after["company"] == "Acme Corp"
     assert row_after["role"] == "AI Engineer"
+
+
+def test_answer_pool_crud_validation_and_tag_precedence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    db_file = tmp_path / "answer_pool.db"
+    db.init_db(db_file)
+
+    assert db.get_answer_pool_counts(db_path=db_file) == {"total": 0, "human": 0, "auto": 0}
+    assert db.list_answer_pool(db_path=db_file) == []
+
+    # Validation rejections on upsert_pool_answer
+    for bad_q in ("", "   ", "***", " * "):
+        with pytest.raises(ValueError):
+            db.upsert_pool_answer(bad_q, "Valid answer", db_path=db_file)
+    for bad_ans in ("", "   ", "FILL_ME", " FILL_ME ", "PAUSE_FOR_HUMAN"):
+        with pytest.raises(ValueError):
+            db.upsert_pool_answer("Valid question?", bad_ans, db_path=db_file)
+    for bad_tag in ("", "Manual", "human", "auto", "vault"):
+        with pytest.raises(ValueError):
+            db.upsert_pool_answer("Valid question?", "Valid answer", tag=bad_tag, db_path=db_file)
+
+    # Insert Human and Auto rows with controlled timestamps
+    monkeypatch.setattr(db, "utc_now_iso", lambda: "2026-12-01T10:00:00+00:00")
+    human_row = db.upsert_pool_answer(
+        "  Work   Authorization? * ",
+        "  Authorized to work in Canada  ",
+        tag="Human",
+        db_path=db_file,
+    )
+    assert human_row["question_text"] == "Work   Authorization? *"
+    assert human_row["question_normalized"] == "work authorization?"
+    assert human_row["answer_text"] == "Authorized to work in Canada"
+    assert human_row["tag"] == "Human"
+
+    monkeypatch.setattr(db, "utc_now_iso", lambda: "2026-12-01T11:00:00+00:00")
+    auto_old = db.upsert_pool_answer(
+        "Why Acme?",
+        "Auto draft v1 (100% match)",
+        tag="Auto",
+        db_path=db_file,
+    )
+    monkeypatch.setattr(db, "utc_now_iso", lambda: "2026-12-01T12:00:00+00:00")
+    auto_new = db.upsert_pool_answer(
+        "Relocation willingness_check?",
+        "Open to relocate",
+        tag="Auto",
+        db_path=db_file,
+    )
+
+    # get_pool_answer & find_exact_pool_answer
+    assert db.get_pool_answer(human_row["id"], db_path=db_file)["answer_text"] == "Authorized to work in Canada"
+    assert db.get_pool_answer(999999, db_path=db_file) is None
+
+    exact = db.find_exact_pool_answer("work authorization? *", db_path=db_file)
+    assert exact is not None and exact["id"] == human_row["id"]
+    assert db.find_exact_pool_answer("unknown question", db_path=db_file) is None
+    assert db.find_exact_pool_answer("***", db_path=db_file) is None
+
+    # NEVER downgrade existing 'Human' to 'Auto'
+    monkeypatch.setattr(db, "utc_now_iso", lambda: "2026-12-01T13:00:00+00:00")
+    no_downgrade = db.upsert_pool_answer(
+        "Work authorization?",
+        "LLM tried to overwrite",
+        tag="Auto",
+        db_path=db_file,
+    )
+    assert no_downgrade["id"] == human_row["id"]
+    assert no_downgrade["tag"] == "Human"
+    assert no_downgrade["answer_text"] == "Authorized to work in Canada"
+    assert no_downgrade["updated_at"] == "2026-12-01T10:00:00+00:00"
+
+    # Upgrade 'Auto' -> 'Human'
+    monkeypatch.setattr(db, "utc_now_iso", lambda: "2026-12-01T14:00:00+00:00")
+    upgraded = db.upsert_pool_answer(
+        "Why Acme?",
+        "Human edited Acme answer",
+        tag="Human",
+        db_path=db_file,
+    )
+    assert upgraded["id"] == auto_old["id"]
+    assert upgraded["tag"] == "Human"
+    assert upgraded["answer_text"] == "Human edited Acme answer"
+
+    # Add a second Auto row so ordering tests cover multiple Auto + Human rows
+    monkeypatch.setattr(db, "utc_now_iso", lambda: "2026-12-01T15:00:00+00:00")
+    auto_newest = db.upsert_pool_answer(
+        "Notice period?",
+        "2 weeks",
+        tag="Auto",
+        db_path=db_file,
+    )
+
+    # list_answer_pool: 'Auto' ordered first (newest first), then 'Human' (newest first)
+    all_rows = db.list_answer_pool(db_path=db_file)
+    assert [r["id"] for r in all_rows] == [
+        auto_newest["id"],
+        auto_new["id"],
+        upgraded["id"],
+        human_row["id"],
+    ]
+    assert [r["id"] for r in db.list_answer_pool(tag="Auto", db_path=db_file)] == [
+        auto_newest["id"],
+        auto_new["id"],
+    ]
+    assert [r["id"] for r in db.list_answer_pool(tag="Human", db_path=db_file)] == [
+        upgraded["id"],
+        human_row["id"],
+    ]
+    assert db.list_answer_pool(limit=0, db_path=db_file) == []
+    assert len(db.list_answer_pool(limit=2, db_path=db_file)) == 2
+    with pytest.raises(ValueError):
+        db.list_answer_pool(tag="Invalid", db_path=db_file)
+
+    # Search across question_text and answer_text, including escaped % / _
+    assert [r["id"] for r in db.list_answer_pool(search="canada", db_path=db_file)] == [human_row["id"]]
+    assert [r["id"] for r in db.list_answer_pool(search="2 weeks", db_path=db_file)] == [auto_newest["id"]]
+    assert [r["id"] for r in db.list_answer_pool(search="willingness_check", db_path=db_file)] == [auto_new["id"]]
+    assert db.list_answer_pool(search="100%", db_path=db_file) == []
+
+    # Counts before update_pool_answer
+    assert db.get_answer_pool_counts(db_path=db_file) == {"total": 4, "human": 2, "auto": 2}
+
+    # update_pool_answer: promotes 'Auto' -> 'Human' by default
+    monkeypatch.setattr(db, "utc_now_iso", lambda: "2026-12-01T16:00:00+00:00")
+    promoted = db.update_pool_answer(
+        auto_new["id"],
+        "Relocation confirmed",
+        question_text="  Relocation   willingness check? * ",
+        db_path=db_file,
+    )
+    assert promoted["tag"] == "Human"
+    assert promoted["answer_text"] == "Relocation confirmed"
+    assert promoted["question_normalized"] == "relocation willingness check?"
+
+    # Self-update with equivalent normalized question succeeds
+    self_updated = db.update_pool_answer(
+        promoted["id"],
+        "Relocation confirmed v2",
+        question_text="RELOCATION WILLINGNESS CHECK?",
+        db_path=db_file,
+    )
+    assert self_updated["answer_text"] == "Relocation confirmed v2"
+
+    # Error cases for update_pool_answer
+    with pytest.raises(KeyError):
+        db.update_pool_answer(999999, "Does not exist", db_path=db_file)
+    with pytest.raises(ValueError):
+        db.update_pool_answer(
+            promoted["id"],
+            "Collision",
+            question_text="Work authorization?",
+            db_path=db_file,
+        )
+    with pytest.raises(ValueError):
+        db.update_pool_answer(promoted["id"], "FILL_ME", db_path=db_file)
+    with pytest.raises(ValueError):
+        db.update_pool_answer(promoted["id"], "Valid", tag="BadTag", db_path=db_file)
+
+    assert db.get_answer_pool_counts(db_path=db_file) == {"total": 4, "human": 3, "auto": 1}
+
+    # delete_pool_answer & clear_answer_pool
+    assert db.delete_pool_answer(auto_newest["id"], db_path=db_file) is True
+    assert db.delete_pool_answer(auto_newest["id"], db_path=db_file) is False
+    assert db.get_answer_pool_counts(db_path=db_file) == {"total": 3, "human": 3, "auto": 0}
+
+    deleted_cnt = db.clear_answer_pool(db_path=db_file)
+    assert deleted_cnt == 3
+    assert db.clear_answer_pool(db_path=db_file) == 0
+    assert db.get_answer_pool_counts(db_path=db_file) == {"total": 0, "human": 0, "auto": 0}
+
+
+def test_clear_pipeline_metadata_and_dashboard_summary_answer_pool_counts(tmp_path: Path):
+    db_file = tmp_path / "meta.db"
+    db.init_db(db_file)
+
+    # Populate preserved tables: jobs & answer_pool
+    jid, _ = db.upsert_job(
+        raw_text="ML Systems Engineer",
+        canonical_url="https://boards.greenhouse.io/acme/jobs/777",
+        company="Acme",
+        role="ML Systems Engineer",
+        ats_type="greenhouse",
+        db_path=db_file,
+    )
+    db.update_job_status(jid, "PREFILTER_PASSED", note="passed rules", db_path=db_file)
+    db.upsert_pool_answer("Q1", "A1", tag="Human", db_path=db_file)
+    db.upsert_pool_answer("Q2", "A2", tag="Human", db_path=db_file)
+    db.upsert_pool_answer("Q3", "A3", tag="Auto", db_path=db_file)
+
+    # Populate all 6 pipeline metadata tables
+    run_id = db.start_discovery_run("ats_poller", db_path=db_file)
+    db.finish_discovery_run(run_id, fetched_count=5, inserted_count=1, duplicate_count=4, error_count=0, db_path=db_file)
+    pr_id = db.start_pipeline_run(trigger="manual", profile_name="default", db_path=db_file)
+    db.finish_pipeline_run(pr_id, status="completed", discovered_count=1, db_path=db_file)
+    db.record_failed_board_candidate("workable", "deadco", db_path=db_file)
+    db.upsert_discovered_board("greenhouse", "acme", "Acme", "manual", db_path=db_file)
+    db.upsert_company_override("BadCo", "blocked", reason="test", db_path=db_file)
+
+    summary_before = db.get_dashboard_summary(db_path=db_file)
+    assert summary_before["total_jobs"] == 1
+    assert summary_before["answer_pool_counts"] == {"total": 3, "human": 2, "auto": 1}
+
+    counts = db.clear_pipeline_metadata(db_path=db_file)
+    assert counts["discovery_runs"] == 1
+    assert counts["pipeline_runs"] == 1
+    assert counts["failed_board_candidates"] == 1
+    assert counts["job_events"] == 2
+    assert counts["ats_boards"] == 1
+    assert counts["company_overrides"] == 1
+    assert counts["total_deleted"] == 7
+
+    conn = db.get_connection(db_file)
+    try:
+        for table in (
+            "discovery_runs",
+            "pipeline_runs",
+            "failed_board_candidates",
+            "job_events",
+            "ats_boards",
+            "company_overrides",
+        ):
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM answer_pool").fetchone()[0] == 3
+    finally:
+        conn.close()
+
+    summary_after = db.get_dashboard_summary(db_path=db_file)
+    assert summary_after["total_jobs"] == 1
+    assert summary_after["answer_pool_counts"] == {"total": 3, "human": 2, "auto": 1}
+    assert summary_after["recent_discovery_runs"] == []
+

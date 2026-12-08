@@ -650,3 +650,154 @@ def test_fr302_ats_boards_and_jobs_migration_preserves_state_and_failed_cache_tt
     finally:
         conn.close()
     assert db.is_failed_board_candidate("recruitee", "expiredco", ttl_days=14, db_path=db_file) is False
+
+
+def test_answer_pool_legacy_migration_and_idempotency(tmp_path: Path):
+    """Legacy `application_answers` migrate idempotently into `answer_pool` with Human > Auto & newest wins."""
+    db_file = tmp_path / "legacy_answers.db"
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("PRAGMA foreign_keys = ON;")
+    try:
+        with conn:
+            conn.executescript(
+                """
+                CREATE TABLE jobs (
+                    id INTEGER PRIMARY KEY,
+                    dedupe_key TEXT UNIQUE NOT NULL,
+                    canonical_url TEXT,
+                    company TEXT,
+                    role TEXT,
+                    job_id TEXT,
+                    ats_type TEXT DEFAULT 'unknown',
+                    source TEXT,
+                    raw_text TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE application_answers (
+                    id INTEGER PRIMARY KEY,
+                    job_db_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
+                    question_text TEXT NOT NULL,
+                    answer_text TEXT,
+                    source TEXT CHECK (source IS NULL OR source IN ('vault', 'llm_draft', 'human')),
+                    updated_at TEXT
+                );
+                """
+            )
+            cur = conn.execute(
+                """
+                INSERT INTO jobs (dedupe_key, raw_text, status, created_at, updated_at)
+                VALUES ('https://jobs.lever.co/acme/1', 'JD text', 'TAILORED', '2026-11-01T00:00:00+00:00', '2026-11-01T00:00:00+00:00')
+                """
+            )
+            jid = int(cur.lastrowid)
+            legacy_rows = [
+                # 1. Human (older) must beat llm_draft (newer) for same normalized question
+                (jid, "Work authorization?", "Draft authorized", "llm_draft", "2026-11-10T12:00:00+00:00"),
+                (jid, "  Work   authorization? * ", "Yes, citizen", "human", "2026-11-05T12:00:00+00:00"),
+                # 2. Vault -> 'Human' beats llm_draft -> 'Auto'
+                (jid, "Sponsorship required?", "Maybe", "llm_draft", "2026-11-11T00:00:00+00:00"),
+                (None, "sponsorship required?", "No", "vault", "2026-11-02T00:00:00+00:00"),
+                # 3. Multiple llm_draft rows -> newest updated_at wins as 'Auto'
+                (jid, "Why this company?", "Old draft", "llm_draft", "2026-11-01T00:00:00+00:00"),
+                (jid, "why this company? *", "Newest draft", "llm_draft", "2026-11-09T00:00:00+00:00"),
+                # 4. Multiple human rows -> newest updated_at wins as 'Human'
+                (jid, "Years of Python?", "4 years", "human", "2026-11-01T00:00:00+00:00"),
+                (jid, "Years of Python?", "6 years", "human", "2026-11-08T00:00:00+00:00"),
+                # 5. NULL updated_at still migrates with fallback timestamp
+                (None, "Preferred start date?", "Immediately", "vault", None),
+                # 6. Ignored empty / whitespace / NULL / sentinel / punctuation-only rows
+                (jid, "Empty answer?", "", "human", "2026-11-12T00:00:00+00:00"),
+                (jid, "Whitespace answer?", "   ", "vault", "2026-11-12T00:00:00+00:00"),
+                (jid, "Null answer?", None, "human", "2026-11-12T00:00:00+00:00"),
+                (jid, "Fill me sentinel?", "FILL_ME", "human", "2026-11-12T00:00:00+00:00"),
+                (jid, "Pause sentinel?", " PAUSE_FOR_HUMAN ", "llm_draft", "2026-11-12T00:00:00+00:00"),
+                (jid, "***", "Ignored punctuation question", "human", "2026-11-12T00:00:00+00:00"),
+            ]
+            conn.executemany(
+                """
+                INSERT INTO application_answers (job_db_id, question_text, answer_text, source, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                legacy_rows,
+            )
+    finally:
+        conn.close()
+
+    # Run init_db twice to verify migration & idempotency
+    db.init_db(db_file)
+    db.init_db(db_file)
+
+    counts = db.get_answer_pool_counts(db_path=db_file)
+    assert counts == {"total": 5, "human": 4, "auto": 1}
+
+    work_auth = db.find_exact_pool_answer("work authorization?", db_path=db_file)
+    assert work_auth is not None
+    assert work_auth["tag"] == "Human"
+    assert work_auth["answer_text"] == "Yes, citizen"
+
+    sponsorship = db.find_exact_pool_answer("Sponsorship required?", db_path=db_file)
+    assert sponsorship is not None
+    assert sponsorship["tag"] == "Human"
+    assert sponsorship["answer_text"] == "No"
+
+    why_co = db.find_exact_pool_answer("Why this company?", db_path=db_file)
+    assert why_co is not None
+    assert why_co["tag"] == "Auto"
+    assert why_co["answer_text"] == "Newest draft"
+
+    py_years = db.find_exact_pool_answer("Years of Python?", db_path=db_file)
+    assert py_years is not None
+    assert py_years["tag"] == "Human"
+    assert py_years["answer_text"] == "6 years"
+
+    start_date = db.find_exact_pool_answer("Preferred start date?", db_path=db_file)
+    assert start_date is not None
+    assert start_date["tag"] == "Human"
+    assert start_date["answer_text"] == "Immediately"
+    assert bool(start_date["created_at"])
+
+    # Sentinels and empty questions/answers were not migrated
+    for ignored_q in (
+        "Empty answer?",
+        "Whitespace answer?",
+        "Null answer?",
+        "Fill me sentinel?",
+        "Pause sentinel?",
+    ):
+        assert db.find_exact_pool_answer(ignored_q, db_path=db_file) is None
+
+    # Schema check constraint on tag & preservation of legacy application_answers rows
+    conn = db.get_connection(db_file)
+    try:
+        legacy_count = conn.execute("SELECT COUNT(*) FROM application_answers").fetchone()[0]
+        assert legacy_count == 15
+
+        idx_names = {
+            r["name"]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()
+        }
+        assert "idx_answer_pool_tag" in idx_names
+
+        with pytest.raises(sqlite3.IntegrityError):
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO answer_pool (
+                        question_text, question_normalized, answer_text, tag, created_at, updated_at
+                    ) VALUES ('Bad', 'bad', 'Ans', 'Invalid', '2026-11-01', '2026-11-01')
+                    """
+                )
+    finally:
+        conn.close()
+
+    # Subsequent init_db does not re-migrate or resurrect deleted pool entries
+    assert db.delete_pool_answer(why_co["id"], db_path=db_file) is True
+    with db._WRITE_LOCK:
+        db._INITIALIZED_DB_CACHE.clear()
+    db.init_db(db_file)
+    assert db.find_exact_pool_answer("Why this company?", db_path=db_file) is None
+    assert db.get_answer_pool_counts(db_path=db_file) == {"total": 4, "human": 4, "auto": 0}
+
