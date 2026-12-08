@@ -1099,9 +1099,10 @@ def test_dashboard_put_answer_rejects_empty_and_sentinels_and_maintenance_refres
         status="SUBMITTED",
         db_path=db_file,
     )
-    ans_id = db.upsert_application_answer(
-        jid, "Why us?", "Initial answer", source="llm_draft", db_path=db_file
+    pool_row = db.upsert_pool_answer(
+        "Why us?", "Initial answer", tag="Auto", db_path=db_file
     )
+    ans_id = pool_row["id"]
 
     apply_cfg_path = tmp_path / "apply.yaml"
     apply_cfg_path.write_text(
@@ -1112,7 +1113,7 @@ def test_dashboard_put_answer_rejects_empty_and_sentinels_and_maintenance_refres
     client = TestClient(app)
 
     for bad in ("", "   ", "FILL_ME", "PAUSE_FOR_HUMAN"):
-        resp = client.put(f"/api/answers/{ans_id}", json={"answer_text": bad})
+        resp = client.put(f"/api/answer-pool/{ans_id}", json={"answer_text": bad})
         assert resp.status_code == 422
 
     # Maintenance auto-ghosting refreshes batch_summary.csv
