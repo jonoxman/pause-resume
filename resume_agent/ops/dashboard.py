@@ -23,6 +23,7 @@ from resume_agent.core import config_loader
 from resume_agent.core import db
 from resume_agent.core import ops_utils
 from resume_agent.core import resume_bank
+from resume_agent.ops import reset_data
 from resume_agent.tailoring import build_resume
 
 from resume_agent import PROJECT_ROOT
@@ -68,24 +69,20 @@ class LifecycleUpdateRequest(BaseModel):
     note: Optional[str] = None
 
 
-class AnswerUpdateRequest(BaseModel):
-    answer_text: str
+class DestructiveResetRequest(BaseModel):
+    confirm: bool = False
+    include_browser_profile: bool = False
 
 
-class AnswerVaultCreateRequest(BaseModel):
+class AnswerPoolCreateRequest(BaseModel):
     question_text: str
     answer_text: str
-    source: str = "human"
+    tag: str = "Human"
 
 
-class AnswerVaultUpdateRequest(BaseModel):
+class AnswerPoolUpdateRequest(BaseModel):
     answer_text: str
     question_text: Optional[str] = None
-    source: str = "human"
-
-
-class DraftAnswersRequest(BaseModel):
-    force: bool = False
 
 
 class TailorJobRequest(BaseModel):
@@ -519,6 +516,14 @@ def create_app(
     resolved_csv_path = (
         Path(csv_path) if csv_path is not None else db._resolve_summary_csv_path(resolved_db)
     )
+    if profile_path is not None:
+        resolved_user_dir = resolved_profile.resolve().parent.parent
+    elif resume_bank_dir is not None:
+        resolved_user_dir = resolved_bank_dir.parent
+    elif resolved_project_root != PROJECT_ROOT.resolve():
+        resolved_user_dir = resolved_project_root / "user_data"
+    else:
+        resolved_user_dir = config_loader.get_user_data_dir()
 
     def _load_live_settings() -> dict[str, Any]:
         if settings_path is not None:
@@ -703,41 +708,71 @@ def create_app(
     def get_analytics_endpoint() -> dict[str, Any]:
         return db.get_funnel_analytics(db_path=resolved_db)
 
+    @app.get("/api/answer-pool")
     @app.get("/api/answer-vault")
-    def list_answer_vault(
+    def list_answer_pool_entries(
         q: Optional[str] = None,
         search: Optional[str] = None,
-        source: Optional[str] = None,
+        tag: Optional[str] = None,
         limit: int = Query(default=200, ge=1, le=500),
     ) -> dict[str, Any]:
-        effective_search = q.strip() if q and q.strip() else (search.strip() if search and search.strip() else None)
-        clean_source = source.strip() if source and source.strip() else None
+        effective_search = (
+            q.strip()
+            if q and q.strip()
+            else (search.strip() if search and search.strip() else None)
+        )
+        clean_tag = tag.strip() if tag and tag.strip() else None
+        if clean_tag is not None and clean_tag not in db.ALLOWED_POOL_TAGS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid tag '{tag}'. Allowed: {list(db.ALLOWED_POOL_TAGS)}.",
+            )
         try:
-            items = db.list_reusable_answers(
+            items = db.list_answer_pool(
                 search=effective_search,
-                source=clean_source,
+                tag=clean_tag,
                 limit=limit,
                 db_path=resolved_db,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"items": items, "total": len(items)}
+        counts = db.get_answer_pool_counts(db_path=resolved_db)
+        return {"items": items, "total": len(items), "counts": counts}
 
+    @app.post("/api/answer-pool")
     @app.post("/api/answer-vault")
-    def create_answer_vault_entry(body: AnswerVaultCreateRequest) -> dict[str, Any]:
-        clean_source = (body.source or "human").strip()
+    def create_answer_pool_entry(body: AnswerPoolCreateRequest) -> dict[str, Any]:
+        clean_q = (body.question_text or "").strip()
+        clean_ans = (body.answer_text or "").strip()
+        if not clean_q or not db.normalize_question_text(clean_q):
+            raise HTTPException(
+                status_code=422,
+                detail="question_text must be a non-empty string.",
+            )
+        if not clean_ans or clean_ans in _SENTINEL_ANSWERS:
+            raise HTTPException(
+                status_code=422,
+                detail="answer_text must be a non-empty, non-sentinel string.",
+            )
+        clean_tag = (body.tag or "").strip()
+        if clean_tag not in db.ALLOWED_POOL_TAGS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid tag '{body.tag}'. Allowed: {list(db.ALLOWED_POOL_TAGS)}.",
+            )
         try:
-            return db.create_reusable_answer(
+            return db.upsert_pool_answer(
                 body.question_text,
                 body.answer_text,
-                source=clean_source,
+                tag=clean_tag,
                 db_path=resolved_db,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    @app.put("/api/answer-pool/{answer_id}")
     @app.put("/api/answer-vault/{answer_id}")
-    def update_answer_vault_entry(answer_id: int, body: AnswerVaultUpdateRequest) -> dict[str, Any]:
+    def update_answer_pool_entry(answer_id: int, body: AnswerPoolUpdateRequest) -> dict[str, Any]:
         clean_ans = (body.answer_text or "").strip()
         if not clean_ans or clean_ans in _SENTINEL_ANSWERS:
             raise HTTPException(
@@ -752,12 +787,12 @@ def create_app(
                     status_code=422,
                     detail="question_text must be a non-empty string.",
                 )
-        clean_source = (body.source or "human").strip()
         try:
-            updated = db.update_answer_by_id(
+            return db.update_pool_answer(
                 answer_id,
                 clean_ans,
-                source=clean_source,
+                question_text=clean_q,
+                tag="Human",
                 db_path=resolved_db,
             )
         except KeyError as exc:
@@ -765,32 +800,10 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-        if clean_q is not None:
-            conn = db.get_connection(resolved_db)
-            try:
-                with conn:
-                    conn.execute(
-                        """
-                        UPDATE application_answers
-                           SET question_text = ?,
-                               updated_at = ?
-                         WHERE id = ?
-                        """,
-                        (clean_q, db.utc_now_iso(), int(answer_id)),
-                    )
-                    row = conn.execute(
-                        "SELECT * FROM application_answers WHERE id = ?",
-                        (int(answer_id),),
-                    ).fetchone()
-                    if row is not None:
-                        updated = dict(row)
-            finally:
-                conn.close()
-        return updated
-
+    @app.delete("/api/answer-pool/{answer_id}")
     @app.delete("/api/answer-vault/{answer_id}")
-    def delete_answer_vault_entry(answer_id: int) -> dict[str, Any]:
-        deleted = db.delete_reusable_answer(answer_id, db_path=resolved_db)
+    def delete_answer_pool_entry(answer_id: int) -> dict[str, Any]:
+        deleted = db.delete_pool_answer(answer_id, db_path=resolved_db)
         if not deleted:
             raise HTTPException(status_code=404, detail=f"Answer {answer_id} not found.")
         return {"deleted": True, "id": answer_id}
@@ -1093,6 +1106,84 @@ def create_app(
             "summary": summary,
         }
 
+    def _run_destructive_reset(
+        body: Optional[DestructiveResetRequest],
+        reset_fn: Any,
+        **extra_kwargs: Any,
+    ) -> dict[str, Any]:
+        if body is None or body.confirm is not True:
+            raise HTTPException(
+                status_code=400,
+                detail="Confirmation required: pass {'confirm': true}.",
+            )
+        try:
+            return reset_fn(
+                project_root=resolved_project_root,
+                db_path=resolved_db,
+                dry_run=False,
+                settings_path=resolved_settings_cfg if settings_path is not None else None,
+                operations_path=operations_path,
+                apply_config_path=resolved_apply_cfg if apply_config_path is not None else None,
+                **extra_kwargs,
+            )
+        except ops_utils.PipelineAlreadyRunningError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/ops/reset/pipeline-data")
+    def reset_pipeline_data_endpoint(
+        body: Optional[DestructiveResetRequest] = Body(default=None),
+    ) -> dict[str, Any]:
+        result = _run_destructive_reset(
+            body,
+            reset_data.reset_pipeline_data,
+            include_browser_profile=bool(body.include_browser_profile) if body else False,
+        )
+        return {
+            "reset": "pipeline_data",
+            "removed_dirs": [str(p) for p in (result.get("removed_dirs") or [])],
+            "removed_files": [str(p) for p in (result.get("removed_files") or [])],
+            "errors": list(result.get("errors") or []),
+        }
+
+    @app.post("/api/ops/reset/pipeline-metadata")
+    def reset_pipeline_metadata_endpoint(
+        body: Optional[DestructiveResetRequest] = Body(default=None),
+    ) -> dict[str, Any]:
+        result = _run_destructive_reset(body, reset_data.clear_pipeline_metadata)
+        return {
+            "reset": "pipeline_metadata",
+            "deleted_counts": dict(result.get("deleted_counts") or {}),
+            "total_deleted": int(result.get("total_deleted", 0)),
+        }
+
+    @app.post("/api/ops/reset/user-data")
+    def reset_user_data_endpoint(
+        body: Optional[DestructiveResetRequest] = Body(default=None),
+    ) -> dict[str, Any]:
+        result = _run_destructive_reset(
+            body,
+            reset_data.reset_all_including_user_data,
+            user_dir=resolved_user_dir,
+            include_browser_profile=bool(body.include_browser_profile) if body else False,
+        )
+        return {
+            "reset": "user_data",
+            "removed_dirs": [str(p) for p in (result.get("removed_dirs") or [])],
+            "removed_files": [str(p) for p in (result.get("removed_files") or [])],
+            "restored_files": [str(p) for p in (result.get("restored_files") or [])],
+            "errors": list(result.get("errors") or []),
+        }
+
+    @app.post("/api/ops/reset/answer-pool")
+    def reset_answer_pool_endpoint(
+        body: Optional[DestructiveResetRequest] = Body(default=None),
+    ) -> dict[str, Any]:
+        result = _run_destructive_reset(body, reset_data.reset_answer_pool)
+        return {
+            "reset": "answer_pool",
+            "deleted_count": int(result.get("deleted_count", 0)),
+        }
+
     @app.post("/api/jobs/intake")
     def intake_jobs(body: JobIntakeRequest) -> dict[str, Any]:
         raw_input = (body.input_text or "").strip()
@@ -1154,26 +1245,6 @@ def create_app(
             content_disposition_type="inline",
             filename=resolved.name,
         )
-
-    @app.put("/api/answers/{answer_id}")
-    def update_answer(answer_id: int, body: AnswerUpdateRequest) -> dict[str, Any]:
-        cleaned = (body.answer_text or "").strip()
-        if not cleaned or cleaned in _SENTINEL_ANSWERS:
-            raise HTTPException(
-                status_code=422,
-                detail="answer_text must be non-empty and cannot be a placeholder sentinel.",
-            )
-        try:
-            return db.update_answer_by_id(
-                answer_id,
-                cleaned,
-                source="human",
-                db_path=resolved_db,
-            )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/jobs/{job_id}/tailor")
     def tailor_single_job_endpoint(
@@ -1253,36 +1324,6 @@ def create_app(
             detail, resolved_project_root, resolved_tailored_dir
         )
         return detail
-
-    @app.post("/api/jobs/{job_id}/draft-answers")
-    def draft_job_answers(
-        job_id: int,
-        body: Optional[DraftAnswersRequest] = Body(default=None),
-    ) -> dict[str, Any]:
-        job = db.get_job(job_id, db_path=resolved_db)
-        if job is None:
-            raise HTTPException(status_code=404, detail=f"Job {job_id} not found.")
-
-        from resume_agent.apply import answer_drafter
-
-        force = bool(body.force) if body is not None else False
-        _load_live_settings()
-        draft_result = answer_drafter.draft_for_job(
-            job_id,
-            force=force,
-            llm_client=llm_client,
-            db_path=resolved_db,
-            profile_path=resolved_profile,
-            settings_path=resolved_settings_cfg if settings_path is not None else None,
-            apply_config_path=resolved_apply_cfg if apply_config_path is not None else None,
-            project_root=resolved_project_root,
-        )
-        answers = db.list_answers_for_job(job_id, db_path=resolved_db)
-        return {
-            "job_id": job_id,
-            "draft_result": draft_result,
-            "answers": answers,
-        }
 
     @app.post("/api/jobs/{job_id}/launch-apply")
     def launch_apply_for_job(
@@ -1405,10 +1446,16 @@ def create_app(
             "boards": db.fetch_all_boards(include_disabled=True, db_path=resolved_db),
         }
 
+    def _sync_answer_drafting_toggle(settings_data: dict[str, Any]) -> dict[str, Any]:
+        ad_cfg = settings_data.get("answer_drafting")
+        if isinstance(ad_cfg, dict):
+            ad_cfg["auto_draft_on_apply"] = bool(ad_cfg.get("enabled", False))
+        return settings_data
+
     @app.get("/api/settings")
     def get_settings_endpoint() -> dict[str, Any]:
         return {
-            "settings": _load_live_settings(),
+            "settings": _sync_answer_drafting_toggle(_load_live_settings()),
             "locked_safety": {
                 "browser.headless": False,
                 "safety.never_auto_submit": True,
@@ -1436,6 +1483,8 @@ def create_app(
                 status_code=422,
                 detail="safety.block_linkedin_automation must remain true.",
             )
+
+        _sync_answer_drafting_toggle(validated)
 
         resolved_settings_cfg.parent.mkdir(parents=True, exist_ok=True)
         resume_bank._atomic_write_text(

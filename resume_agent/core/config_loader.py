@@ -1468,6 +1468,7 @@ def _validate_answer_drafting(
     raw_cfg: Any,
     path_label: str,
     *,
+    default_enabled: bool = True,
     default_auto_draft: bool = False,
     default_model: str = "gemini-4-hydrogen-low",
     default_cli_command: str = "agy",
@@ -1478,7 +1479,7 @@ def _validate_answer_drafting(
     if "enabled" in cfg:
         _require_bool(cfg["enabled"], f"{path_label}.enabled")
     else:
-        cfg["enabled"] = True
+        cfg["enabled"] = default_enabled
 
     if "auto_draft_on_apply" in cfg:
         _require_bool(cfg["auto_draft_on_apply"], f"{path_label}.auto_draft_on_apply")
@@ -1874,7 +1875,8 @@ def validate_settings_data(data: Any, source_label: str = "settings.yaml") -> di
     root["answer_drafting"] = _validate_answer_drafting(
         raw_drafting,
         f"{source_label}.answer_drafting",
-        default_auto_draft=True,
+        default_enabled=False,
+        default_auto_draft=False,
         default_model=llm_cfg.get("answer_drafting_model") or llm_cfg["default_model"],
         default_cli_command=llm_cfg["cli_command"],
     )
