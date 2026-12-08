@@ -16,6 +16,7 @@ from resume_agent.apply.answer_drafter import (
     clean_latex_resume,
     draft_answer_for_question,
     draft_for_job,
+    draft_pool_answer,
     sanitize_draft_text,
 )
 from resume_agent.apply.llm_client import (
@@ -760,3 +761,100 @@ def test_question_budget_classification_and_cliche_retry(tmp_path: Path):
     assert len(prompts_seen) == 2
     assert "Banned cliche(s):" in prompts_seen[1]
     assert res["answer_text"] == "I built a PyTorch evaluation pipeline that matches your model testing needs."
+
+
+def test_draft_pool_answer_respects_never_auto_fill_em_dashes_and_budget(tmp_path: Path):
+    db_path = tmp_path / "jobs.db"
+    db.init_db(db_path)
+    job_id = _create_job(db_path, url_suffix="pool-draft")
+    job = db.get_job(job_id, db_path=db_path)
+
+    # 1. never_auto_fill blocks drafting with 0 LLM calls and 0 DB writes
+    llm_calls: list[str] = []
+    blocked = draft_pool_answer(
+        "Do you hold an active security clearance?",
+        job=job,
+        profile=_sample_profile(),
+        apply_config=_sample_apply_config(),
+        llm_client=lambda p: llm_calls.append(p) or "Should not run",
+        project_root=tmp_path,
+    )
+    assert blocked is None
+    assert llm_calls == []
+    assert db.list_answers_for_job(job_id, db_path=db_path) == []
+
+    # 2. Enforces forbid_em_dashes and word budget/cliche retry without writing per-job rows
+    prompts_seen: list[str] = []
+
+    def fake_llm(prompt: str) -> str:
+        prompts_seen.append(prompt)
+        if len(prompts_seen) == 1:
+            return "I am thrilled to apply — I spearheaded PyTorch evaluation pipelines."
+        return "I built a PyTorch evaluation suite — reducing regressions across releases."
+
+    drafted = draft_pool_answer(
+        "Why do you want to work at Acme AI?",
+        job=job,
+        profile=_sample_profile(),
+        apply_config=_sample_apply_config(),
+        llm_client=fake_llm,
+        project_root=tmp_path,
+    )
+    assert len(prompts_seen) == 2
+    assert "Banned cliche(s):" in prompts_seen[1]
+    assert drafted is not None
+    assert "\u2014" not in drafted
+    assert "--" not in drafted
+    assert "reducing regressions" in drafted
+    assert db.list_answers_for_job(job_id, db_path=db_path) == []
+    assert db.list_answer_pool(db_path=db_path) == []
+
+    # 3. Word-budget truncation/retry respected when over short_factual budget (25 words)
+    budget_prompts: list[str] = []
+    long_text = " ".join(["word"] * 40)
+
+    def fake_budget_llm(prompt: str) -> str:
+        budget_prompts.append(prompt)
+        if len(budget_prompts) == 1:
+            return long_text
+        return "Two weeks notice from offer acceptance."
+
+    short_ans = draft_pool_answer(
+        "What is your notice period?",
+        job=job,
+        profile=_sample_profile(),
+        apply_config=_sample_apply_config(),
+        llm_client=fake_budget_llm,
+        project_root=tmp_path,
+    )
+    assert len(budget_prompts) == 2
+    assert "budget 25" in budget_prompts[1]
+    assert short_ans == "Two weeks notice from offer acceptance."
+
+
+def test_draft_answers_cli_skips_when_answer_drafting_disabled(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
+):
+    db_path = tmp_path / "jobs.db"
+    db.init_db(db_path)
+    profile_tpl = PROJECT_ROOT / "templates" / "config" / "profile.example.yaml"
+    settings_path = tmp_path / "settings.yaml"
+    settings_path.write_text(
+        "safety: {never_auto_submit: true}\nanswer_drafting:\n  enabled: false\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "resume_agent.apply.answer_drafter.draft_for_job",
+        lambda *_a, **_kw: pytest.fail("draft_for_job must not run when answer_drafting.enabled is false"),
+    )
+
+    rc = draft_answers.main(
+        [
+            "--db-path", str(db_path),
+            "--profile-path", str(profile_tpl),
+            "--apply-config-path", str(settings_path),
+        ]
+    )
+    assert rc == 0
+    assert "disabled" in capsys.readouterr().out.lower()

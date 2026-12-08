@@ -612,18 +612,13 @@ def test_hitl_outcomes_s_c_r_x_f_q_and_review_card(
     r5 = db.get_job(j_quit, db_path=db_path)
     assert r5["status"] == "TAILORED"
 
-    # Verify captured custom answer persisted in application_answers
-    conn = sqlite3.connect(str(db_path))
-    conn.row_factory = sqlite3.Row
-    ans_rows = conn.execute(
-        "SELECT question_text, answer_text, source FROM application_answers WHERE job_db_id = ?",
-        (j_capture_submit,),
-    ).fetchall()
-    conn.close()
-    assert len(ans_rows) == 1
-    assert ans_rows[0]["question_text"] == "Why AlphaAI?"
-    assert ans_rows[0]["answer_text"] == "Love distributed ML systems."
-    assert ans_rows[0]["source"] == "human"
+    # Verify captured custom answer persisted in centralized answer_pool as Human (no per-job rows)
+    pool_rows = db.list_answer_pool(db_path=db_path)
+    assert len(pool_rows) == 1
+    assert pool_rows[0]["question_text"] == "Why AlphaAI?"
+    assert pool_rows[0]["answer_text"] == "Love distributed ML systems."
+    assert pool_rows[0]["tag"] == "Human"
+    assert db.list_answers_for_job(j_capture_submit, db_path=db_path) == []
 
     # Verify CSV was refreshed with Applied_At column
     assert csv_path.exists()
@@ -763,27 +758,29 @@ def test_field_mapper_llm_draft_highlight_and_review_card(
     assert dec_none.action == "UNANSWERED_CUSTOM"
     assert dec_none.highlight_for_review is False
 
-    # (ans, "llm_draft") -> FILL with highlight_for_review=True (and option matching works)
-    dec_draft = map_field(
-        FieldSpec(label="Preferred work model?", input_type="select", options=["Remote", "Hybrid"]),
-        profile,
-        reusable_answer_lookup=lambda _q: ("Hybrid", "llm_draft"),
-    )
-    assert dec_draft.action == "FILL"
-    assert dec_draft.value == "Hybrid"
-    assert dec_draft.highlight_for_review is True
+    # (ans, "Auto") and (ans, "llm_draft") -> FILL with highlight_for_review=True
+    for draft_tag in ("Auto", "llm_draft"):
+        dec_draft = map_field(
+            FieldSpec(label="Preferred work model?", input_type="select", options=["Remote", "Hybrid"]),
+            profile,
+            reusable_answer_lookup=lambda _q, t=draft_tag: ("Hybrid", t),
+        )
+        assert dec_draft.action == "FILL"
+        assert dec_draft.value == "Hybrid"
+        assert dec_draft.highlight_for_review is True
 
-    # (ans, "vault") -> FILL with highlight_for_review=False
-    dec_vault = map_field(
-        FieldSpec(label="Why do you want to work here?"),
-        profile,
-        reusable_answer_lookup=lambda _q: ("Great team", "vault"),
-    )
-    assert dec_vault.action == "FILL"
-    assert dec_vault.value == "Great team"
-    assert dec_vault.highlight_for_review is False
+    # (ans, "Human") and (ans, "vault") -> FILL with highlight_for_review=False
+    for human_tag in ("Human", "vault"):
+        dec_vault = map_field(
+            FieldSpec(label="Why do you want to work here?"),
+            profile,
+            reusable_answer_lookup=lambda _q, t=human_tag: ("Great team", t),
+        )
+        assert dec_vault.action == "FILL"
+        assert dec_vault.value == "Great team"
+        assert dec_vault.highlight_for_review is False
 
-    # End-to-end run_apply_jobs binds per-job lookup and prints [REVIEW]
+    # End-to-end run_apply_jobs wires answer_matcher to answer_pool and prints [REVIEW]
     db_path = tmp_path / "jobs.db"
     csv_path = tmp_path / "summary.csv"
     pdf_path = tmp_path / "resume.pdf"
@@ -796,11 +793,10 @@ def test_field_mapper_llm_draft_highlight_and_review_card(
         canonical_url="https://boards.greenhouse.io/draftco/jobs/1",
         pdf_path=pdf_path,
     )
-    db.upsert_application_answer(
-        job_id,
+    db.upsert_pool_answer(
         "Why DraftCo?",
         "Drafted enthusiasm for DraftCo.",
-        source="llm_draft",
+        tag="Auto",
         db_path=db_path,
     )
 
@@ -862,6 +858,78 @@ def test_field_mapper_llm_draft_highlight_and_review_card(
     assert rc == 0
     card = "\n".join(printed)
     assert "[REVIEW] Why DraftCo?: Drafted enthusiasm for DraftCo." in card
+    assert db.list_answers_for_job(job_id, db_path=db_path) == []
+
+
+def test_hitl_d_drafts_into_answer_pool_without_per_job_rows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db_path = tmp_path / "jobs.db"
+    csv_path = tmp_path / "summary.csv"
+    pdf_path = tmp_path / "resume.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4\n")
+    job_id = _seed_job(
+        db_path,
+        company="PoolCo",
+        role="Backend Engineer",
+        ats_type="greenhouse",
+        canonical_url="https://boards.greenhouse.io/poolco/jobs/1",
+        pdf_path=pdf_path,
+    )
+
+    draft_calls: list[str] = []
+
+    def _fake_draft_pool_answer(question_text: str, **_kwargs: Any) -> str:
+        draft_calls.append(question_text)
+        return "I enjoy scaling reliable Python APIs."
+
+    monkeypatch.setattr(
+        "resume_agent.apply.answer_drafter.draft_pool_answer",
+        _fake_draft_pool_answer,
+    )
+
+    report = PrefillReport(
+        job_db_id=job_id,
+        ats_type="greenhouse",
+        url="https://boards.greenhouse.io/poolco/jobs/1",
+        page_status="ready",
+        resume_uploaded=True,
+        filled_fields=[],
+        paused_fields=[],
+        unanswered_questions=[
+            {"label": "Why PoolCo?", "required": True},
+            {"label": "Security Clearance Level", "required": False},
+        ],
+        knockout_warnings=[],
+        screenshot_path=None,
+        error_message=None,
+    )
+
+    printed: list[str] = []
+    inputs = iter(["d", "q"])
+    should_quit = apply_jobs._prompt_hitl_action(
+        job_db_id=job_id,
+        report=report,
+        page=None,
+        apply_config=_make_apply_config(tmp_path),
+        db_path=db_path,
+        csv_path=csv_path,
+        input_fn=lambda _: next(inputs),
+        print_fn=printed.append,
+        profile=_make_profile(),
+    )
+
+    assert should_quit is True
+    assert draft_calls == ["Why PoolCo?"]
+    assert any("[DRAFT BLOCKED_NEVER_AUTO_FILL]" in ln for ln in printed)
+    assert any("[LLM DRAFT - REVIEW BEFORE SUBMIT] (Auto) Q: Why PoolCo?" in ln for ln in printed)
+
+    pool_row = db.find_exact_pool_answer("Why PoolCo?", db_path=db_path)
+    assert pool_row is not None
+    assert pool_row["answer_text"] == "I enjoy scaling reliable Python APIs."
+    assert pool_row["tag"] == "Auto"
+    assert db.list_answers_for_job(job_id, db_path=db_path) == []
 
 
 def test_job_id_and_dry_run_custom_ai_routing_and_linkedin_clipboard(

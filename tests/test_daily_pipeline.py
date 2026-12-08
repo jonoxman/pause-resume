@@ -795,3 +795,85 @@ def test_daily_pipeline_harvests_questions_before_step4_drafting(tmp_path: Path,
     assert set(drafted_job_ids) == {existing_tailored_id, new_passed_id}
     assert res["drafted_count"] == 2
 
+
+def test_daily_pipeline_step4_respects_answer_drafting_enabled_toggle(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "jobs.db"
+    db.init_db(db_path)
+    filters_path = _write_filters(tmp_path / "filters.yaml")
+    sources_path = _write_sources(tmp_path / "sources.yaml")
+    apply_path, profile_path = _write_apply_and_profile(tmp_path)
+    queue_dir = tmp_path / "queue"
+    csv_path = tmp_path / "batch_summary.csv"
+    digest_dir = tmp_path / "digests"
+
+    ops_disabled = tmp_path / "ops_disabled.yaml"
+    ops_disabled.write_text(
+        _write_operations(tmp_path / "ops_base.yaml", tmp_path, max_tailor=0).read_text(encoding="utf-8")
+        + "\nanswer_drafting:\n  enabled: false\n",
+        encoding="utf-8",
+    )
+    ops_enabled = tmp_path / "ops_enabled.yaml"
+    ops_enabled.write_text(
+        _write_operations(tmp_path / "ops_base2.yaml", tmp_path, max_tailor=0).read_text(encoding="utf-8")
+        + "\nanswer_drafting:\n  enabled: true\n",
+        encoding="utf-8",
+    )
+
+    jid = _insert_job(
+        db_path,
+        company="ToggleCo",
+        role="ML Engineer",
+        url_suffix="toggle-1",
+        status="TAILORED",
+    )
+    db.upsert_application_answer(jid, "Why ToggleCo?", None, source=None, db_path=db_path)
+
+    monkeypatch.setattr(discover, "run_discovery", lambda **kw: {"inserted": 0, "prefilter_passed": 0})
+    monkeypatch.setattr("resume_agent.ops.maintenance.check_stale_open_jobs", lambda **kw: {"checked": 0, "closed": 0, "closed_ids": []})
+    monkeypatch.setattr(daily_pipeline.prep_queue, "stage_passed_jobs", lambda **kw: 0)
+
+    harvest_calls: list[int] = []
+    draft_calls: list[int] = []
+
+    def _fake_harvest(jobs, **_kw):
+        harvest_calls.extend(int(j["id"]) for j in jobs)
+        return {"jobs_checked": 0, "jobs_harvested": 0, "questions_found": 0, "questions_inserted": 0, "questions_skipped_mapped": 0, "questions_skipped_existing": 0, "errors": 0}
+
+    def _fake_draft(target_jid, **_kw):
+        draft_calls.append(int(target_jid))
+        return {"job_db_id": target_jid, "results": [], "counts": {"drafted": 1, "reused": 0, "failed": 0}}
+
+    monkeypatch.setattr(daily_pipeline.question_harvester, "harvest_questions_for_jobs", _fake_harvest)
+    monkeypatch.setattr(daily_pipeline.answer_drafter, "draft_for_job", _fake_draft)
+
+    # 1. answer_drafting.enabled = false -> Step 4 skipped even though run_answer_drafting=true
+    res_off = daily_pipeline.run_daily_pipeline(
+        db_path=db_path,
+        operations_path=ops_disabled,
+        sources_path=sources_path,
+        filters_path=filters_path,
+        apply_config_path=apply_path,
+        profile_path=profile_path,
+        queue_dir=queue_dir,
+        csv_path=csv_path,
+        digest_dir=digest_dir,
+    )
+    assert res_off["drafted_count"] == 0
+    assert harvest_calls == []
+    assert draft_calls == []
+
+    # 2. answer_drafting.enabled = true -> Step 4 drafts unanswered jobs
+    res_on = daily_pipeline.run_daily_pipeline(
+        db_path=db_path,
+        operations_path=ops_enabled,
+        sources_path=sources_path,
+        filters_path=filters_path,
+        apply_config_path=apply_path,
+        profile_path=profile_path,
+        queue_dir=queue_dir,
+        csv_path=csv_path,
+        digest_dir=digest_dir,
+    )
+    assert res_on["drafted_count"] == 1
+    assert draft_calls == [jid]
+

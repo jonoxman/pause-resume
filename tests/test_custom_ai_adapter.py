@@ -725,37 +725,20 @@ def test_hitl_draft_action_d_prints_and_injects_safely_into_form(
 
     draft_calls: list[dict[str, Any]] = []
 
-    def _fake_draft_for_job(
-        jid: int,
+    def _fake_draft_pool_answer(
+        question_text: str,
         *,
-        questions: Any = None,
-        db_path: Any = None,
+        job: Any = None,
         profile: Any = None,
         apply_config: Any = None,
         **kwargs: Any,
-    ) -> dict[str, Any]:
-        draft_calls.append({"job_id": jid, "questions": list(questions or [])})
-        return {
-            "job_db_id": jid,
-            "results": [
-                {
-                    "question_text": "Why are you excited to join CustomCo?",
-                    "status": "drafted",
-                    "answer_text": "I enjoy building fault-tolerant storage systems in Python.",
-                    "source": "llm_draft",
-                }
-            ],
-            "counts": {
-                "reused": 0,
-                "drafted": 1,
-                "blocked": 0,
-                "skipped": 0,
-                "failed": 0,
-                "would_draft": 0,
-            },
-        }
+    ) -> str | None:
+        draft_calls.append({"question_text": question_text, "job": job})
+        if "customco" in question_text.lower():
+            return "I enjoy building fault-tolerant storage systems in Python."
+        return None
 
-    monkeypatch.setattr("resume_agent.apply.answer_drafter.draft_for_job", _fake_draft_for_job)
+    monkeypatch.setattr("resume_agent.apply.answer_drafter.draft_pool_answer", _fake_draft_pool_answer)
 
     with StealthBrowserSession(
         custom_apply_config,
@@ -793,10 +776,17 @@ def test_hitl_draft_action_d_prints_and_injects_safely_into_form(
         )
 
         assert should_quit is False
-        assert len(draft_calls) == 1
-        assert "Why are you excited to join CustomCo?" in draft_calls[0]["questions"]
-        assert any("[LLM DRAFT - REVIEW BEFORE SUBMIT]" in line for line in printed)
+        drafted_questions = [c["question_text"] for c in draft_calls]
+        assert "Why are you excited to join CustomCo?" in drafted_questions
+        assert any("[LLM DRAFT - REVIEW BEFORE SUBMIT] (Auto)" in line for line in printed)
         assert any("Injected 1 draft answer(s)" in line for line in printed)
+
+        # Persisted in centralized answer_pool as Auto, with zero per-job application_answers rows
+        pool_row = db.find_exact_pool_answer("Why are you excited to join CustomCo?", db_path=db_path)
+        assert pool_row is not None
+        assert pool_row["answer_text"] == "I enjoy building fault-tolerant storage systems in Python."
+        assert pool_row["tag"] == "Auto"
+        assert db.list_answers_for_job(job_id, db_path=db_path) == []
 
         # Draft answer injected into #custom_motivation; never_auto_fill & submit untouched
         assert (
@@ -1021,3 +1011,55 @@ def test_fr304_iframe_delegation_wizard_repeaters_and_cover_letter(
     )
     assert wd_adapter._is_entry_allowed({"ats_type": "workday", "requires_login": 1}) is True
     assert wd_adapter._is_entry_allowed({"ats_type": "linkedin_easy_apply", "requires_login": 1}) is False
+
+
+def test_custom_ai_adapter_memoizes_pool_lookup_and_highlights_auto(
+    synthetic_profile: dict[str, Any],
+    custom_apply_config: dict[str, Any],
+    dummy_pdf: Path,
+    tmp_path: Path,
+) -> None:
+    lookup_calls: list[str] = []
+
+    def _lookup(label: str) -> tuple[str | None, str | None]:
+        lookup_calls.append(label)
+        if "join customco" in label.lower():
+            return ("I enjoy building resilient distributed systems.", "Auto")
+        return (None, None)
+
+    html = """<!doctype html><html><body><form>
+      <label for="why_join">Why do you want to join CustomCo?</label>
+      <textarea id="why_join" name="why_join" required></textarea>
+      <label for="other_q">Describe an open-ended project you are proud of.</label>
+      <textarea id="other_q" name="other_q"></textarea>
+    </form></body></html>"""
+
+    with StealthBrowserSession(
+        custom_apply_config,
+        headless_override=True,
+        user_data_dir_override=tmp_path / "custom_pool_memo_profile",
+    ) as session:
+        page = session.new_page()
+        page.set_content(html)
+        adapter = CustomAIAdapter(
+            synthetic_profile,
+            custom_apply_config,
+            reusable_answer_lookup=_lookup,
+            llm_client=lambda _p: "[]",
+        )
+        page.goto = lambda *_a, **_k: None  # type: ignore[method-assign]
+        report = adapter.prefill(
+            {"id": 910, "ats_type": "custom", "canonical_url": "https://example.com/careers/910"},
+            dummy_pdf,
+            page=page,
+        )
+
+        assert page.locator("#why_join").input_value() == "I enjoy building resilient distributed systems."
+        assert page.locator("#other_q").input_value() == ""
+        filled_why = next(f for f in report.filled_fields if "join customco" in str(f.get("label") or "").lower())
+        assert filled_why["highlight_for_review"] is True
+        assert any("open-ended project" in str(q.get("label") or "").lower() for q in report.unanswered_questions)
+        # Memoized per prefill: each custom question label is looked up at most once
+        assert lookup_calls.count("Why do you want to join CustomCo?") == 1
+        assert lookup_calls.count("Describe an open-ended project you are proud of.") == 1
+        page.close()

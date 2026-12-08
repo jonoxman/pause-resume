@@ -428,3 +428,57 @@ def test_linkedin_and_manual_assist_routing(
     )
     assert wd_report.page_status == "manual_assist"
     assert opened_urls == ["https://company.myworkdayjobs.com/job/1"]
+
+
+def test_greenhouse_adapter_pool_auto_highlight_and_auto_draft_noop(
+    fixture_base_url: str,
+    synthetic_profile: dict,
+    test_apply_config: dict,
+    dummy_pdf: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import copy
+    from resume_agent.apply import answer_drafter
+
+    cfg = copy.deepcopy(test_apply_config)
+    cfg["answer_drafting"] = {"enabled": True, "auto_draft_on_apply": True}
+
+    monkeypatch.setattr(
+        answer_drafter,
+        "draft_for_job",
+        lambda *_a, **_kw: pytest.fail("_auto_draft_and_inject must remain a no-op"),
+    )
+
+    def _lookup(label: str) -> tuple[str | None, str | None]:
+        if "distributed systems" in label.lower():
+            return ("Built a Raft-backed KV store.", "Auto")
+        return (None, None)
+
+    adapter = GreenhouseAdapter(
+        synthetic_profile,
+        cfg,
+        reusable_answer_lookup=_lookup,
+    )
+    job = {
+        "id": 109,
+        "ats_type": "greenhouse",
+        "canonical_url": f"{fixture_base_url}/greenhouse_form.html",
+        "location": "Toronto, ON",
+    }
+
+    with StealthBrowserSession(
+        cfg,
+        headless_override=True,
+        user_data_dir_override=tmp_path / "gh_pool_profile",
+    ) as session:
+        page = session.new_page()
+        report = adapter.prefill(job, dummy_pdf, page=page)
+
+        assert report.page_status == "ready"
+        assert page.locator("#custom_project").input_value() == "Built a Raft-backed KV store."
+        custom_entry = next(
+            f for f in report.filled_fields if "distributed systems" in str(f.get("label") or "").lower()
+        )
+        assert custom_entry["highlight_for_review"] is True
+        page.close()
