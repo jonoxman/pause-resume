@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 from resume_agent.core import config_loader
 from resume_agent.core import db
@@ -528,14 +528,21 @@ def _find_existing_answer_row(
     return None
 
 
-def _resolve_drafting_config(apply_config: dict[str, Any]) -> dict[str, Any]:
-    raw_cfg = apply_config.get("answer_drafting") if isinstance(apply_config, dict) else None
-    cfg = dict(raw_cfg) if isinstance(raw_cfg, dict) else {}
+def _resolve_drafting_config(apply_config: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    raw_cfg = apply_config.get("answer_drafting") if isinstance(apply_config, Mapping) else None
+    cfg = dict(raw_cfg) if isinstance(raw_cfg, Mapping) else {}
+    raw_llm = apply_config.get("llm") if isinstance(apply_config, Mapping) else None
+    llm_cfg = dict(raw_llm) if isinstance(raw_llm, Mapping) else {}
     return {
         "enabled": bool(cfg.get("enabled", True)),
-        "model": str(cfg.get("model") or "gemini-4-hydrogen-low").strip(),
-        "cli_command": str(cfg.get("cli_command") or "agy").strip(),
-        "timeout_sec": cfg.get("timeout_sec", 90),
+        "model": str(
+            cfg.get("model")
+            or llm_cfg.get("answer_drafting_model")
+            or llm_cfg.get("default_model")
+            or "gemini-4-hydrogen-low"
+        ).strip(),
+        "cli_command": str(cfg.get("cli_command") or llm_cfg.get("cli_command") or "agy").strip(),
+        "timeout_sec": cfg.get("timeout_sec") or llm_cfg.get("timeout_sec") or 90,
         "max_words_default": int(cfg.get("max_words_default", DEFAULT_MAX_WORDS)),
         "similarity_reuse_threshold": float(
             cfg.get("similarity_reuse_threshold", DEFAULT_SIMILARITY_REUSE_THRESHOLD)
@@ -690,18 +697,16 @@ def _resolve_llm_client(llm_client: Any, drafting_cfg: dict[str, Any]) -> Any:
     )
 
 
-def _finalize_and_persist_draft(
+def _finalize_draft_text(
     *,
-    job_db_id: int,
     clean_q: str,
     raw_response: str,
     client: Any,
     drafting_cfg: dict[str, Any],
-    db_path: Path | str,
-) -> Optional[dict[str, Any]]:
+) -> Optional[str]:
     """
-    Sanitizes `raw_response`, runs stylometry/word-budget validation with at most 1
-    corrective LLM retry, and persists to SQLite. Returns None if empty after sanitization.
+    Sanitizes `raw_response` and runs stylometry/word-budget validation with at most 1
+    corrective LLM retry. Returns None if empty after sanitization.
     """
     forbid_em = drafting_cfg["forbid_em_dashes"]
     cleaned_answer = sanitize_draft_text(raw_response, forbid_em_dashes=forbid_em)
@@ -726,6 +731,31 @@ def _finalize_and_persist_draft(
         except (LLMClientError, RuntimeError, ValueError, OSError):
             pass
 
+    return cleaned_answer
+
+
+def _finalize_and_persist_draft(
+    *,
+    job_db_id: int,
+    clean_q: str,
+    raw_response: str,
+    client: Any,
+    drafting_cfg: dict[str, Any],
+    db_path: Path | str,
+) -> Optional[dict[str, Any]]:
+    """
+    Sanitizes `raw_response`, runs stylometry/word-budget validation with at most 1
+    corrective LLM retry, and persists to SQLite. Returns None if empty after sanitization.
+    """
+    cleaned_answer = _finalize_draft_text(
+        clean_q=clean_q,
+        raw_response=raw_response,
+        client=client,
+        drafting_cfg=drafting_cfg,
+    )
+    if not cleaned_answer:
+        return None
+
     db.upsert_application_answer(
         job_db_id,
         clean_q,
@@ -740,6 +770,73 @@ def _finalize_and_persist_draft(
         "source": "llm_draft",
         "reason": "Drafted via LLM and saved with source='llm_draft'.",
     }
+
+
+def draft_pool_answer(
+    question_text: str,
+    *,
+    job: Optional[Mapping[str, Any]] = None,
+    profile: Optional[Mapping[str, Any]] = None,
+    apply_config: Optional[Mapping[str, Any]] = None,
+    llm_client: Any = None,
+    project_root: Path | str = PROJECT_ROOT,
+) -> Optional[str]:
+    """
+    Generates a clean, grounded, sanitized answer for the centralized Answer Pool
+    without writing per-job `application_answers` rows.
+    """
+    clean_q = str(question_text or "").strip()
+    if not clean_q:
+        return None
+
+    if profile is not None:
+        loaded_profile = dict(profile)
+    else:
+        try:
+            loaded_profile = config_loader.load_profile()
+        except (config_loader.ConfigValidationError, OSError):
+            loaded_profile = {}
+
+    if field_mapper._check_never_auto_fill(field_mapper.FieldSpec(label=clean_q), loaded_profile) is not None:
+        return None
+
+    if apply_config is not None:
+        loaded_apply_cfg = dict(apply_config)
+    else:
+        try:
+            loaded_apply_cfg = config_loader.load_settings(missing_ok=True)
+        except (config_loader.ConfigValidationError, OSError):
+            loaded_apply_cfg = {}
+
+    drafting_cfg = _resolve_drafting_config(loaded_apply_cfg)
+    loaded_job = dict(job) if isinstance(job, Mapping) else {}
+    resume_text = _load_resume_context(loaded_job, Path(project_root))
+    safe_profile = _extract_safe_profile_context(loaded_profile)
+    prompt = _build_draft_prompt(
+        question_text=clean_q,
+        job=loaded_job,
+        resume_text=resume_text,
+        safe_profile=safe_profile,
+        reference_examples=(),
+        max_words=drafting_cfg["max_words_default"],
+        forbid_em_dashes=drafting_cfg["forbid_em_dashes"],
+    )
+
+    client = _resolve_llm_client(llm_client, drafting_cfg)
+    try:
+        raw_response = invoke_llm(client, prompt)
+    except (LLMClientError, RuntimeError, ValueError, OSError):
+        return None
+
+    cleaned_answer = _finalize_draft_text(
+        clean_q=clean_q,
+        raw_response=raw_response,
+        client=client,
+        drafting_cfg=drafting_cfg,
+    )
+    if _is_sentinel_or_empty(cleaned_answer):
+        return None
+    return cleaned_answer
 
 
 def _parse_batch_json_response(raw_response: str) -> Optional[dict[str, Any]]:

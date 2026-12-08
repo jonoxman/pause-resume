@@ -267,7 +267,9 @@ class BaseATSAdapter:
         self,
         profile: dict[str, Any],
         apply_config: dict[str, Any],
-        reusable_answer_lookup: Optional[Callable[[str], Optional[str]]] = None,
+        reusable_answer_lookup: Optional[
+            Callable[[str], Optional[str] | tuple[Optional[str], Optional[str]]]
+        ] = None,
     ) -> None:
         self.profile = profile or {}
         self.apply_config = apply_config or {}
@@ -730,71 +732,11 @@ class BaseATSAdapter:
         report: PrefillReport,
     ) -> None:
         """
-        When answer_drafting.auto_draft_on_apply is True, drafts answers for newly
-        discovered unanswered_questions and injects them with [REVIEW] highlighting.
-        Fails open gracefully if LLMClient, DB, or resume_bank/ is unavailable.
+        No-op: Answer Pool matching and toggle-gated Auto drafting are handled during
+        `_fill_extracted_controls` via `reusable_answer_lookup`, without creating
+        per-job `application_answers` rows.
         """
-        drafting_cfg = self.apply_config.get("answer_drafting")
-        if not isinstance(drafting_cfg, Mapping) or not drafting_cfg.get("auto_draft_on_apply"):
-            return
-        if page is None or not report.unanswered_questions:
-            return
-
-        questions = [
-            str(q.get("label") or "").strip()
-            for q in report.unanswered_questions
-            if str(q.get("label") or "").strip()
-        ]
-        if not questions:
-            return
-
-        job_db_id = int(job.get("id") or report.job_db_id or 0)
-        if job_db_id <= 0:
-            return
-
-        try:
-            import resume_agent.apply.answer_drafter as answer_drafter
-
-            draft_resp = answer_drafter.draft_for_job(
-                job_db_id,
-                questions=questions,
-                profile=self.profile,
-                apply_config=self.apply_config,
-            )
-        except Exception:
-            return
-
-        results = draft_resp.get("results", []) or []
-        paused_keys = {_normalize_label_key(p.get("label", "")) for p in report.paused_fields}
-        answered_keys: set[str] = set()
-        pacing = self._pacing()
-
-        for item in results:
-            q_text = str(item.get("question_text") or "").strip()
-            status = str(item.get("status") or "").strip()
-            ans_text = str(item.get("answer_text") or "").strip()
-            if not q_text or not ans_text or status == "blocked_never_auto_fill":
-                continue
-            q_key = _normalize_label_key(q_text)
-            if q_key in paused_keys:
-                continue
-
-            if self._inject_answer_by_label(page, target, q_text, ans_text, pacing):
-                answered_keys.add(q_key)
-                report.filled_fields.append(
-                    {
-                        "label": q_text,
-                        "value": ans_text,
-                        "highlight_for_review": True,
-                    }
-                )
-
-        if answered_keys:
-            report.unanswered_questions = [
-                q
-                for q in report.unanswered_questions
-                if _normalize_label_key(q.get("label", "")) not in answered_keys
-            ]
+        return None
 
     def _inject_answer_by_label(
         self,

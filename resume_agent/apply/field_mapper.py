@@ -1026,9 +1026,9 @@ def map_field(
                     reason=f"Blocked sentinel '{sentinel}' from reusable answer lookup",
                 )
             if isinstance(reusable, str) and reusable.strip():
-                highlight = reusable_source == "llm_draft"
+                highlight = reusable_source in ("Auto", "llm_draft")
                 reason = (
-                    "Mapped from pre-drafted llm_draft answer"
+                    f"Mapped from {reusable_source} answer (review before submit)"
                     if highlight
                     else "Mapped from reusable_answer_lookup"
                 )

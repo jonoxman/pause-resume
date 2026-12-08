@@ -7,6 +7,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 
 from resume_agent.core import config_loader
 from resume_agent.core import db
+from resume_agent.apply import answer_matcher
 from resume_agent.apply.adapters import (
     AshbyAdapter,
     CustomAIAdapter,
@@ -30,7 +31,7 @@ from resume_agent.apply.browser import (
     save_error_screenshot,
     select_option_best_match,
 )
-from resume_agent.apply.field_mapper import FieldSpec, _check_never_auto_fill
+from resume_agent.apply.field_mapper import FieldSpec, _check_never_auto_fill, _is_sentinel
 
 from resume_agent import PROJECT_ROOT
 
@@ -290,17 +291,8 @@ def _save_unanswered_questions(
     unanswered_questions: Sequence[dict[str, Any]],
     db_path: Path | str,
 ) -> None:
-    """Persists newly discovered unanswered custom questions without clobbering prior answers."""
-    for q in unanswered_questions:
-        label = (q.get("label") or "").strip()
-        if label:
-            db.upsert_application_answer(
-                job_db_id,
-                label,
-                None,
-                source="human",
-                db_path=db_path,
-            )
+    """Deprecated no-op: unanswered questions are no longer written to per-job application_answers."""
+    return None
 
 
 def _normalize_question_key(text: str) -> str:
@@ -460,6 +452,7 @@ def _prompt_hitl_action(
     input_fn: Callable[[str], str],
     print_fn: Callable[[str], None],
     profile: Optional[dict[str, Any]] = None,
+    job: Optional[Mapping[str, Any]] = None,
 ) -> bool:
     """
     Runs the interactive HITL disposition prompt for a single job.
@@ -493,53 +486,74 @@ def _prompt_hitl_action(
                 continue
             captured = capture_filled_custom_answers(page, report.unanswered_questions)
             saved_count = 0
+            upsert_pool = getattr(db, "upsert_pool_answer", None)
             for q_label, answer_text in captured.items():
                 cleaned = (answer_text or "").strip() if isinstance(answer_text, str) else ""
-                if q_label and cleaned:
-                    db.upsert_application_answer(
-                        job_db_id,
-                        q_label,
-                        cleaned,
-                        source="human",
-                        db_path=db_path,
-                    )
-                    saved_count += 1
-            print_fn(f"Captured {saved_count} custom answer(s) into application_answers.")
+                if not q_label or not cleaned or _is_sentinel(cleaned):
+                    continue
+                if callable(upsert_pool):
+                    try:
+                        upsert_pool(
+                            q_label,
+                            cleaned,
+                            tag="Human",
+                            db_path=db_path,
+                        )
+                        saved_count += 1
+                    except ValueError as exc:
+                        print_fn(f"[SKIP] {q_label}: {exc}")
+            print_fn(f"Captured {saved_count} custom answer(s) into Answer Pool as Human.")
             continue
 
         if choice == "d":
-            questions = [
+            raw_questions = [
                 str(q.get("label") or "").strip()
                 for q in report.unanswered_questions
                 if str(q.get("label") or "").strip()
             ]
+            questions: list[str] = []
+            seen_q_keys: set[str] = set()
+            for q_text in raw_questions:
+                q_key = _normalize_question_key(q_text)
+                if q_key and q_key not in seen_q_keys:
+                    seen_q_keys.add(q_key)
+                    questions.append(q_text)
             if not questions:
                 print_fn("No unanswered custom questions recorded for this job.")
                 continue
 
             import resume_agent.apply.answer_drafter as answer_drafter
 
-            draft_resp = answer_drafter.draft_for_job(
-                job_db_id,
-                questions=questions,
-                db_path=db_path,
-                profile=profile,
-                apply_config=apply_config,
-            )
-            results = draft_resp.get("results", []) or []
+            job_ctx = dict(job) if isinstance(job, Mapping) else (db.get_job(job_db_id, db_path=db_path) or {})
+            upsert_pool = getattr(db, "upsert_pool_answer", None)
             injectable: list[tuple[str, str]] = []
-            for item in results:
-                q_text = str(item.get("question_text") or "").strip()
-                status = str(item.get("status") or "").strip()
-                ans_text = str(item.get("answer_text") or "").strip()
-                if ans_text:
-                    print_fn(f"[LLM DRAFT - REVIEW BEFORE SUBMIT] ({status}) Q: {q_text}")
-                    print_fn(f"  {ans_text}")
-                    if status != "blocked_never_auto_fill":
-                        injectable.append((q_text, ans_text))
+            for q_text in questions:
+                blocked_term = _check_never_auto_fill(FieldSpec(label=q_text), profile or {})
+                if blocked_term is not None:
+                    print_fn(
+                        f"[DRAFT BLOCKED_NEVER_AUTO_FILL] Q: {q_text} "
+                        f"(Blocked by never_auto_fill: {blocked_term})"
+                    )
+                    continue
+
+                ans_text = answer_drafter.draft_pool_answer(
+                    q_text,
+                    job=job_ctx,
+                    profile=profile,
+                    apply_config=apply_config,
+                )
+                clean_ans = (ans_text or "").strip() if isinstance(ans_text, str) else ""
+                if clean_ans and not _is_sentinel(clean_ans):
+                    if callable(upsert_pool):
+                        try:
+                            upsert_pool(q_text, clean_ans, tag="Auto", db_path=db_path)
+                        except ValueError:
+                            pass
+                    print_fn(f"[LLM DRAFT - REVIEW BEFORE SUBMIT] (Auto) Q: {q_text}")
+                    print_fn(f"  {clean_ans}")
+                    injectable.append((q_text, clean_ans))
                 else:
-                    reason = str(item.get("reason") or status).strip()
-                    print_fn(f"[DRAFT {status.upper()}] Q: {q_text} ({reason})")
+                    print_fn(f"[DRAFT FAILED] Q: {q_text} (Could not generate a valid answer.)")
 
             if injectable and page is not None:
                 try:
@@ -767,11 +781,6 @@ def run_apply_jobs(
             try:
                 for job in batch_jobs:
                     job_db_id = int(job["id"])
-                    reusable_lookup = (
-                        lambda q, jid=job_db_id: db.find_answer_for_job_or_vault(
-                            jid, q, db_path=db_path
-                        )
-                    )
                     company = (job.get("company") or "Unknown").strip()
                     role = (job.get("role") or "Unknown").strip()
                     pdf_path = resolve_pdf_path(job)
@@ -788,6 +797,15 @@ def run_apply_jobs(
                     target_url = resolve_target_url(job_payload)
                     if target_url and not job_payload.get("apply_url"):
                         job_payload["apply_url"] = target_url
+                    reusable_lookup = (
+                        lambda q, jp=job_payload: answer_matcher.resolve_custom_question_answer(
+                            q,
+                            job=jp,
+                            profile=profile,
+                            apply_config=apply_config,
+                            db_path=db_path,
+                        )
+                    )
 
                     adapter_name = resolve_effective_adapter(
                         job_payload,
@@ -856,7 +874,6 @@ def run_apply_jobs(
                             error_message=str(exc),
                         )
 
-                    _save_unanswered_questions(job_db_id, report.unanswered_questions, db_path)
                     staged_entries.append((job_db_id, job_payload, pdf_path, report, page))
 
                 should_quit = False
@@ -877,6 +894,7 @@ def run_apply_jobs(
                         input_fn=input_fn,
                         print_fn=print_fn,
                         profile=profile,
+                        job=job_payload,
                     )
                     if page is not None:
                         try:

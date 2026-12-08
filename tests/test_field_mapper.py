@@ -404,6 +404,38 @@ class TestEEOAndReusableAnswers:
         )
         assert custom_miss.action == "UNANSWERED_CUSTOM"
         assert custom_miss.value is None
+        assert custom_miss.highlight_for_review is False
+
+    def test_reusable_answer_pool_tag_highlighting_and_unmatched_tuple(self) -> None:
+        profile = _sample_profile()
+
+        auto_hit = map_field(
+            FieldSpec(label="Describe a Python system you built."),
+            profile,
+            reusable_answer_lookup=lambda _q: ("Built a distributed queue.", "Auto"),
+        )
+        assert auto_hit.action == "FILL"
+        assert auto_hit.value == "Built a distributed queue."
+        assert auto_hit.highlight_for_review is True
+        assert "Auto" in auto_hit.reason
+
+        human_hit = map_field(
+            FieldSpec(label="Describe a Python system you built."),
+            profile,
+            reusable_answer_lookup=lambda _q: ("Verified human answer.", "Human"),
+        )
+        assert human_hit.action == "FILL"
+        assert human_hit.value == "Verified human answer."
+        assert human_hit.highlight_for_review is False
+
+        unmatched = map_field(
+            FieldSpec(label="Why this company?", required=True),
+            profile,
+            reusable_answer_lookup=lambda _q: (None, None),
+        )
+        assert unmatched.action == "UNANSWERED_CUSTOM"
+        assert unmatched.value is None
+        assert unmatched.highlight_for_review is False
 
 
 class TestProfileExampleAndOptionMatching:

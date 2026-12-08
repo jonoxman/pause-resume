@@ -78,6 +78,10 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         print(f"[ERROR] Configuration error: {exc}", file=sys.stderr)
         return 1
 
+    if not bool((apply_config.get("answer_drafting") or {}).get("enabled", False)):
+        print("Answer drafting is disabled (answer_drafting.enabled=false); skipping.")
+        return 0
+
     if args.job_id is not None:
         job = db.get_job(args.job_id, db_path=db_path)
         if job is None:
