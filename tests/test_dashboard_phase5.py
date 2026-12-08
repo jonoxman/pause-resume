@@ -659,6 +659,8 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
         'id="detail-posting-text"',
         'id="boards-table"',
         'id="boards-add-tbody"',
+        'id="open-answer-pool-btn"',
+        'id="danger-zone-card"',
     ):
         assert dom_id in html
 
@@ -672,7 +674,7 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
         ">Prefer<",
         ">Block<",
         ">Open PDF<",
-        ">Draft<",
+        ">Open Q&amp;A Pool<",
         "+ Add Answer",
         ">Header<",
         ">Template<",
