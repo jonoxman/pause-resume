@@ -83,11 +83,18 @@ jobspy_searches:
     return path
 
 
-def _write_operations(path: Path, tmp_path: Path, *, max_tailor: int = 2) -> Path:
+def _write_operations(
+    path: Path,
+    tmp_path: Path,
+    *,
+    max_tailor: int = 2,
+    answer_drafting_enabled: bool = True,
+) -> Path:
     lock_path = (tmp_path / "pipeline.lock").as_posix()
     digest_dir = (tmp_path / "digests").as_posix()
     backup_dir = (tmp_path / "backups").as_posix()
     log_dir = (tmp_path / "logs").as_posix()
+    enabled_str = "true" if answer_drafting_enabled else "false"
     path.write_text(
         f"""
 pipeline:
@@ -97,6 +104,9 @@ pipeline:
   run_answer_drafting: true
   lockfile_path: "{lock_path}"
   digest_dir: "{digest_dir}"
+
+answer_drafting:
+  enabled: {enabled_str}
 
 lifecycle:
   stale_review_days: 7
@@ -806,17 +816,17 @@ def test_daily_pipeline_step4_respects_answer_drafting_enabled_toggle(tmp_path: 
     csv_path = tmp_path / "batch_summary.csv"
     digest_dir = tmp_path / "digests"
 
-    ops_disabled = tmp_path / "ops_disabled.yaml"
-    ops_disabled.write_text(
-        _write_operations(tmp_path / "ops_base.yaml", tmp_path, max_tailor=0).read_text(encoding="utf-8")
-        + "\nanswer_drafting:\n  enabled: false\n",
-        encoding="utf-8",
+    ops_disabled = _write_operations(
+        tmp_path / "ops_disabled.yaml",
+        tmp_path,
+        max_tailor=0,
+        answer_drafting_enabled=False,
     )
-    ops_enabled = tmp_path / "ops_enabled.yaml"
-    ops_enabled.write_text(
-        _write_operations(tmp_path / "ops_base2.yaml", tmp_path, max_tailor=0).read_text(encoding="utf-8")
-        + "\nanswer_drafting:\n  enabled: true\n",
-        encoding="utf-8",
+    ops_enabled = _write_operations(
+        tmp_path / "ops_enabled.yaml",
+        tmp_path,
+        max_tailor=0,
+        answer_drafting_enabled=True,
     )
 
     jid = _insert_job(

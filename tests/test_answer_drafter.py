@@ -570,7 +570,11 @@ def test_draft_answers_cli_dry_run(tmp_path: Path, capsys):
     db_path = tmp_path / "jobs.db"
     db.init_db(db_path)
     profile_tpl = PROJECT_ROOT / "templates" / "config" / "profile.example.yaml"
-    apply_tpl = PROJECT_ROOT / "templates" / "config" / "settings.example.yaml"
+    apply_cfg = tmp_path / "settings.yaml"
+    apply_cfg.write_text(
+        "safety: {never_auto_submit: true}\nanswer_drafting:\n  enabled: true\n",
+        encoding="utf-8",
+    )
 
     # Empty DB exits 0 cleanly
     rc_empty = draft_answers.main(
@@ -578,7 +582,7 @@ def test_draft_answers_cli_dry_run(tmp_path: Path, capsys):
             "--dry-run",
             "--db-path", str(db_path),
             "--profile-path", str(profile_tpl),
-            "--apply-config-path", str(apply_tpl),
+            "--apply-config-path", str(apply_cfg),
         ]
     )
     assert rc_empty == 0
@@ -594,7 +598,7 @@ def test_draft_answers_cli_dry_run(tmp_path: Path, capsys):
             "--dry-run",
             "--db-path", str(db_path),
             "--profile-path", str(profile_tpl),
-            "--apply-config-path", str(apply_tpl),
+            "--apply-config-path", str(apply_cfg),
         ]
     )
     out = capsys.readouterr().out
@@ -610,7 +614,7 @@ def test_draft_answers_cli_dry_run(tmp_path: Path, capsys):
             "--dry-run",
             "--db-path", str(db_path),
             "--profile-path", str(profile_tpl),
-            "--apply-config-path", str(apply_tpl),
+            "--apply-config-path", str(apply_cfg),
         ]
     )
     assert rc_missing == 1
@@ -623,7 +627,11 @@ def test_drafter_preserves_vault_and_llm_draft_without_force_and_cli_force_redra
     db_path = tmp_path / "jobs.db"
     db.init_db(db_path)
     profile_tpl = PROJECT_ROOT / "templates" / "config" / "profile.example.yaml"
-    apply_tpl = PROJECT_ROOT / "templates" / "config" / "settings.example.yaml"
+    apply_cfg = tmp_path / "settings.yaml"
+    apply_cfg.write_text(
+        "safety: {never_auto_submit: true}\nanswer_drafting:\n  enabled: true\n",
+        encoding="utf-8",
+    )
 
     job_open = _create_job(db_path, url_suffix="open")
     db.update_job_status(job_open, "TAILORED", db_path=db_path)
@@ -662,7 +670,7 @@ def test_drafter_preserves_vault_and_llm_draft_without_force_and_cli_force_redra
             "--dry-run",
             "--db-path", str(db_path),
             "--profile-path", str(profile_tpl),
-            "--apply-config-path", str(apply_tpl),
+            "--apply-config-path", str(apply_cfg),
         ]
     )
     out = capsys.readouterr().out
