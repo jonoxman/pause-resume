@@ -10,10 +10,10 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <h1>Pause-Resume</h1>
+        <button type="button" id="brand-home-btn" class="brand-home-btn" aria-label="Home">Pause-Resume</button>
       </div>
       <nav class="tabs" aria-label="Dashboard sections">
-        <button type="button" class="tab-btn active" data-tab="jobs">Jobs</button>
+        <button type="button" class="tab-btn" data-tab="jobs">Jobs</button>
         <button type="button" class="tab-btn" data-tab="analytics">Analytics</button>
         <button type="button" class="tab-btn" data-tab="vault">Q&amp;A</button>
         <button type="button" class="tab-btn" data-tab="resume-bank">Profile</button>
@@ -84,7 +84,13 @@
       </article>
     </section>
 
-    <section id="tab-jobs" class="tab-panel active">
+    <section id="tab-home" class="tab-panel active">
+      <div class="card">
+        <div id="home-markdown" class="digest-viewer home-markdown"></div>
+      </div>
+    </section>
+
+    <section id="tab-jobs" class="tab-panel">
       <div class="card filter-bar" id="jobs-filter-bar">
         <div class="filter-bar-primary">
           <div class="filter-group filter-group-grow">
@@ -94,7 +100,7 @@
 
           <div class="filter-actions">
             <button type="button" id="refilter-jobs-btn" class="btn btn-secondary">Refilter</button>
-            <button type="button" id="jobs-intake-toggle-btn" class="btn btn-primary"><span class="label-full">+ Add Job URL / Text</span><span class="label-short">+ Add</span></button>
+            <button type="button" id="jobs-intake-toggle-btn" class="btn btn-primary"><span class="label-full">+ Add Job</span><span class="label-short">+ Add</span></button>
             <button type="button" id="jobs-filters-toggle-btn" class="btn btn-secondary filter-drawer-toggle" aria-expanded="false" aria-controls="jobs-filters-panel">Filters</button>
           </div>
         </div>
@@ -197,7 +203,7 @@
             </select>
           </div>
           <div class="action-buttons">
-            <button type="button" id="jobs-intake-submit-btn" class="btn btn-primary btn-sm">Ingest &amp; Prefilter</button>
+            <button type="button" id="jobs-intake-submit-btn" class="btn btn-primary btn-sm">Add &amp; Filter</button>
             <button type="button" id="jobs-intake-cancel-btn" class="btn btn-secondary btn-sm">Cancel</button>
           </div>
           <p id="jobs-intake-status" class="muted mono"></p>
@@ -255,6 +261,11 @@
 
             <div class="detail-links" id="detail-links"></div>
 
+            <details id="detail-posting-section" class="detail-section posting-details">
+              <summary>Job Posting</summary>
+              <div id="detail-posting-text" class="posting-text"></div>
+            </details>
+
             <div class="detail-section" id="detail-fit-reason-wrap">
               <h3>Fit Assessment</h3>
               <p id="detail-fit-reason" class="fit-reason"></p>
@@ -268,9 +279,9 @@
               <div class="action-buttons">
                 <button type="button" class="btn btn-success" data-status-action="SUBMITTED">Submitted</button>
                 <button type="button" class="btn btn-secondary" data-status-action="READY_FOR_REVIEW">Defer</button>
-                <button type="button" class="btn btn-warn" data-status-action="CLOSED_OR_SKIPPED">Closed/Skip</button>
+                <button type="button" class="btn btn-warn" data-status-action="CLOSED_OR_SKIPPED">Skip</button>
                 <button type="button" class="btn btn-danger" data-status-action="FAILED">Failed</button>
-                <button type="button" class="btn btn-primary" id="launch-apply-btn">Launch HITL Apply</button>
+                <button type="button" class="btn btn-primary" id="launch-apply-btn">Apply</button>
               </div>
               <div id="launch-command-box" class="command-box hidden"></div>
             </div>
@@ -310,9 +321,9 @@
                 <textarea id="lifecycle-notes" rows="2" placeholder="Interview notes, recruiter contact, outcome details..."></textarea>
               </div>
               <div class="action-buttons">
-                <button type="button" class="btn btn-primary btn-sm" id="save-lifecycle-btn">Save Outcome</button>
-                <button type="button" class="btn btn-success btn-sm" id="prefer-company-btn">Prefer Company</button>
-                <button type="button" class="btn btn-danger btn-sm" id="block-company-btn">Block Company</button>
+                <button type="button" class="btn btn-primary btn-sm" id="save-lifecycle-btn">Save</button>
+                <button type="button" class="btn btn-success btn-sm" id="prefer-company-btn">Prefer</button>
+                <button type="button" class="btn btn-danger btn-sm" id="block-company-btn">Block</button>
               </div>
             </div>
 
@@ -321,7 +332,7 @@
                 <h3>Tailored Resume PDF</h3>
                 <div class="action-buttons">
                   <button type="button" id="tailor-job-pdf-btn" class="btn btn-primary btn-sm">Generate</button>
-                  <a id="open-pdf-link" class="btn btn-secondary btn-sm hidden" target="_blank" rel="noopener">Open PDF in New Tab</a>
+                  <a id="open-pdf-link" class="btn btn-secondary btn-sm hidden" target="_blank" rel="noopener">Open PDF</a>
                 </div>
               </div>
               <div id="pdf-preview-wrap" class="pdf-preview-wrap hidden">
@@ -333,7 +344,7 @@
             <div class="detail-section" id="detail-answers-section">
               <div class="section-row">
                 <h3>Custom Application Answers</h3>
-                <button type="button" class="btn btn-primary btn-sm" id="draft-answers-btn">Draft Unanswered</button>
+                <button type="button" class="btn btn-primary btn-sm" id="draft-answers-btn">Draft</button>
               </div>
               <div id="answers-list" class="answers-list"></div>
             </div>
@@ -406,7 +417,7 @@
             <span class="muted" id="boards-count-label">0 boards</span>
           </div>
           <div class="table-wrap scrollable-list-box" id="boards-table-wrap">
-            <table>
+            <table id="boards-table">
               <thead>
                 <tr>
                   <th>ID</th>
@@ -422,6 +433,7 @@
                   <th>Action</th>
                 </tr>
               </thead>
+              <tbody id="boards-add-tbody"></tbody>
               <tbody id="boards-tbody">
                 <tr>
                   <td colspan="11" class="empty-cell">Loading boards...</td>
@@ -548,7 +560,7 @@
             <input type="search" id="vault-search" placeholder="Search question or answer text...">
           </div>
           <div class="filter-actions">
-            <button type="button" id="vault-add-toggle-btn" class="btn btn-primary"><span class="label-full">+ Add Reusable Answer</span><span class="label-short">+ Add</span></button>
+            <button type="button" id="vault-add-toggle-btn" class="btn btn-primary"><span class="label-full">+ Add Answer</span><span class="label-short">+ Add</span></button>
             <button type="button" id="vault-filters-toggle-btn" class="btn btn-secondary filter-drawer-toggle" aria-expanded="false" aria-controls="vault-filters-panel">Filters</button>
           </div>
         </div>
@@ -578,7 +590,7 @@
             <textarea id="vault-new-answer" rows="3" placeholder="Enter your crisp, factual reusable answer..."></textarea>
           </div>
           <div class="action-buttons">
-            <button type="button" id="vault-save-new-btn" class="btn btn-primary btn-sm">Save to Vault</button>
+            <button type="button" id="vault-save-new-btn" class="btn btn-primary btn-sm">Save</button>
             <button type="button" id="vault-cancel-new-btn" class="btn btn-secondary btn-sm">Cancel</button>
           </div>
         </div>
@@ -598,13 +610,13 @@
     <section id="tab-resume-bank" class="tab-panel">
       <div class="card rb-toolbar">
         <div class="rb-subtabs" role="tablist" aria-label="Resume Bank sections">
-          <button type="button" class="rb-subtab-btn active" data-rb-subtab="header">Header &amp; Limits</button>
+          <button type="button" class="rb-subtab-btn active" data-rb-subtab="header">Header</button>
           <button type="button" class="rb-subtab-btn" data-rb-subtab="experience">Experience</button>
           <button type="button" class="rb-subtab-btn" data-rb-subtab="education">Education</button>
           <button type="button" class="rb-subtab-btn" data-rb-subtab="skills">Skills</button>
           <button type="button" class="rb-subtab-btn" data-rb-subtab="projects">Projects</button>
-          <button type="button" class="rb-subtab-btn" data-rb-subtab="template">Template &amp; .tex Import</button>
-          <button type="button" class="rb-subtab-btn" data-rb-subtab="app-profile">Application Profile</button>
+          <button type="button" class="rb-subtab-btn" data-rb-subtab="template">Template</button>
+          <button type="button" class="rb-subtab-btn" data-rb-subtab="app-profile">App Profile</button>
         </div>
       </div>
 
@@ -623,8 +635,8 @@
             <div class="card-header rb-sticky-header">
               <h2>Header, Section Order &amp; Selection Limits</h2>
               <div class="action-buttons">
-                <button type="button" id="rb-preview-unsaved-bank-btn" class="btn btn-secondary btn-sm">Preview Unsaved</button>
-                <button type="button" id="rb-save-bank-btn" class="btn btn-primary btn-sm">Save Header &amp; Limits</button>
+                <button type="button" id="rb-preview-unsaved-bank-btn" class="btn btn-secondary btn-sm">Preview</button>
+                <button type="button" id="rb-save-bank-btn" class="btn btn-primary btn-sm">Save</button>
               </div>
             </div>
             <div class="rb-panel-body">
@@ -636,7 +648,7 @@
               <div class="rb-subsection">
                 <div class="section-row">
                   <h3>Contact Items</h3>
-                  <button type="button" id="rb-add-contact-btn" class="btn btn-secondary btn-sm">+ Add Contact</button>
+                  <button type="button" id="rb-add-contact-btn" class="btn btn-secondary btn-sm">+ Contact</button>
                 </div>
                 <div id="rb-contact-items-list" class="rb-stack"></div>
               </div>
@@ -644,7 +656,7 @@
               <div class="rb-subsection">
                 <div class="section-row">
                   <h3>Header Links</h3>
-                  <button type="button" id="rb-add-link-btn" class="btn btn-secondary btn-sm">+ Add Link</button>
+                  <button type="button" id="rb-add-link-btn" class="btn btn-secondary btn-sm">+ Link</button>
                 </div>
                 <div id="rb-links-list" class="rb-stack"></div>
               </div>
@@ -690,9 +702,9 @@
             <div class="card-header rb-sticky-header">
               <h2>Experience Roles &amp; Bullets</h2>
               <div class="action-buttons">
-                <button type="button" id="rb-add-exp-btn" class="btn btn-secondary btn-sm">+ Add Role</button>
-                <button type="button" id="rb-preview-unsaved-exp-btn" class="btn btn-secondary btn-sm">Preview Unsaved</button>
-                <button type="button" id="rb-save-exp-btn" class="btn btn-primary btn-sm">Save Experience</button>
+                <button type="button" id="rb-add-exp-btn" class="btn btn-secondary btn-sm">+ Role</button>
+                <button type="button" id="rb-preview-unsaved-exp-btn" class="btn btn-secondary btn-sm">Preview</button>
+                <button type="button" id="rb-save-exp-btn" class="btn btn-primary btn-sm">Save</button>
               </div>
             </div>
             <div class="rb-panel-body">
@@ -704,9 +716,9 @@
             <div class="card-header rb-sticky-header">
               <h2>Education, Notes &amp; Coursework</h2>
               <div class="action-buttons">
-                <button type="button" id="rb-add-edu-btn" class="btn btn-secondary btn-sm">+ Add Education</button>
-                <button type="button" id="rb-preview-unsaved-edu-btn" class="btn btn-secondary btn-sm">Preview Unsaved</button>
-                <button type="button" id="rb-save-edu-btn" class="btn btn-primary btn-sm">Save Education</button>
+                <button type="button" id="rb-add-edu-btn" class="btn btn-secondary btn-sm">+ Education</button>
+                <button type="button" id="rb-preview-unsaved-edu-btn" class="btn btn-secondary btn-sm">Preview</button>
+                <button type="button" id="rb-save-edu-btn" class="btn btn-primary btn-sm">Save</button>
               </div>
             </div>
             <div class="rb-panel-body">
@@ -718,8 +730,8 @@
             <div class="card-header rb-sticky-header">
               <h2>Skills, Categories &amp; Anti-Stuffing Tiers</h2>
               <div class="action-buttons">
-                <button type="button" id="rb-preview-unsaved-skills-btn" class="btn btn-secondary btn-sm">Preview Unsaved</button>
-                <button type="button" id="rb-save-skills-btn" class="btn btn-primary btn-sm">Save Skills</button>
+                <button type="button" id="rb-preview-unsaved-skills-btn" class="btn btn-secondary btn-sm">Preview</button>
+                <button type="button" id="rb-save-skills-btn" class="btn btn-primary btn-sm">Save</button>
               </div>
             </div>
             <div class="rb-panel-body">
@@ -739,7 +751,7 @@
               <div class="rb-subsection">
                 <div class="section-row">
                   <h3>Categories</h3>
-                  <button type="button" id="rb-add-cat-btn" class="btn btn-secondary btn-sm">+ Add Category</button>
+                  <button type="button" id="rb-add-cat-btn" class="btn btn-secondary btn-sm">+ Category</button>
                 </div>
                 <div id="rb-skill-categories-list" class="rb-stack"></div>
               </div>
@@ -747,7 +759,7 @@
               <div class="rb-subsection">
                 <div class="section-row">
                   <h3>Skills</h3>
-                  <button type="button" id="rb-add-skill-btn" class="btn btn-secondary btn-sm">+ Add Skill</button>
+                  <button type="button" id="rb-add-skill-btn" class="btn btn-secondary btn-sm">+ Skill</button>
                 </div>
                 <div id="rb-skills-list" class="rb-stack"></div>
               </div>
@@ -757,7 +769,7 @@
           <div id="rb-panel-projects" class="card rb-subpanel">
             <div class="card-header rb-sticky-header">
               <h2>Projects (projects/*.yaml)</h2>
-              <button type="button" id="rb-new-project-btn" class="btn btn-secondary btn-sm">+ New Project</button>
+              <button type="button" id="rb-new-project-btn" class="btn btn-secondary btn-sm">+ Project</button>
             </div>
             <div class="rb-panel-body rb-projects-layout">
               <aside id="rb-projects-sidebar" class="rb-projects-sidebar"></aside>
@@ -775,9 +787,9 @@
                   <span id="rb-template-badge" class="badge badge-neutral">Default template</span>
                 </div>
                 <div class="action-buttons">
-                  <button type="button" id="rb-preview-unsaved-tpl-btn" class="btn btn-secondary btn-sm">Preview Unsaved Template</button>
-                  <button type="button" id="rb-reset-template-btn" class="btn btn-warn btn-sm">Reset to Default Template</button>
-                  <button type="button" id="rb-save-template-btn" class="btn btn-primary btn-sm">Save Template</button>
+                  <button type="button" id="rb-preview-unsaved-tpl-btn" class="btn btn-secondary btn-sm">Preview</button>
+                  <button type="button" id="rb-reset-template-btn" class="btn btn-warn btn-sm">Reset</button>
+                  <button type="button" id="rb-save-template-btn" class="btn btn-primary btn-sm">Save</button>
                 </div>
               </div>
               <div class="rb-panel-body">
@@ -849,9 +861,9 @@
             <div class="ops-card-body">
               <p class="muted">Trigger the daily pipeline, run stale-link/ghosting maintenance, or create an atomic SQLite backup into <span class="mono">data/backups/</span>.</p>
               <div class="action-buttons">
-                <button type="button" id="run-daily-btn" class="btn btn-primary">Run Daily Pipeline</button>
-                <button type="button" id="run-maintenance-btn" class="btn btn-secondary">Run Maintenance</button>
-                <button type="button" id="run-backup-btn" class="btn btn-secondary">Run SQLite Backup Now</button>
+                <button type="button" id="run-daily-btn" class="btn btn-primary">Run Pipeline</button>
+                <button type="button" id="run-maintenance-btn" class="btn btn-secondary">Maintenance</button>
+                <button type="button" id="run-backup-btn" class="btn btn-secondary">Backup DB</button>
               </div>
               <p id="ops-action-status-msg" class="muted mono"></p>
               <p id="backup-status-msg" class="muted mono"></p>
