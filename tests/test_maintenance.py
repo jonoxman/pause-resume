@@ -360,7 +360,9 @@ def test_load_closed_phrases_none_resolves_default_apply_path(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    missing_settings = tmp_path / "missing_settings.yaml"
     missing_apply = tmp_path / "missing_apply.yaml"
+    monkeypatch.setattr(maintenance.config_loader, "get_default_settings_path", lambda: missing_settings)
     monkeypatch.setattr(maintenance.config_loader, "get_default_apply_path", lambda: missing_apply)
     phrases_default = maintenance._load_closed_phrases(None)
     assert phrases_default == [p.lower() for p in maintenance._DEFAULT_CLOSED_PHRASES]
