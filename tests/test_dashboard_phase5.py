@@ -1047,3 +1047,131 @@ def test_phase5_jobs_intake_and_ops_triggers(tmp_path: Path, monkeypatch: pytest
     assert maint_body["links_closed"] == 2
     assert maint_body["ghosted_count"] == 1
     assert maint_body["backup_file"] == "jobs_test.db"
+
+
+def test_phase5_responsive_shell_progressive_overflow_and_bounds(tmp_path: Path):
+    from patchright.sync_api import sync_playwright
+
+    fx = _seed_phase5_fixture(tmp_path)
+    client = _make_client(fx, tmp_path)
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            page = browser.new_page()
+
+            def handle_route(route):
+                req = route.request
+                from urllib.parse import urlsplit
+
+                parsed = urlsplit(req.url)
+                path_qs = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+                resp = client.request(
+                    req.method,
+                    path_qs,
+                    content=req.post_data_buffer,
+                    headers={"content-type": req.headers.get("content-type", "application/json")},
+                )
+                if parsed.path == "/api/home" and resp.status_code == 404:
+                    import json as _json
+
+                    route.fulfill(
+                        status=200,
+                        headers={"content-type": "application/json"},
+                        body=_json.dumps({"content": "# Home\n\nReady."}),
+                    )
+                    return
+                route.fulfill(
+                    status=resp.status_code,
+                    headers=dict(resp.headers),
+                    body=resp.content,
+                )
+
+            page.route("http://127.0.0.1:8765/**", handle_route)
+            page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
+
+            # Verify all filter-drawer toggles are labeled "More"
+            for btn_id in ("jobs-filters-toggle-btn", "boards-filters-toggle-btn", "vault-filters-toggle-btn"):
+                label = page.locator(f"#{btn_id}").evaluate("el => el.textContent.trim()")
+                assert label == "More", f"Expected {btn_id} label to be 'More', got {label!r}"
+
+            def assert_bounds_and_no_hscroll(tab_name: str):
+                if tab_name == "home":
+                    page.click("#brand-home-btn")
+                else:
+                    btn = page.locator(f'.tab-btn[data-tab="{tab_name}"]')
+                    if not btn.is_visible():
+                        more_btn = page.locator(".topbar .overflow-more-btn")
+                        if more_btn.is_visible():
+                            more_btn.click()
+                            page.wait_for_timeout(40)
+                    btn.click()
+                page.wait_for_selector(f"#tab-{tab_name}.active")
+                page.wait_for_timeout(120)
+                no_hscroll = page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")
+                assert no_hscroll is True, f"Horizontal overflow on tab={tab_name}"
+                escaped = page.evaluate(
+                    """() => {
+                        const bad = [];
+                        document.querySelectorAll('.tab-panel.active .filter-bar, .topbar .tabs').forEach(parent => {
+                            const pr = parent.getBoundingClientRect();
+                            if (pr.width <= 0) return;
+                            const children = parent.querySelectorAll('input, select, button, .filter-group');
+                            for (const ch of children) {
+                                const cr = ch.getBoundingClientRect();
+                                if (cr.width <= 0 || cr.height <= 0) continue;
+                                if (cr.left < pr.left - 1 || cr.right > pr.right + 1) {
+                                    bad.push({ id: ch.id || ch.className, cl: cr.left, cr: cr.right, pl: pr.left, pr: pr.right });
+                                }
+                            }
+                        });
+                        return bad;
+                    }"""
+                )
+                assert escaped == [], f"Escaped controls on tab={tab_name}: {escaped}"
+
+            for width in (1440, 900, 600, 420, 360):
+                page.set_viewport_size({"width": width, "height": 820})
+                page.wait_for_timeout(120)
+
+                # Jobs tab checks
+                assert_bounds_and_no_hscroll("jobs")
+                search_w = page.locator("#filter-search").evaluate("el => el.getBoundingClientRect().width")
+                assert search_w <= 230, f"Jobs search width {search_w} > 230 at {width}px"
+
+                jobs_more_visible = page.locator("#jobs-filters-toggle-btn").is_visible()
+                if width == 1440:
+                    assert jobs_more_visible is False, "Jobs More button should be hidden at 1440px"
+                    assert page.locator("#filter-status").is_visible() is True
+                    assert page.locator("#clear-filters-btn").is_visible() is True
+                elif width == 900:
+                    assert jobs_more_visible is True, "Jobs More button should be visible at 900px"
+                    # Progressive hiding keeps partial controls visible in primary row
+                    visible_in_primary = page.locator("#jobs-filter-bar .filter-bar-primary .filter-group").count()
+                    assert visible_in_primary >= 2, f"Expected >=2 filter groups in primary at 900px, got {visible_in_primary}"
+                    assert page.locator("#jobs-filters-panel").evaluate("el => el.children.length") >= 1
+                else:
+                    assert jobs_more_visible is True, f"Jobs More button should be visible at {width}px"
+                    # Expanding More drawer stays within card bounds
+                    page.click("#jobs-filters-toggle-btn")
+                    page.wait_for_timeout(40)
+                    assert page.locator("#jobs-filters-panel.expanded").count() == 1
+                    assert_bounds_and_no_hscroll("jobs")
+                    page.click("#jobs-filters-toggle-btn")
+                    page.wait_for_timeout(40)
+
+                # Q&A (Vault) tab checks
+                assert_bounds_and_no_hscroll("vault")
+                vault_search_w = page.locator("#vault-search").evaluate("el => el.getBoundingClientRect().width")
+                assert vault_search_w <= 230, f"Vault search width {vault_search_w} > 230 at {width}px"
+                vault_more_visible = page.locator("#vault-filters-toggle-btn").is_visible()
+                vault_collapsed = page.locator("#vault-filter-bar.filter-bar-collapsed").count() == 1
+                assert vault_more_visible is vault_collapsed, f"Vault More visibility mismatch at {width}px"
+                if width in (1440, 900):
+                    assert vault_more_visible is False, f"Vault More button should be hidden at {width}px"
+
+                # Other tabs
+                for extra_tab in ("boards", "ops", "home", "analytics", "resume-bank", "filters"):
+                    assert_bounds_and_no_hscroll(extra_tab)
+        finally:
+            browser.close()

@@ -3610,20 +3610,83 @@
     let evaluating = false;
 
     if (mode === "filter-bar") {
+      const primary = containerEl.querySelector(".filter-bar-primary") || containerEl;
       const secondary = containerEl.querySelector(".filter-bar-secondary");
       const toggleBtn = containerEl.querySelector(".filter-drawer-toggle");
+      const primaryActionsWrap = primary.querySelector(".filter-actions");
+
+      const secondaryItems = secondary ? Array.from(secondary.children) : [];
+      const primaryActionItems = primaryActionsWrap
+        ? Array.from(primaryActionsWrap.children).filter((ch) => ch !== toggleBtn)
+        : [];
+
+      const restoreAllToPrimary = () => {
+        const anchor = primaryActionsWrap || toggleBtn || null;
+        for (const item of secondaryItems) {
+          if (anchor && anchor.parentElement === primary) {
+            primary.insertBefore(item, anchor);
+          } else {
+            primary.appendChild(item);
+          }
+        }
+        for (const item of primaryActionItems) {
+          if (primaryActionsWrap) {
+            if (toggleBtn && toggleBtn.parentElement === primaryActionsWrap) {
+              primaryActionsWrap.insertBefore(item, toggleBtn);
+            } else {
+              primaryActionsWrap.appendChild(item);
+            }
+          } else if (toggleBtn && toggleBtn.parentElement === primary) {
+            primary.insertBefore(item, toggleBtn);
+          } else {
+            primary.appendChild(item);
+          }
+        }
+      };
+
+      const isOverflowing = () =>
+        primary.scrollWidth > primary.clientWidth + 1 ||
+        containerEl.scrollWidth > containerEl.clientWidth + 1;
+
+      let lastWidth = 0;
 
       const evaluateFilterBar = () => {
-        if (evaluating || containerEl.clientWidth <= 0) return;
+        const width = containerEl.clientWidth;
+        if (evaluating || width <= 0) return;
         evaluating = true;
+        lastWidth = width;
         try {
+          const wasExpanded = secondary ? secondary.classList.contains("expanded") : false;
+          restoreAllToPrimary();
           containerEl.classList.remove("filter-bar-collapsed");
-          const overflows = containerEl.scrollWidth > containerEl.clientWidth + 1;
-          if (overflows) {
-            containerEl.classList.add("filter-bar-collapsed");
-          } else {
-            if (secondary) secondary.classList.remove("expanded");
-            if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
+          if (secondary) secondary.classList.remove("expanded");
+          if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
+
+          if (!isOverflowing()) {
+            return;
+          }
+
+          containerEl.classList.add("filter-bar-collapsed");
+
+          // Pass 1: move secondary controls from right to left first
+          if (secondary) {
+            for (let i = secondaryItems.length - 1; i >= 0; i--) {
+              if (!isOverflowing()) break;
+              secondary.insertBefore(secondaryItems[i], secondary.firstChild);
+            }
+            // Pass 2: only move primary action buttons if ultra-narrow
+            if (isOverflowing()) {
+              for (let i = primaryActionItems.length - 1; i >= 0; i--) {
+                if (!isOverflowing()) break;
+                secondary.appendChild(primaryActionItems[i]);
+              }
+            }
+            if (!secondary.children.length) {
+              containerEl.classList.remove("filter-bar-collapsed");
+            } else if (wasExpanded) {
+              secondary.classList.add("expanded");
+              if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
+            }
           }
         } finally {
           evaluating = false;
@@ -3633,6 +3696,7 @@
       responsiveEvaluators.push(evaluateFilterBar);
       if (typeof window.ResizeObserver === "function") {
         const ro = new window.ResizeObserver(() => {
+          if (containerEl.clientWidth === lastWidth) return;
           window.requestAnimationFrame(evaluateFilterBar);
         });
         ro.observe(containerEl);
@@ -3680,11 +3744,31 @@
       moreBtn.setAttribute("aria-expanded", "false");
     };
 
+    const clampDrawerBounds = () => {
+      drawer.style.left = "";
+      drawer.style.right = "";
+      const rect = drawer.getBoundingClientRect();
+      const boundEl = containerEl.closest(".card") || document.documentElement;
+      const boundRect = boundEl.getBoundingClientRect();
+      const minLeft = Math.max(8, boundRect.left + 8);
+      const maxRight = Math.min(window.innerWidth - 8, boundRect.right - 8);
+      if (rect.left < minLeft) {
+        drawer.style.right = "auto";
+        drawer.style.left = `${minLeft - moreWrap.getBoundingClientRect().left}px`;
+      } else if (rect.right > maxRight) {
+        drawer.style.left = "auto";
+        drawer.style.right = `${moreWrap.getBoundingClientRect().right - maxRight}px`;
+      }
+    };
+
     moreBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       const willOpen = drawer.classList.contains("hidden");
       drawer.classList.toggle("hidden", !willOpen);
       moreBtn.setAttribute("aria-expanded", String(willOpen));
+      if (willOpen) {
+        clampDrawerBounds();
+      }
     });
 
     document.addEventListener("click", (e) => {
@@ -3720,16 +3804,16 @@
         const overflowed = [];
         // First pass: move non-active items from right to left
         for (let i = items.length - 1; i >= 0; i--) {
-          if (containerEl.scrollWidth <= containerEl.clientWidth + 1) break;
+          if (containerEl.scrollWidth <= containerEl.clientWidth) break;
           const item = items[i];
           if (item.classList.contains("active")) continue;
           overflowed.unshift(item);
           drawer.insertBefore(item, drawer.firstChild);
         }
         // Second pass: if even active item + More overflows, move it too
-        if (containerEl.scrollWidth > containerEl.clientWidth + 1) {
+        if (containerEl.scrollWidth > containerEl.clientWidth) {
           for (let i = items.length - 1; i >= 0; i--) {
-            if (containerEl.scrollWidth <= containerEl.clientWidth + 1) break;
+            if (containerEl.scrollWidth <= containerEl.clientWidth) break;
             const item = items[i];
             if (item.parentElement === drawer) continue;
             overflowed.unshift(item);
