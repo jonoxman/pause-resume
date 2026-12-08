@@ -115,6 +115,9 @@ def test_settings_defaults_validation_and_legacy_fallback(tmp_path: Path, monkey
     assert defaults["pipeline"]["max_tailor_per_run"] == 5
     assert defaults["pipeline"]["tailor_batch_size"] == 3
     assert defaults["answer_drafting"]["cli_command"] == "agy"
+    assert defaults["answer_drafting"]["enabled"] is False
+    assert defaults["answer_drafting"]["auto_draft_on_apply"] is False
+    assert tpl["answer_drafting"]["enabled"] is False
 
     zero_cap = config_loader.validate_settings_data({"pipeline": {"max_tailor_per_run": 0}})
     assert zero_cap["pipeline"]["max_tailor_per_run"] == 0

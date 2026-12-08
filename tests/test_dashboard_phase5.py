@@ -328,38 +328,29 @@ def test_phase5_answer_vault_crud(tmp_path: Path):
     fx = _seed_phase5_fixture(tmp_path)
     client = _make_client(fx, tmp_path)
 
-    # Seed job-linked human answer and sentinel unanswered row
-    db.upsert_application_answer(
-        fx["job1_id"],
+    # Seed an Auto entry and a Human entry directly in the centralized answer_pool
+    auto_row = db.upsert_pool_answer(
         "Why Acme Corp?",
         "Acme builds developer tools I use daily.",
-        source="human",
-        db_path=fx["db_path"],
-    )
-    db.upsert_application_answer(
-        fx["job1_id"],
-        "Unanswered sentinel",
-        "FILL_ME",
-        source="human",
+        tag="Auto",
         db_path=fx["db_path"],
     )
 
-    # Create standalone reusable answer
+    # Create standalone Human answer via /api/answer-vault alias
     r_create = client.post(
         "/api/answer-vault",
         json={
             "question_text": "What is your work authorization status?",
             "answer_text": "Authorized to work in Canada and the US.",
-            "source": "human",
+            "tag": "Human",
         },
     )
     assert r_create.status_code == 200
     created = r_create.json()
-    assert created["job_db_id"] is None
-    assert created["source"] == "human"
+    assert created["tag"] == "Human"
     vault_id = created["id"]
 
-    # Reject empty / sentinel on create
+    # Reject empty / sentinel / invalid tag on create
     assert client.post(
         "/api/answer-vault",
         json={"question_text": "Empty ans", "answer_text": "   "},
@@ -368,35 +359,55 @@ def test_phase5_answer_vault_crud(tmp_path: Path):
         "/api/answer-vault",
         json={"question_text": "Sentinel ans", "answer_text": "FILL_ME"},
     ).status_code == 422
+    assert client.post(
+        "/api/answer-pool",
+        json={"question_text": "Invalid tag", "answer_text": "Valid", "tag": "llm_draft"},
+    ).status_code == 422
 
-    # List & search via ?q= and ?search=
+    # List, counts & search via ?q=, ?search=, and ?tag=
     r_list = client.get("/api/answer-vault")
     assert r_list.status_code == 200
-    assert r_list.json()["total"] == 2  # excludes FILL_ME
+    assert r_list.json()["total"] == 2
+    assert r_list.json()["counts"] == {"total": 2, "human": 1, "auto": 1}
 
     r_q = client.get("/api/answer-vault?q=authorization")
     assert r_q.status_code == 200
     assert r_q.json()["total"] == 1
     assert r_q.json()["items"][0]["id"] == vault_id
 
-    r_search = client.get("/api/answer-vault?search=Acme")
+    r_search = client.get("/api/answer-pool?search=Acme")
     assert r_search.status_code == 200
     assert r_search.json()["total"] == 1
-    assert r_search.json()["items"][0]["company"] == "Acme Corp"
+    assert r_search.json()["items"][0]["id"] == auto_row["id"]
 
-    # Update answer_text and question_text via PUT
+    r_tag = client.get("/api/answer-pool?tag=Auto")
+    assert r_tag.status_code == 200
+    assert r_tag.json()["total"] == 1
+    assert r_tag.json()["items"][0]["tag"] == "Auto"
+    assert client.get("/api/answer-pool?tag=Other").status_code == 422
+
+    # Update answer_text and question_text via PUT (also promotes Auto -> Human)
     r_put = client.put(
-        f"/api/answer-vault/{vault_id}",
+        f"/api/answer-vault/{auto_row['id']}",
         json={
-            "question_text": "Are you authorized to work without sponsorship?",
-            "answer_text": "Yes, fully authorized in Canada.",
+            "question_text": "Why do you want to work at Acme Corp?",
+            "answer_text": "Yes, I build tools with Acme every day.",
         },
     )
     assert r_put.status_code == 200
     updated = r_put.json()
-    assert updated["question_text"] == "Are you authorized to work without sponsorship?"
-    assert updated["answer_text"] == "Yes, fully authorized in Canada."
-    assert updated["source"] == "human"
+    assert updated["question_text"] == "Why do you want to work at Acme Corp?"
+    assert updated["answer_text"] == "Yes, I build tools with Acme every day."
+    assert updated["tag"] == "Human"
+
+    # Duplicate normalized question collision -> 422
+    assert client.put(
+        f"/api/answer-vault/{vault_id}",
+        json={
+            "question_text": "  why do you want to work at acme corp? * ",
+            "answer_text": "Duplicate collision",
+        },
+    ).status_code == 422
 
     # Reject empty / sentinel / missing on PUT
     assert client.put(
