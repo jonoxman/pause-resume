@@ -489,6 +489,11 @@ def _validate_ats_board(entry: Any, path_label: str) -> dict[str, Any]:
     else:
         board["enabled"] = True
 
+    if "pinned" in board:
+        _require_bool(board["pinned"], f"{path_label}.pinned")
+    else:
+        board["pinned"] = True
+
     if "region" in board:
         region = _require_str(board["region"], f"{path_label}.region")
         if region not in ALLOWED_BOARD_REGIONS:

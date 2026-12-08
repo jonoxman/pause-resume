@@ -855,7 +855,7 @@ def test_dashboard_sources_and_unified_boards_endpoints(tmp_path: Path, monkeypa
     bad_env["api_aggregators"]["adzuna_app_id_env"] = "BAD-ENV-NAME!"
     assert client.put("/api/sources", json=bad_env).status_code == 422
 
-    # Create a new manual board via POST /api/boards
+    # Create a new manual board via POST /api/boards (default pinned=True)
     r_create = client.post(
         "/api/boards",
         json={"company": "NewBoard Co", "ats": "greenhouse", "slug": "newboardco", "region": "global", "enabled": True},
@@ -864,6 +864,23 @@ def test_dashboard_sources_and_unified_boards_endpoints(tmp_path: Path, monkeypa
     created_board = r_create.json()
     assert created_board["slug"] == "newboardco"
     assert created_board["source"] == "manual"
+    assert created_board["pinned"] == 1
+
+    # Create an unpinned manual board via POST /api/boards (pinned=False)
+    r_unpinned = client.post(
+        "/api/boards",
+        json={"company": "Unpinned Co", "ats": "lever", "slug": "unpinnedco", "region": "global", "enabled": True, "pinned": False},
+    )
+    assert r_unpinned.status_code == 200
+    unpinned_board = r_unpinned.json()
+    assert unpinned_board["slug"] == "unpinnedco"
+    assert unpinned_board["source"] == "manual"
+    assert unpinned_board["pinned"] == 0
+
+    saved_after_create = config_loader.load_sources(sources_path)
+    pinned_map = {b["slug"]: b.get("pinned") for b in saved_after_create["ats_boards"]}
+    assert pinned_map["newboardco"] is True
+    assert pinned_map["unpinnedco"] is False
 
     # Toggle manual board -> updates both SQLite and sources.yaml
     r_tog = client.post(f"/api/boards/{created_board['id']}/toggle", json={"enabled": False})

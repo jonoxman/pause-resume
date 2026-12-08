@@ -2000,10 +2000,11 @@ def sync_manual_boards(
     db_path: Path | str = DEFAULT_DB_PATH,
 ) -> dict[str, int]:
     """
-    Upserts YAML manual board dicts into ats_boards with source='manual' and pinned=1.
+    Upserts YAML manual board dicts into ats_boards with source='manual' and
+    pinned derived from entry.get('pinned', True) (1 or 0).
     Previously pinned rows absent from `boards` are kept in history with pinned=0.
     """
-    normalized_entries: dict[tuple[str, str, str], tuple[str, int]] = {}
+    normalized_entries: dict[tuple[str, str, str], tuple[str, int, int]] = {}
     for entry in boards:
         raw_ats = entry.get("ats") if entry.get("ats") is not None else entry.get("ats_type")
         ats_type = _normalize_board_ats(raw_ats)
@@ -2011,7 +2012,8 @@ def sync_manual_boards(
         region = _normalize_board_region(entry.get("region"))
         company = str(entry.get("company") or "").strip() or slug
         enabled = 1 if entry.get("enabled", True) else 0
-        normalized_entries[(ats_type, slug, region)] = (company, enabled)
+        pinned = 1 if entry.get("pinned", True) else 0
+        normalized_entries[(ats_type, slug, region)] = (company, enabled, pinned)
 
     init_db(db_path)
     now = utc_now_iso()
@@ -2022,7 +2024,7 @@ def sync_manual_boards(
     conn = get_connection(db_path)
     try:
         with conn:
-            for (ats_type, slug, region), (company, enabled) in normalized_entries.items():
+            for (ats_type, slug, region), (company, enabled, pinned) in normalized_entries.items():
                 existing = conn.execute(
                     "SELECT id, user_disabled FROM ats_boards WHERE ats_type = ? AND slug = ? AND region = ?",
                     (ats_type, slug, region),
@@ -2033,9 +2035,9 @@ def sync_manual_boards(
                         INSERT INTO ats_boards (
                             ats_type, slug, region, company, source,
                             enabled, pinned, consecutive_errors, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, 'manual', ?, 1, 0, ?, ?)
+                        ) VALUES (?, ?, ?, ?, 'manual', ?, ?, 0, ?, ?)
                         """,
-                        (ats_type, slug, region, company, enabled, now, now),
+                        (ats_type, slug, region, company, enabled, pinned, now, now),
                     )
                     inserted += 1
                 else:
@@ -2050,11 +2052,11 @@ def sync_manual_boards(
                            SET company = ?,
                                source = 'manual',
                                enabled = ?,
-                               pinned = 1,
+                               pinned = ?,
                                updated_at = ?
                          WHERE id = ?
                         """,
-                        (company, effective_enabled, now, int(existing["id"])),
+                        (company, effective_enabled, pinned, now, int(existing["id"])),
                     )
                     updated += 1
 
