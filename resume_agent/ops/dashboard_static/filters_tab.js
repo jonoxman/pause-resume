@@ -26,9 +26,6 @@
   }
 
   function el(tag, attrs, ...children) {
-    if (typeof PR.el === "function") {
-      return PR.el(tag, attrs, ...children);
-    }
     const node = document.createElement(tag);
     if (attrs) {
       for (const [k, v] of Object.entries(attrs)) {
@@ -388,42 +385,44 @@
       )
     );
 
+    const toolbarActionsEl = el(
+      "div",
+      { style: "display:flex;flex-wrap:wrap;align-items:center;gap:8px;" },
+      el("label", { textContent: "Preset:", style: "font-weight:600;" }),
+      presetSelect,
+      isActive
+        ? el("span", { className: "badge badge-success", textContent: "Active" })
+        : el("button", {
+            type: "button",
+            className: "btn btn-secondary",
+            textContent: "Set Active",
+            onClick: () => {
+              state.activeProfile = state.selectedProfile;
+              render();
+            },
+          }),
+      el("button", {
+        type: "button",
+        className: "btn btn-secondary",
+        textContent: "+ New",
+        onClick: handleNewPreset,
+      }),
+      el("button", {
+        type: "button",
+        className: "btn btn-secondary",
+        textContent: "Delete",
+        disabled: presetNames.length <= 1,
+        onClick: handleDeletePreset,
+      })
+    );
+
     const toolbar = el(
       "div",
       { className: "rb-sticky-header" },
       el(
         "div",
         { className: "rb-toolbar", style: "display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;" },
-        el(
-          "div",
-          { style: "display:flex;flex-wrap:wrap;align-items:center;gap:8px;" },
-          el("label", { textContent: "Preset:", style: "font-weight:600;" }),
-          presetSelect,
-          isActive
-            ? el("span", { className: "badge badge-success", textContent: "Active" })
-            : el("button", {
-                type: "button",
-                className: "btn btn-secondary",
-                textContent: "Set Active",
-                onClick: () => {
-                  state.activeProfile = state.selectedProfile;
-                  render();
-                },
-              }),
-          el("button", {
-            type: "button",
-            className: "btn btn-secondary",
-            textContent: "+ New Preset",
-            onClick: handleNewPreset,
-          }),
-          el("button", {
-            type: "button",
-            className: "btn btn-secondary",
-            textContent: "Delete Preset",
-            disabled: presetNames.length <= 1,
-            onClick: handleDeletePreset,
-          })
-        ),
+        toolbarActionsEl,
         el(
           "div",
           { style: "display:flex;align-items:center;gap:10px;" },
@@ -435,7 +434,7 @@
           el("button", {
             type: "button",
             className: "btn btn-primary",
-            textContent: state.saving ? "Saving..." : "Save Filters",
+            textContent: state.saving ? "Saving..." : "Save",
             disabled: state.saving || !preset,
             onClick: handleSave,
           })
@@ -610,15 +609,16 @@
     );
 
     container.appendChild(el("div", { className: "card" }, toolbar, body));
+    window.PauseResume?.bindResponsiveRow?.(toolbarActionsEl, { mode: "priority-nav" });
   }
 
-  document.addEventListener("pause-resume:tab", (e) => {
+  window.addEventListener("pause-resume:tab", (e) => {
     if (e && e.detail && e.detail.tab === "filters") {
       loadFilters(false);
     }
   });
 
-  document.addEventListener("pause-resume:refresh", () => {
+  window.addEventListener("pause-resume:refresh", () => {
     const container = getContainer();
     if (container && container.classList.contains("active")) {
       loadFilters(true);

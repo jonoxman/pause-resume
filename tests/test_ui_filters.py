@@ -85,11 +85,21 @@ def test_filters_tab_js_served_and_valid(tmp_path: Path, monkeypatch) -> None:
         "min_resume_match_score",
         "min_llm_fit_score",
         "custom_llm_notes",
-        "Save Filters",
-        "+ New Preset",
-        "Delete Preset",
+        '"Save"',
+        '"+ New"',
+        '"Delete"',
+        "bindResponsiveRow",
+        'mode: "priority-nav"',
     ):
         assert required in body
+
+    assert "PR.el" not in body
+    assert 'window.addEventListener("pause-resume:tab"' in body
+    assert 'window.addEventListener("pause-resume:refresh"' in body
+    assert 'document.addEventListener("pause-resume:' not in body
+    assert "Save Filters" not in body
+    assert "+ New Preset" not in body
+    assert "Delete Preset" not in body
 
 
 def test_filters_api_preset_crud_and_validation_roundtrip(tmp_path: Path, monkeypatch) -> None:

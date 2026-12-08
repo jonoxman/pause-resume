@@ -19,11 +19,11 @@
   const ENV_VAR_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
   const SUBTABS = [
-    { id: "boards", label: "ATS Boards" },
-    { id: "feeds", label: "Public Feeds & APIs" },
-    { id: "jobspy", label: "JobSpy Searches" },
-    { id: "discovery", label: "Harvesting & Discovery Settings" },
-    { id: "runs", label: "Discovery Runs" },
+    { id: "boards", label: "Boards" },
+    { id: "feeds", label: "Feeds & APIs" },
+    { id: "jobspy", label: "JobSpy" },
+    { id: "discovery", label: "Discovery" },
+    { id: "runs", label: "Runs" },
   ];
 
   let activeSubtab = "boards";
@@ -107,18 +107,26 @@
   }
 
   function renderSubtabBar(bar) {
-    bar.innerHTML = SUBTABS.map(
+    bar.innerHTML = `<div class="rb-subtabs">${SUBTABS.map(
       (st) =>
-        `<button type="button" class="btn btn-sm ${
-          st.id === activeSubtab ? "btn-primary active" : "btn-secondary"
+        `<button type="button" class="rb-subtab-btn${
+          st.id === activeSubtab ? " active" : ""
         }" data-sources-subtab="${st.id}">${escapeHtml(st.label)}</button>`
-    ).join("");
+    ).join("")}</div>`;
+
+    const subtabsEl = bar.querySelector(".rb-subtabs");
+    if (subtabsEl) {
+      window.PauseResume?.bindResponsiveRow?.(subtabsEl, { mode: "priority-nav" });
+    }
 
     bar.querySelectorAll("[data-sources-subtab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         activeSubtab = btn.getAttribute("data-sources-subtab") || "boards";
         renderSubtabBar(bar);
         updateSubtabVisibility();
+        if (activeSubtab === "runs") {
+          pr().loadSummary?.();
+        }
       });
     });
   }
@@ -127,71 +135,110 @@
     const boardsPanel = el("sources-panel-boards");
     const runsPanel = el("sources-panel-runs");
     const extra = el("sources-extra-panels");
-    if (boardsPanel) boardsPanel.hidden = activeSubtab !== "boards";
-    if (runsPanel) runsPanel.hidden = activeSubtab !== "runs";
+    if (boardsPanel) {
+      const isBoards = activeSubtab === "boards";
+      boardsPanel.classList.toggle("active", isBoards);
+      boardsPanel.hidden = !isBoards;
+    }
+    if (runsPanel) {
+      const isRuns = activeSubtab === "runs";
+      runsPanel.classList.toggle("active", isRuns);
+      runsPanel.hidden = !isRuns;
+    }
     if (extra) {
       extra.querySelectorAll("[data-sources-panel]").forEach((panel) => {
-        panel.hidden = panel.getAttribute("data-sources-panel") !== activeSubtab;
+        const isActive = panel.getAttribute("data-sources-panel") === activeSubtab;
+        panel.classList.toggle("active", isActive);
+        panel.hidden = !isActive;
       });
     }
   }
 
-  function renderAddBoardCard() {
-    const boardsPanel = el("sources-panel-boards");
-    if (!boardsPanel || el("sources-add-board-card")) return;
+  function renderInlineAddBoardRow() {
+    const addTbody = el("boards-add-tbody");
+    if (!addTbody || addTbody.querySelector(".boards-inline-add-row")) return;
 
-    const card = document.createElement("div");
-    card.id = "sources-add-board-card";
-    card.className = "card sources-add-board-card";
-    card.innerHTML = `
-      <div class="card-header">
-        <h3>+ Add Manual ATS Board</h3>
-      </div>
-      <form id="sources-add-board-form" class="sources-add-board-form">
-        <label>Company <input type="text" id="add-board-company" required placeholder="Acme Corp" /></label>
-        <label>ATS
-          <select id="add-board-ats">
-            ${ATS_PLATFORMS.map((a) => `<option value="${a}">${a}</option>`).join("")}
-          </select>
-        </label>
-        <label>Slug <input type="text" id="add-board-slug" required placeholder="acme (Workday: tenant|instance|site)" /></label>
-        <label>Region
-          <select id="add-board-region">
-            <option value="global">global</option>
-            <option value="eu">eu</option>
-          </select>
-        </label>
-        <label class="checkbox-label"><input type="checkbox" id="add-board-enabled" checked /> Enabled</label>
-        <button type="submit" class="btn btn-primary btn-sm">Add Board</button>
-      </form>
+    const tr = document.createElement("tr");
+    tr.className = "boards-inline-add-row";
+    tr.innerHTML = `
+      <td class="muted">New</td>
+      <td><input type="text" id="add-board-company" class="input input-sm" placeholder="Acme Corp" aria-label="Company" /></td>
+      <td>
+        <select id="add-board-ats" class="input input-sm" aria-label="ATS">
+          ${ATS_PLATFORMS.map((a) => `<option value="${a}">${a}</option>`).join("")}
+        </select>
+      </td>
+      <td><input type="text" id="add-board-slug" class="input input-sm" placeholder="acme" aria-label="Slug" /></td>
+      <td>
+        <select id="add-board-region" class="input input-sm" aria-label="Region">
+          <option value="global">global</option>
+          <option value="eu">eu</option>
+        </select>
+      </td>
+      <td class="muted">manual</td>
+      <td class="muted">Yes</td>
+      <td class="muted">-</td>
+      <td class="muted">-</td>
+      <td>
+        <select id="add-board-enabled" class="input input-sm" aria-label="Status">
+          <option value="true" selected>Enabled</option>
+          <option value="false">Disabled</option>
+        </select>
+      </td>
+      <td><button type="button" id="add-board-submit-btn" class="btn btn-primary btn-sm">Add</button></td>
     `;
-    boardsPanel.insertBefore(card, boardsPanel.firstChild);
+    addTbody.appendChild(tr);
 
-    const form = el("sources-add-board-form");
-    if (form) {
-      form.addEventListener("submit", async (e) => {
-        e.preventDefault();
-        try {
-          await apiFetch("/api/boards", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              company: el("add-board-company").value.trim(),
-              ats: el("add-board-ats").value,
-              slug: el("add-board-slug").value.trim(),
-              region: el("add-board-region").value,
-              enabled: el("add-board-enabled").checked,
-            }),
-          });
-          form.reset();
-          el("add-board-enabled").checked = true;
-          showToast("Board added.", "success");
-          await refreshAll();
-        } catch (err) {
-          showToast(err.message || "Failed to add board", "error");
-        }
-      });
+    async function submitInlineBoard() {
+      const companyEl = el("add-board-company");
+      const atsEl = el("add-board-ats");
+      const slugEl = el("add-board-slug");
+      const regionEl = el("add-board-region");
+      const enabledEl = el("add-board-enabled");
+      const company = companyEl ? companyEl.value.trim() : "";
+      const slug = slugEl ? slugEl.value.trim() : "";
+      if (!company || !slug) {
+        showToast("Company and Slug are required.", "error");
+        return;
+      }
+      try {
+        await apiFetch("/api/boards", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            company,
+            ats: atsEl ? atsEl.value : ATS_PLATFORMS[0],
+            slug,
+            region: regionEl ? regionEl.value : "global",
+            enabled: enabledEl ? enabledEl.value === "true" : true,
+          }),
+        });
+        if (companyEl) companyEl.value = "";
+        if (atsEl) atsEl.value = ATS_PLATFORMS[0];
+        if (slugEl) slugEl.value = "";
+        if (regionEl) regionEl.value = "global";
+        if (enabledEl) enabledEl.value = "true";
+        showToast("Board added.", "success");
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message || "Failed to add board", "error");
+      }
     }
+
+    const submitBtn = el("add-board-submit-btn");
+    if (submitBtn) {
+      submitBtn.addEventListener("click", submitInlineBoard);
+    }
+    [el("add-board-company"), el("add-board-slug")].forEach((inp) => {
+      if (inp) {
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            submitInlineBoard();
+          }
+        });
+      }
+    });
   }
 
   function renderBlockedBoardsSection() {
@@ -382,7 +429,7 @@
           <label>API Key Env Var <input type="text" id="jsearch-api-key-env" value="${escapeHtml(jsearch.api_key_env || "")}" /> ${envBadgeHtml(jsearch.api_key_env)}</label>
           <label>Queries (JSON array) <textarea id="jsearch-queries" rows="3">${escapeHtml(JSON.stringify(jsearch.queries || [], null, 2))}</textarea></label>
         </fieldset>
-        <button type="button" id="save-feeds-btn" class="btn btn-primary">Save Feeds &amp; APIs</button>
+        <button type="button" id="save-feeds-btn" class="btn btn-primary">Save</button>
       </div>
     `;
 
@@ -465,7 +512,7 @@
             .join("")}
         </div>
         <button type="button" id="js-add-query-btn" class="btn btn-sm btn-secondary">+ Add Query</button>
-        <button type="button" id="save-jobspy-btn" class="btn btn-primary">Save JobSpy Settings</button>
+        <button type="button" id="save-jobspy-btn" class="btn btn-primary">Save</button>
       </div>
     `;
 
@@ -559,7 +606,7 @@
           <label class="checkbox-label"><input type="checkbox" id="st-resolve-redir" ${st.resolve_aggregator_redirects ? "checked" : ""} /> Resolve Aggregator Redirects</label>
           <label>Max Job Age (days) <input type="number" id="st-max-age" value="${escapeHtml(st.max_job_age_days ?? 30)}" /></label>
         </div>
-        <button type="button" id="save-discovery-btn" class="btn btn-primary">Save Discovery Settings</button>
+        <button type="button" id="save-discovery-btn" class="btn btn-primary">Save</button>
       </div>
     `;
 
@@ -639,7 +686,7 @@
 
     ensureAtsFilterOptions();
     renderSubtabBar(containers.bar);
-    renderAddBoardCard();
+    renderInlineAddBoardRow();
     updateSubtabVisibility();
 
     const tbody = el("boards-tbody");

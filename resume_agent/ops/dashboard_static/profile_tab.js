@@ -217,7 +217,7 @@
     const btn = el("ap-save-btn");
     if (!btn) return;
     btn.disabled = state.saving;
-    btn.textContent = state.saving ? "Saving..." : "Save Application Profile";
+    btn.textContent = state.saving ? "Saving..." : "Save";
   }
 
   function syncFromDom() {
@@ -314,7 +314,7 @@
       <div class="card-header rb-sticky-header">
         <h2>Application Profile</h2>
         <div class="action-buttons">
-          <button type="button" id="ap-save-btn" class="btn btn-primary btn-sm">Save Application Profile</button>
+          <button type="button" id="ap-save-btn" class="btn btn-primary btn-sm">Save</button>
         </div>
       </div>
       <div id="ap-status-banner" style="display:none;"></div>
@@ -760,17 +760,17 @@
   }
 
   document.addEventListener("DOMContentLoaded", init);
-  document.addEventListener("pause-resume:rb-subtab", (e) => {
+  window.addEventListener("pause-resume:rb-subtab", (e) => {
     if (e?.detail?.subtab === "app-profile") loadProfile();
   });
-  document.addEventListener("pause-resume:tab", (e) => {
+  window.addEventListener("pause-resume:tab", (e) => {
     const { el } = getShell();
     const panel = el("rb-panel-app-profile");
     if (e?.detail?.tab === "resume-bank" && panel?.classList.contains("active")) {
       loadProfile();
     }
   });
-  document.addEventListener("pause-resume:refresh", () => {
+  window.addEventListener("pause-resume:refresh", () => {
     const { el } = getShell();
     if (el("rb-panel-app-profile")) loadProfile();
   });

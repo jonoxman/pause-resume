@@ -78,13 +78,24 @@ def test_sources_tab_js_served_and_no_cdns(tmp_path: Path) -> None:
         assert f'"{ats}"' in js
     assert "^[A-Za-z_][A-Za-z0-9_]*$" in js
     for label in [
-        "ATS Boards",
-        "Public Feeds & APIs",
-        "JobSpy Searches",
-        "Harvesting & Discovery Settings",
-        "Discovery Runs",
+        '"Boards"',
+        '"Feeds & APIs"',
+        '"JobSpy"',
+        '"Discovery"',
+        '"Runs"',
     ]:
         assert label in js
+
+    assert "rb-subtabs" in js
+    assert "rb-subtab-btn" in js
+    assert "bindResponsiveRow" in js
+    assert "sources-add-board-card" not in js
+    assert "boards-add-tbody" in js
+    assert "boards-inline-add-row" in js
+    assert 'classList.toggle("active"' in js
+    assert ".hidden =" in js
+    assert "loadSummary" in js
+    assert ">Save</button>" in js
 
 
 def test_root_blocked_boards_block_unblock_roundtrip(tmp_path: Path) -> None:

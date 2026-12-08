@@ -24,13 +24,22 @@ def test_settings_tab_js_served_and_valid(tmp_path: Path) -> None:
 
     # Subtabs and key settings controls
     for label in (
-        "Operations & Runs",
-        "AI & Pipeline",
-        "Browser & Assist",
-        "Detection Phrases",
-        "System, Lifecycle & Scheduler",
+        '"Operations"',
+        '"AI & Pipeline"',
+        '"Browser"',
+        '"Detection"',
+        '"System"',
     ):
         assert label in js
+
+    assert "rb-subtabs" in js
+    assert "rb-subtab-btn" in js
+    assert "bindResponsiveRow" in js
+    assert 'window.addEventListener("pause-resume:tab"' in js
+    assert 'window.addEventListener("pause-resume:refresh"' in js
+    assert 'document.addEventListener("pause-resume:' not in js
+    assert '"Save"' in js
+    assert "Save Settings" not in js
 
     assert "tailor_batch_size" in js
     assert "max_tailor_per_run" in js
