@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -6,11 +10,85 @@ from resume_agent.core import db
 from resume_agent.ops import dashboard
 
 
-def test_settings_tab_js_served_and_valid(tmp_path: Path) -> None:
+def _make_client(tmp_path: Path) -> TestClient:
     db_path = tmp_path / "jobs.db"
     db.init_db(db_path)
     app = dashboard.create_app(db_path=db_path)
-    client = TestClient(app)
+    return TestClient(app)
+
+
+class _DOMTracker(HTMLParser):
+    """Minimal HTML parser capturing element hierarchy, ids, classes, and text."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stack: list[dict[str, object]] = []
+        self.elements: list[dict[str, object]] = []
+        self._void_tags = {
+            "area",
+            "base",
+            "br",
+            "col",
+            "embed",
+            "hr",
+            "img",
+            "input",
+            "link",
+            "meta",
+            "param",
+            "source",
+            "track",
+            "wbr",
+        }
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {k: (v or "") for k, v in attrs}
+        ancestors = [e["id"] for e in self.stack if e.get("id")]
+        node = {
+            "tag": tag,
+            "id": attr_map.get("id", ""),
+            "classes": attr_map.get("class", "").split(),
+            "attrs": attr_map,
+            "ancestors": ancestors,
+            "text_parts": [],
+        }
+        self.elements.append(node)
+        if tag not in self._void_tags:
+            self.stack.append(node)
+
+    def handle_endtag(self, tag: str) -> None:
+        for idx in range(len(self.stack) - 1, -1, -1):
+            if self.stack[idx]["tag"] == tag:
+                del self.stack[idx:]
+                break
+
+    def handle_data(self, data: str) -> None:
+        for node in self.stack:
+            node["text_parts"].append(data)
+
+    def by_id(self, elem_id: str) -> dict[str, object] | None:
+        for node in self.elements:
+            if node["id"] == elem_id:
+                return node
+        return None
+
+
+def _extract_css_block(css: str, selector: str) -> str:
+    idx = css.index(selector)
+    brace_start = css.index("{", idx)
+    depth = 0
+    for pos in range(brace_start, len(css)):
+        if css[pos] == "{":
+            depth += 1
+        elif css[pos] == "}":
+            depth -= 1
+            if depth == 0:
+                return css[brace_start + 1 : pos]
+    raise AssertionError(f"Unclosed CSS block for {selector}")
+
+
+def test_settings_tab_js_served_and_valid(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
 
     resp = client.get("/static/settings_tab.js")
     assert resp.status_code == 200
@@ -99,6 +177,226 @@ def test_settings_tab_js_served_and_valid(tmp_path: Path) -> None:
         "toLowerCase().includes(needle)",
     ):
         assert tag_token in js
+
+
+def test_danger_zone_html_structure_and_copy(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    resp = client.get("/")
+    assert resp.status_code == 200
+
+    tracker = _DOMTracker()
+    tracker.feed(resp.text)
+
+    ops_panel = tracker.by_id("settings-panel-operations")
+    assert ops_panel is not None
+
+    danger_card = tracker.by_id("danger-zone-card")
+    assert danger_card is not None
+    assert "card" in danger_card["classes"]
+    assert "danger-zone-card" in danger_card["classes"]
+    assert "settings-panel-operations" in danger_card["ancestors"]
+
+    card_text = "".join(danger_card["text_parts"])
+    assert "Danger Zone" in card_text
+    assert "Destructive Actions" in card_text
+    assert "Irreversible actions" in card_text
+
+    warnings = [
+        e
+        for e in tracker.elements
+        if "danger-zone-warning" in e["classes"]
+        and "danger-zone-card" in e["ancestors"]
+    ]
+    assert len(warnings) == 1
+    assert warnings[0]["attrs"].get("role") == "alert"
+    warning_text = "".join(warnings[0]["text_parts"])
+    assert "Warning:" in warning_text
+    assert "destructive and irreversible" in warning_text
+
+    subtitles = [
+        e
+        for e in tracker.elements
+        if "danger-zone-subtitle" in e["classes"]
+        and "danger-zone-card" in e["ancestors"]
+    ]
+    assert len(subtitles) == 1
+
+    expected_buttons = {
+        "reset-pipeline-data-btn": "Reset All Pipeline Data",
+        "reset-pipeline-metadata-btn": "Clear Pipeline Metadata",
+        "reset-user-data-btn": "Clear All Data & User Data",
+        "reset-answer-pool-btn": "Reset Answer Pool",
+    }
+    for btn_id, expected_label in expected_buttons.items():
+        btn = tracker.by_id(btn_id)
+        assert btn is not None, f"Missing button #{btn_id}"
+        assert btn["tag"] == "button"
+        assert btn["attrs"].get("type") == "button"
+        assert "btn" in btn["classes"]
+        assert "btn-danger" in btn["classes"]
+        assert "danger-zone-card" in btn["ancestors"]
+        assert "".join(btn["text_parts"]).strip() == expected_label
+
+    status_msg = tracker.by_id("danger-zone-status-msg")
+    assert status_msg is not None
+    assert "danger-zone-card" in status_msg["ancestors"]
+    assert status_msg["attrs"].get("aria-live") == "polite"
+
+
+def test_danger_zone_light_and_dark_css_tokens_and_rules(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    resp = client.get("/static/styles.css")
+    assert resp.status_code == 200
+    css = resp.text
+
+    # Light theme danger tokens in :root
+    light_root = _extract_css_block(css, ":root {")
+    for token in ("--danger:", "--danger-soft:", "--danger-border:"):
+        assert token in light_root
+
+    # Dark theme danger tokens under both prefers-color-scheme and data-theme="dark"
+    dark_media = _extract_css_block(css, "@media (prefers-color-scheme: dark)")
+    assert ':root:not([data-theme="light"])' in dark_media
+    for token in ("--danger:", "--danger-soft:", "--danger-border:"):
+        assert token in dark_media
+
+    dark_attr = _extract_css_block(css, ':root[data-theme="dark"]')
+    for token in ("--danger:", "--danger-soft:", "--danger-border:"):
+        assert token in dark_attr
+
+    # Danger zone component rules use the theme CSS variables
+    card_rule = _extract_css_block(css, ".danger-zone-card {")
+    assert "var(--danger-border)" in card_rule
+    assert "var(--danger)" in card_rule
+
+    header_rule = _extract_css_block(css, ".danger-zone-card .card-header {")
+    assert "var(--danger-soft)" in header_rule
+    assert "var(--danger-border)" in header_rule
+
+    header_h2_rule = _extract_css_block(css, ".danger-zone-card .card-header h2 {")
+    assert "var(--danger)" in header_h2_rule
+
+    subtitle_rule = _extract_css_block(css, ".danger-zone-subtitle {")
+    assert "var(--danger)" in subtitle_rule
+
+    warning_rule = _extract_css_block(css, ".danger-zone-warning {")
+    assert "var(--danger-border)" in warning_rule
+    assert "var(--danger-soft)" in warning_rule
+    assert "var(--danger)" in warning_rule
+
+    row_rule = _extract_css_block(css, ".danger-zone-row {")
+    assert "var(--danger-border)" in row_rule
+
+    btn_hover_rule = _extract_css_block(css, ".btn-danger:hover:not(:disabled) {")
+    assert "var(--danger-soft)" in btn_hover_rule
+    assert "var(--danger)" in btn_hover_rule
+
+    assert "#danger-zone-status-msg:empty" in css
+
+
+def _extract_js_block(js: str, signature: str) -> str:
+    idx = js.index(signature)
+    brace_start = js.index("{", idx)
+    depth = 0
+    in_str: str | None = None
+    escaped = False
+    for pos in range(brace_start, len(js)):
+        ch = js[pos]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_str:
+                in_str = None
+            continue
+        if ch in ('"', "'", "`"):
+            in_str = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return js[brace_start + 1 : pos]
+    raise AssertionError(f"Unclosed JS block for {signature}")
+
+
+def test_danger_zone_reset_buttons_confirm_endpoints_and_refresh_wiring(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    resp = client.get("/static/app.js")
+    assert resp.status_code == 200
+    js = resp.text.replace("\r\n", "\n")
+
+    # All 4 buttons listed in dangerResetIds and dangerConfigs
+    expected_routes = {
+        "reset-pipeline-data-btn": "/api/ops/reset/pipeline-data",
+        "reset-pipeline-metadata-btn": "/api/ops/reset/pipeline-metadata",
+        "reset-user-data-btn": "/api/ops/reset/user-data",
+        "reset-answer-pool-btn": "/api/ops/reset/answer-pool",
+    }
+    for btn_id, endpoint in expected_routes.items():
+        assert f'"{btn_id}"' in js
+        assert f'"{endpoint}"' in js
+        block_match = re.search(
+            rf'id:\s*"{re.escape(btn_id)}".*?formatResult:',
+            js,
+            flags=re.DOTALL,
+        )
+        assert block_match is not None, f"Missing dangerConfigs entry for {btn_id}"
+        block = block_match.group(0)
+        assert f'endpoint: "{endpoint}"' in block
+        assert "confirmText:" in block
+        assert "cannot be undone" in block.lower()
+        assert "pendingText:" in block
+
+    # Confirmation guard, confirm: true body, status updates, and state refreshes
+    fn_body = _extract_js_block(js, "async function runDangerZoneReset(opts)")
+
+    assert "if (!window.confirm(opts.confirmText)) return;" in fn_body
+    assert "b.disabled = true;" in fn_body
+    assert "b.disabled = false;" in fn_body
+    assert 'el("danger-zone-status-msg")' in fn_body
+    assert "statusEl.textContent = opts.pendingText;" in fn_body
+    assert "apiFetch(opts.endpoint" in fn_body
+    assert 'method: "POST"' in fn_body
+    assert "JSON.stringify({ confirm: true })" in fn_body
+    assert "showToast(" in fn_body
+    assert "if (opts.clearSelection)" in fn_body
+    for refresh_call in (
+        "loadSummary()",
+        "loadJobs()",
+        "loadBoards()",
+        "loadVault()",
+        "loadOperations()",
+        "loadFiltersMeta()",
+        "loadHome()",
+    ):
+        assert refresh_call in fn_body
+
+
+def test_settings_auto_draft_single_toggle_syncs_both_fields(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    resp = client.get("/static/settings_tab.js")
+    assert resp.status_code == 200
+    js = resp.text.replace("\r\n", "\n")
+
+    draft_match = re.search(
+        r'createFieldGroup\("Answer Drafting"\);.*?container\.appendChild\(draftCard\.section\);',
+        js,
+        flags=re.DOTALL,
+    )
+    assert draft_match is not None
+    draft_section = draft_match.group(0)
+
+    assert '"Auto-Draft Unmatched Questions (AI)"' in draft_section
+    assert "draft.enabled," in draft_section
+    assert "draft.enabled = c;" in draft_section
+    assert "draft.auto_draft_on_apply = c;" in draft_section
+    assert "tags them 'Auto' in Q&A for review" in draft_section
+
+    # Old separate Enabled / Auto Draft on Apply checkboxes must not exist
+    assert '"Auto Draft on Apply"' not in js
+    assert 'createFieldGroup("Answer Drafting");\n    addCheckboxField(draftCard.stack, "Enabled"' not in js
 
 
 def test_architecture_doc_invariants() -> None:
