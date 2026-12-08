@@ -895,3 +895,96 @@ def test_dashboard_sources_and_unified_boards_endpoints(tmp_path: Path, monkeypa
     assert r_del.json()["deleted"] is True
     saved_after_del = config_loader.load_sources(sources_path)
     assert all(b["slug"] != "tempco" for b in saved_after_del["ats_boards"])
+
+
+def test_dashboard_home_markdown_and_maintenance_prunes_rejected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from resume_agent.ops import maintenance
+
+    fx = _seed_dashboard_fixture(tmp_path)
+    ops_cfg_path = tmp_path / "operations.yaml"
+    ops_cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "maintenance": {
+                    "backup_dir": str(tmp_path / "backups"),
+                    "backup_keep_count": 3,
+                    "digest_dir": str(tmp_path / "digests"),
+                    "log_dir": str(tmp_path / "logs"),
+                },
+                "lifecycle": {"ghosted_after_days": 30},
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+
+    app = dashboard.create_app(
+        db_path=fx["db_path"],
+        apply_config_path=fx["apply_cfg_path"],
+        operations_path=ops_cfg_path,
+        tailored_dir=fx["tailored_dir"],
+        csv_path=fx["csv_path"],
+        project_root=tmp_path,
+    )
+    client = TestClient(app)
+
+    # Fallback when docs/dashboard_home.md is missing under project_root
+    r_missing = client.get("/api/home")
+    assert r_missing.status_code == 200
+    assert "content" in r_missing.json()
+    assert r_missing.json()["content"].strip() != ""
+
+    # Returns markdown file content when present
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    (docs_dir / "dashboard_home.md").write_text("# Home\n\n- [ ] Check jobs\n", encoding="utf-8")
+    r_home = client.get("/api/home")
+    assert r_home.status_code == 200
+    assert r_home.json() == {"content": "# Home\n\n- [ ] Check jobs\n"}
+
+    # Repo placeholder docs/dashboard_home.md exists and has no em-dashes
+    repo_home = Path(__file__).resolve().parents[1] / "docs" / "dashboard_home.md"
+    assert repo_home.is_file()
+    repo_home_text = repo_home.read_text(encoding="utf-8")
+    assert repo_home_text.strip() != ""
+    assert "\u2014" not in repo_home_text
+
+    # Seed rejected jobs alongside active jobs
+    rej_rules_id, _ = db.upsert_job(
+        raw_text="Rejected by rules posting body.",
+        canonical_url="https://boards.greenhouse.io/acme/jobs/901",
+        apply_url="https://boards.greenhouse.io/acme/jobs/901#app",
+        company="Acme Corp",
+        role="Junior Role",
+        ats_type="greenhouse",
+        status="REJECTED_RULES",
+        db_path=fx["db_path"],
+    )
+    rej_llm_id, _ = db.upsert_job(
+        raw_text="Rejected by LLM posting body.",
+        canonical_url="https://boards.greenhouse.io/acme/jobs/902",
+        apply_url="https://boards.greenhouse.io/acme/jobs/902#app",
+        company="Acme Corp",
+        role="Mismatched Role",
+        ats_type="greenhouse",
+        status="REJECTED_LLM",
+        db_path=fx["db_path"],
+    )
+
+    monkeypatch.setattr(
+        maintenance,
+        "check_stale_open_jobs",
+        lambda **_kwargs: {"checked": 0, "closed": 0, "closed_ids": []},
+    )
+
+    r_maint = client.post("/api/ops/maintenance")
+    assert r_maint.status_code == 200
+    mdata = r_maint.json()
+    assert mdata["pruned_rejected_text"] == 2
+    assert mdata["summary"]["pruned_rejected_text"] == 2
+    assert db.get_job(rej_rules_id, db_path=fx["db_path"])["raw_text"] == ""
+    assert db.get_job(rej_llm_id, db_path=fx["db_path"])["raw_text"] == ""
+    assert db.get_job(fx["job1_id"], db_path=fx["db_path"])["raw_text"] != ""

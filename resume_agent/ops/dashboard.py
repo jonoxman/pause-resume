@@ -573,6 +573,18 @@ def create_app(
             raise HTTPException(status_code=404, detail="Dashboard index.html not found.")
         return HTMLResponse(content=index_path.read_text(encoding="utf-8"))
 
+    @app.get("/api/home")
+    def get_home_markdown() -> dict[str, str]:
+        home_path = resolved_project_root / "docs" / "dashboard_home.md"
+        if not home_path.is_file():
+            return {
+                "content": (
+                    "# Welcome to Resume Agent\n\n"
+                    "No homepage guide was found at `docs/dashboard_home.md`."
+                )
+            }
+        return {"content": home_path.read_text(encoding="utf-8")}
+
     @app.get("/api/summary")
     def get_summary() -> dict[str, Any]:
         return db.get_dashboard_summary(db_path=resolved_db)
@@ -1074,6 +1086,7 @@ def create_app(
             "links_checked": int(links.get("checked", 0)),
             "links_closed": int(links.get("closed", 0)),
             "ghosted_count": int(ghosted.get("count", 0)),
+            "pruned_rejected_text": int(summary.get("pruned_rejected_text", 0)),
             "backup_file": Path(backup["backup_path"]).name if backup.get("backup_path") else None,
             "cleanup": cleanup,
             "summary": summary,
