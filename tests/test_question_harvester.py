@@ -343,13 +343,15 @@ def test_draft_answers_cli_harvests_before_drafting_unless_disabled(tmp_path: Pa
     db_path = tmp_path / "jobs.db"
     db.init_db(db_path)
 
+    import yaml
     from resume_agent import PROJECT_ROOT
 
-    apply_path = tmp_path / "apply.yaml"
-    apply_path.write_text(
-        (PROJECT_ROOT / "templates" / "config" / "settings.example.yaml").read_text(encoding="utf-8"),
-        encoding="utf-8",
+    apply_cfg = yaml.safe_load(
+        (PROJECT_ROOT / "templates" / "config" / "settings.example.yaml").read_text(encoding="utf-8")
     )
+    apply_cfg.setdefault("answer_drafting", {})["enabled"] = True
+    apply_path = tmp_path / "apply.yaml"
+    apply_path.write_text(yaml.safe_dump(apply_cfg, sort_keys=False), encoding="utf-8")
     profile_path = tmp_path / "profile.yaml"
     profile_path.write_text(
         (PROJECT_ROOT / "templates" / "config" / "profile.example.yaml").read_text(encoding="utf-8"),
