@@ -1582,6 +1582,13 @@
     return state.resumeBank.skills;
   }
 
+  function attachLatexField(inputEl, opts) {
+    if (window.LatexEditor && typeof window.LatexEditor.attach === "function") {
+      window.LatexEditor.attach(inputEl, opts);
+    }
+    return inputEl;
+  }
+
   function renderRbBulletCards(container, bullets, onMutate) {
     container.innerHTML = "";
     bullets.forEach((b, idx) => {
@@ -1654,12 +1661,18 @@
 
       const textIn = document.createElement("textarea");
       textIn.rows = 2;
-      textIn.placeholder = "LaTeX bullet text (escape %, &, _, # as \\%, \\&, \\_, \\#)...";
+      textIn.placeholder = "Bullet text (LaTeX special chars auto-escaped, or toggle Raw)...";
       textIn.value = b.text || "";
       textIn.addEventListener("input", () => {
         b.text = textIn.value;
       });
       card.appendChild(textIn);
+      attachLatexField(textIn, {
+        defaultMode: "rich",
+        bulletMode: "single",
+        multiline: false,
+        inline: false,
+      });
 
       const rowMeta = document.createElement("div");
       rowMeta.className = "rb-row";
@@ -1705,7 +1718,9 @@
     const bank = rb.bank;
     const hdr = bank.header;
 
-    el("rb-full-name").value = hdr.full_name || "";
+    const fullNameEl = el("rb-full-name");
+    fullNameEl.value = hdr.full_name || "";
+    attachLatexField(fullNameEl, { defaultMode: "rich", inline: true });
 
     const contactsWrap = el("rb-contact-items-list");
     contactsWrap.innerHTML = "";
@@ -1720,6 +1735,7 @@
         hdr.contact_items[idx] = inp.value;
       });
       row.appendChild(inp);
+      attachLatexField(inp, { defaultMode: "rich", inline: true });
 
       const del = document.createElement("button");
       del.type = "button";
@@ -1747,6 +1763,7 @@
         ln.label = lblIn.value;
       });
       row.appendChild(lblIn);
+      attachLatexField(lblIn, { defaultMode: "rich", inline: true });
 
       const urlIn = document.createElement("input");
       urlIn.type = "text";
@@ -1791,6 +1808,7 @@
         titles[secKey] = titleIn.value;
       });
       row.appendChild(titleIn);
+      attachLatexField(titleIn, { defaultMode: "rich", inline: true });
 
       const upBtn = document.createElement("button");
       upBtn.type = "button";
@@ -1869,6 +1887,7 @@
         exp.company = compIn.value;
       });
       head.appendChild(compIn);
+      attachLatexField(compIn, { defaultMode: "rich", inline: true });
 
       const pinLbl = document.createElement("label");
       pinLbl.className = "rb-checkbox-label";
@@ -1940,6 +1959,9 @@
           exp[key] = inp.value;
         });
         row2.appendChild(inp);
+        if (key === "title" || key === "location" || key === "dates") {
+          attachLatexField(inp, { defaultMode: "rich", inline: true });
+        }
       }
       card.appendChild(row2);
 
@@ -2017,6 +2039,7 @@
         ed.institution = instIn.value;
       });
       head.appendChild(instIn);
+      attachLatexField(instIn, { defaultMode: "rich", inline: true });
 
       const pinLbl = document.createElement("label");
       pinLbl.className = "rb-checkbox-label";
@@ -2061,6 +2084,9 @@
           ed[key] = inp.value;
         });
         row2.appendChild(inp);
+        if (key !== "graduation_date") {
+          attachLatexField(inp, { defaultMode: "rich", inline: true });
+        }
       }
       card.appendChild(row2);
 
@@ -2070,12 +2096,19 @@
       notesLbl.textContent = "Notes (one per line, e.g. GPA: 3.85/4.00)";
       const notesArea = document.createElement("textarea");
       notesArea.rows = 2;
+      notesArea.placeholder = "Add note lines (Enter creates a new note bullet)...";
       notesArea.value = (ed.notes || []).join("\n");
       notesArea.addEventListener("input", () => {
         ed.notes = notesArea.value.split("\n").map((s) => s.trim()).filter(Boolean);
       });
       notesGroup.appendChild(notesLbl);
       notesGroup.appendChild(notesArea);
+      attachLatexField(notesArea, {
+        defaultMode: "rich",
+        bulletMode: "notes",
+        multiline: true,
+        inline: false,
+      });
       card.appendChild(notesGroup);
 
       const cwHead = document.createElement("div");
@@ -2124,6 +2157,7 @@
           cw.name = cnameIn.value;
         });
         crow.appendChild(cnameIn);
+        attachLatexField(cnameIn, { defaultMode: "rich", inline: true });
 
         const ctagsIn = document.createElement("input");
         ctagsIn.type = "text";
@@ -2183,6 +2217,7 @@
         cat.label = lblIn.value;
       });
       row.appendChild(lblIn);
+      attachLatexField(lblIn, { defaultMode: "rich", inline: true });
 
       const del = document.createElement("button");
       del.type = "button";
@@ -2204,7 +2239,9 @@
     });
     const catLabelMap = new Map();
     (skData.categories || []).forEach((cat) => {
-      catLabelMap.set(cat.id, cat.label || cat.id);
+      const rawLbl = cat.label || cat.id;
+      const dispLbl = window.LatexEditor ? window.LatexEditor.toPlainText(rawLbl) : rawLbl;
+      catLabelMap.set(cat.id, dispLbl || rawLbl);
     });
 
     (skData.skills || []).forEach((sk, idx) => {
@@ -2243,6 +2280,7 @@
         sk.name = nameIn.value;
       });
       r1.appendChild(nameIn);
+      attachLatexField(nameIn, { defaultMode: "rich", inline: true });
 
       const catSel = document.createElement("select");
       for (const cat of skData.categories || []) {
@@ -2511,6 +2549,7 @@
       proj.name = nameIn.value;
     });
     headRow.appendChild(nameIn);
+    attachLatexField(nameIn, { defaultMode: "rich", inline: true });
 
     const pinLbl = document.createElement("label");
     pinLbl.className = "rb-checkbox-label";
@@ -2548,6 +2587,7 @@
       proj.dates = datesIn.value.trim() || null;
     });
     metaRow.appendChild(datesIn);
+    attachLatexField(datesIn, { defaultMode: "rich", inline: true });
     editor.appendChild(metaRow);
 
     const tagsRow = document.createElement("div");
@@ -2612,7 +2652,15 @@
     const badge = el("rb-template-badge");
     badge.textContent = tpl.is_custom ? "Custom template.tex" : "Default template";
     badge.className = tpl.is_custom ? "badge badge-accent" : "badge badge-neutral";
-    el("rb-template-editor").value = tpl.content || "";
+    const tplEl = el("rb-template-editor");
+    tplEl.value = tpl.content || "";
+    attachLatexField(tplEl, {
+      defaultMode: "raw",
+      multiline: true,
+      allowLists: true,
+      isDocument: true,
+      inline: false,
+    });
   }
 
   function applyLoadedResumeBank(data) {
