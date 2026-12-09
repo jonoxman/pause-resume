@@ -2,12 +2,35 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+import json
 import subprocess
 import tempfile
 from typing import Any, Callable, Optional
 
 from resume_agent.core import ops_utils
+
+
+def _parse_stream_json_output(stdout_text: str) -> tuple[Optional[dict[str, Any]], bool]:
+    """
+    Parses NDJSON lines emitted by `agy --output-format stream-json`.
+    Returns `(last_result_payload, parsed_any_json)`.
+    """
+    last_result: Optional[dict[str, Any]] = None
+    parsed_any = False
+    for raw_line in (stdout_text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        parsed_any = True
+        if obj.get("event") == "result" and isinstance(obj.get("result"), dict):
+            last_result = obj["result"]
+    return last_result, parsed_any
 
 
 class LLMClientError(RuntimeError):
@@ -67,17 +90,21 @@ class LLMClient:
             agy_exe,
             "--model",
             self.model,
-            "--mode",
-            "plan",
             "--sandbox",
             "--disable-slash-commands",
             "--input-format",
-            "text",
+            "stream-json",
             "--output-format",
-            "text",
+            "stream-json",
             f"--print-timeout={int(self.timeout_sec)}s",
-            "--print=Follow every instruction in stdin verbatim. Output ONLY the requested response with no preamble.",
         ]
+        stream_input = (
+            json.dumps(
+                {"event": "user", "message": {"content": prompt}},
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
 
         # Run inside an isolated empty temp directory so zero workspace files can ever be mutated.
         with tempfile.TemporaryDirectory() as temp_empty_dir:
@@ -85,7 +112,7 @@ class LLMClient:
                 proc = subprocess.run(
                     cmd,
                     cwd=temp_empty_dir,
-                    input=prompt,
+                    input=stream_input,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
@@ -106,17 +133,43 @@ class LLMClient:
                     f"Failed to invoke LLM CLI '{self.cli_command}': {exc}"
                 ) from exc
 
+        result_payload, _parsed_any = _parse_stream_json_output(proc.stdout or "")
+        stderr_clean = (proc.stderr or "").strip()
+
         if proc.returncode != 0:
-            err_detail = (proc.stderr or proc.stdout or "").strip()
+            err_from_result = (
+                str(result_payload.get("error") or "").strip()
+                if isinstance(result_payload, dict)
+                else ""
+            )
+            err_detail = err_from_result or stderr_clean or (proc.stdout or "").strip()
             snippet = err_detail[:400] if err_detail else "no error output"
             raise LLMClientError(
                 f"LLM CLI '{self.cli_command}' exited with code {proc.returncode}: {snippet}"
             )
 
-        output = (proc.stdout or "").strip()
-        if not output:
-            raise LLMClientError(f"LLM CLI '{self.cli_command}' returned an empty response.")
-        return output
+        if result_payload is not None:
+            status = str(result_payload.get("status") or "").strip().upper()
+            result_err = str(result_payload.get("error") or "").strip()
+            if (status and status != "SUCCESS") or result_err:
+                detail = result_err or stderr_clean or f"status={status or 'UNKNOWN'}"
+                raise LLMClientError(
+                    f"LLM CLI '{self.cli_command}' returned error ({status or 'ERROR'}): {detail[:400]}"
+                )
+            output = str(result_payload.get("response") or "").strip()
+            if not output:
+                if stderr_clean:
+                    raise LLMClientError(
+                        f"LLM CLI '{self.cli_command}' returned an empty response ({stderr_clean[:400]})."
+                    )
+                raise LLMClientError(f"LLM CLI '{self.cli_command}' returned an empty response.")
+            return output
+
+        if stderr_clean:
+            raise LLMClientError(
+                f"LLM CLI '{self.cli_command}' returned an empty response ({stderr_clean[:400]})."
+            )
+        raise LLMClientError(f"LLM CLI '{self.cli_command}' returned an empty response.")
 
     def generate(self, prompt: str) -> str:
         """Alias for complete(prompt)."""

@@ -167,10 +167,15 @@ def test_llm_client_subprocess_args_and_isolated_cwd(monkeypatch, tmp_path: Path
         assert cwd.exists()
         assert list(cwd.iterdir()) == []
         assert cwd != PROJECT_ROOT
+        ndjson_stdout = (
+            '{"event":"init","conversation_id":"conv-1","init":{"model":"gemini-4-hydrogen-high"}}\n'
+            '{"event":"step_update","step_index":1,"state":"DONE"}\n'
+            '{"event":"result","result":{"status":"SUCCESS","response":"  Concise grounded answer.  \\n"}}\n'
+        )
         return subprocess.CompletedProcess(
             args=cmd,
             returncode=0,
-            stdout="  Concise grounded answer.  \n",
+            stdout=ndjson_stdout,
             stderr="",
         )
 
@@ -184,18 +189,17 @@ def test_llm_client_subprocess_args_and_isolated_cwd(monkeypatch, tmp_path: Path
         fake_cli,
         "--model",
         "gemini-4-hydrogen-high",
-        "--mode",
-        "plan",
         "--sandbox",
         "--disable-slash-commands",
         "--input-format",
-        "text",
+        "stream-json",
         "--output-format",
-        "text",
+        "stream-json",
         "--print-timeout=45s",
-        "--print=Follow every instruction in stdin verbatim. Output ONLY the requested response with no preamble.",
     ]
-    assert captured["kwargs"]["input"] == "Write a short summary."
+    assert captured["kwargs"]["input"] == (
+        '{"event": "user", "message": {"content": "Write a short summary."}}\n'
+    )
     assert captured["kwargs"]["capture_output"] is True
     assert captured["kwargs"]["text"] is True
     assert captured["kwargs"]["encoding"] == "utf-8"
@@ -234,6 +238,32 @@ def test_llm_client_errors_and_invoke_variants(monkeypatch):
         lambda *a, **k: subprocess.CompletedProcess(args=[], returncode=0, stdout="   \n", stderr=""),
     )
     with pytest.raises(LLMClientError, match="empty response"):
+        client.complete("hello")
+
+    # Empty response with stderr surfaces diagnostic reason
+    monkeypatch.setattr(
+        "resume_agent.apply.llm_client.subprocess.run",
+        lambda *a, **k: subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout='{"event":"result","result":{"status":"SUCCESS","response":""}}\n',
+            stderr="permission auto-denied",
+        ),
+    )
+    with pytest.raises(LLMClientError, match="permission auto-denied"):
+        client.complete("hello")
+
+    # Structured ERROR status in stream-json result event raises LLMClientError
+    monkeypatch.setattr(
+        "resume_agent.apply.llm_client.subprocess.run",
+        lambda *a, **k: subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout='{"event":"result","result":{"status":"ERROR","response":"","error":"quota exceeded"}}\n',
+            stderr="",
+        ),
+    )
+    with pytest.raises(LLMClientError, match="quota exceeded"):
         client.complete("hello")
 
     # invoke_llm supports LLMClient(runner=...), .complete, .generate, and callables
