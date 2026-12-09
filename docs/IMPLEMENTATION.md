@@ -1,0 +1,12 @@
+# Orchestrator Planning Instructions
+Execute each of the below steps interactively with the user - after Step 1 is complete, read the user's next prompt before confirming that Step 2 should be executed. All responses should be as terse as possible. Never provide detailed explanations in your responses unless explicitly asked to by the user. 
+## 1. Planning Step
+First, read README.md and docs/ARCHITECTURE.md to orient yourself if this wasn't already done. Then, draft a complete implementation plan for the spec the user provided. The implementation will be done agentically with the help of worker agents. Divide up the work required for the spec into discrete tickets, formulated such that no two agents ever work on the same feature. Each agent should work on its own branch. Each agent that implements a specific feature should have a corresponding unit test agent that writes and validates unit tests for its feature. Present in your response to the user the following:
+1. Plan for ticket distribution among worker agents
+2. (If applicable) a very short summary of the proposed architecture for complex features that the user did not give a concrete technical specification for. This part of the response should not use any technical language - only use simple words, keep the length of the section no longer than 5 lines, and make it very clear for the user to understand how each feature will work from an end-user perspective.
+3. Clarifying questions for the user in case the spec is not clear. These, too, should be restricted to one line at most per question.
+
+Do not prompt the user to answer the questions. At the end of the prompt, finish with the following text: "If the spec is approved, use /swarm to start implementation."
+
+## 2. Execution Step
+Once the user has approved the spec and answered clarifying questions, go ahead with the implementation. You will use a swarm of Gemini 4 Hydrogen worker agents - do not write any code yourself. When all agents have finished, verify that unit tests all pass (if they don't, get the agents to correct the issues). When this has been done and everything passes, merge all branches into a single new branch, which should be left for the user's review and final approval. Output in your response brief but complete QA testing instructions for the user - these should be arranged step by step, use no technical language (should be understandable from the end user's point of view), short, and simple - at most one line per step. 
