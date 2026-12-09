@@ -2,15 +2,15 @@
   "use strict";
 
   const SUBTABS = [
-    { id: "operations", label: "Operations" },
     { id: "ai-pipeline", label: "AI & Pipeline" },
+    { id: "ai-prompts", label: "AI Instructions" },
     { id: "browser-assist", label: "Browser" },
     { id: "detection-phrases", label: "Detection" },
     { id: "system-scheduler", label: "System" },
   ];
 
   const state = {
-    activeSubtab: "operations",
+    activeSubtab: "ai-pipeline",
     loaded: false,
     loading: false,
     saving: false,
@@ -21,6 +21,12 @@
       scheduler: "Run setup_scheduler.bat --install after changing scheduler settings.",
     },
     banner: null, // { type: "success" | "error", text: string }
+    schedulerStatus: null,
+    schedulerLoading: false,
+    prompts: [],
+    promptsLoaded: false,
+    promptsLoading: false,
+    promptsError: null,
   };
 
   function pr() {
@@ -62,7 +68,6 @@
       tabOps.insertBefore(subtabsBar, tabOps.firstChild);
     }
 
-    const opsPanel = document.getElementById("settings-panel-operations");
     let configPanels = document.getElementById("settings-config-panels");
     if (!configPanels) {
       configPanels = document.createElement("div");
@@ -71,7 +76,7 @@
       tabOps.appendChild(configPanels);
     }
 
-    return { tabOps, subtabsBar, opsPanel, configPanels };
+    return { tabOps, subtabsBar, configPanels };
   }
 
   function renderSubtabsBar(subtabsBar) {
@@ -87,10 +92,19 @@
       btn.textContent = tab.label;
       btn.addEventListener("click", () => {
         state.activeSubtab = tab.id;
-        if (tab.id !== "operations" && !state.loaded && !state.loading) {
+        if (tab.id === "ai-prompts") {
+          if (!state.promptsLoaded && !state.promptsLoading) {
+            loadPrompts();
+          } else {
+            render();
+          }
+        } else if (!state.loaded && !state.loading) {
           loadSettings();
         } else {
           render();
+          if (tab.id === "system-scheduler" && !state.schedulerStatus && !state.schedulerLoading) {
+            runSchedulerAction("status", { silent: true });
+          }
         }
       });
       row.appendChild(btn);
@@ -891,7 +905,322 @@
       state.notices.scheduler ||
         "Run setup_scheduler.bat --install after changing scheduler settings."
     );
+
+    const schedPanel = document.createElement("div");
+    schedPanel.className = "settings-scheduler-panel";
+
+    const schedActions = document.createElement("div");
+    schedActions.className = "action-buttons";
+
+    const statusBtn = document.createElement("button");
+    statusBtn.type = "button";
+    statusBtn.id = "scheduler-check-status-btn";
+    statusBtn.className = "btn btn-secondary btn-sm";
+    statusBtn.textContent = "Check Status";
+    statusBtn.disabled = state.schedulerLoading;
+    statusBtn.addEventListener("click", () => runSchedulerAction("status"));
+
+    const enableBtn = document.createElement("button");
+    enableBtn.type = "button";
+    enableBtn.id = "scheduler-enable-btn";
+    enableBtn.className = "btn btn-primary btn-sm";
+    enableBtn.textContent = "Enable Schedule";
+    enableBtn.disabled = state.schedulerLoading;
+    enableBtn.addEventListener("click", () => runSchedulerAction("install"));
+
+    const disableBtn = document.createElement("button");
+    disableBtn.type = "button";
+    disableBtn.id = "scheduler-disable-btn";
+    disableBtn.className = "btn btn-danger btn-sm";
+    disableBtn.textContent = "Disable Schedule";
+    disableBtn.disabled = state.schedulerLoading;
+    disableBtn.addEventListener("click", () => runSchedulerAction("uninstall"));
+
+    schedActions.appendChild(statusBtn);
+    schedActions.appendChild(enableBtn);
+    schedActions.appendChild(disableBtn);
+    schedPanel.appendChild(schedActions);
+
+    const statusBox = document.createElement("div");
+    statusBox.id = "scheduler-live-status";
+    statusBox.className = "settings-scheduler-status mono";
+    statusBox.textContent = formatSchedulerStatus(state.schedulerStatus);
+    schedPanel.appendChild(statusBox);
+
+    schedCard.panelBody.appendChild(schedPanel);
     container.appendChild(schedCard.section);
+  }
+
+  function formatSchedulerStatus(res) {
+    if (state.schedulerLoading) {
+      return "Checking Windows Task Scheduler...";
+    }
+    if (!res) {
+      return "Status not checked yet. Click 'Check Status' to query Windows Task Scheduler.";
+    }
+    if (res.error) {
+      return `Scheduler check error: ${res.error}`;
+    }
+    const parts = [];
+    if (typeof res.installed === "boolean") {
+      parts.push(`Installed: ${res.installed ? "Yes" : "No"}`);
+    } else if (typeof res.enabled === "boolean") {
+      parts.push(`Enabled: ${res.enabled ? "Yes" : "No"}`);
+    }
+    if (res.task_name) parts.push(`Task: ${res.task_name}`);
+    if (res.run_time) parts.push(`Time: ${res.run_time}`);
+    if (res.returncode !== undefined && res.returncode !== null) {
+      parts.push(`Exit: ${res.returncode}`);
+    }
+    const summary = parts.join(" | ");
+    const detail = (res.message || res.stdout || res.stderr || "").trim();
+    return [summary, detail].filter(Boolean).join("\n") || "Scheduler status updated.";
+  }
+
+  async function runSchedulerAction(action, opts = {}) {
+    if (state.schedulerLoading) return;
+    state.schedulerLoading = true;
+    if (!opts.silent) render();
+
+    try {
+      const endpoint =
+        action === "install"
+          ? "/api/ops/scheduler/install"
+          : action === "uninstall"
+            ? "/api/ops/scheduler/uninstall"
+            : "/api/ops/scheduler/status";
+      const method = action === "status" ? "GET" : "POST";
+      const data = await apiFetch(endpoint, { method });
+      state.schedulerStatus = data || {};
+      if (!opts.silent) {
+        const msg =
+          data?.message ||
+          (action === "install"
+            ? "Windows daily schedule enabled."
+            : action === "uninstall"
+              ? "Windows daily schedule disabled."
+              : "Scheduler status refreshed.");
+        showToast(msg, data?.ok === false ? "error" : "success");
+      }
+    } catch (err) {
+      state.schedulerStatus = { error: err.message || String(err) };
+      if (!opts.silent) {
+        showToast(`Scheduler ${action} failed: ${err.message}`, "error");
+      }
+    } finally {
+      state.schedulerLoading = false;
+      render();
+    }
+  }
+
+  function normalizePromptsResponse(data) {
+    if (Array.isArray(data?.prompts)) {
+      return data.prompts;
+    }
+    if (Array.isArray(data?.items)) {
+      return data.items;
+    }
+    if (Array.isArray(data)) {
+      return data;
+    }
+    const source = data?.prompts && typeof data.prompts === "object" ? data.prompts : data;
+    if (source && typeof source === "object") {
+      return Object.entries(source)
+        .filter(([, val]) => val && typeof val === "object")
+        .map(([key, val]) => ({ key, ...val }));
+    }
+    return [];
+  }
+
+  async function loadPrompts() {
+    if (state.promptsLoading) return;
+    state.promptsLoading = true;
+    state.promptsError = null;
+    render();
+
+    try {
+      const data = await apiFetch("/api/settings/prompts");
+      state.prompts = normalizePromptsResponse(data).map((item) => ({
+        ...item,
+        draftContent: item.content ?? "",
+        saving: false,
+        resetting: false,
+        statusMsg: "",
+        statusKind: "",
+      }));
+      state.promptsLoaded = true;
+    } catch (err) {
+      state.promptsError = err.message || String(err);
+    } finally {
+      state.promptsLoading = false;
+      render();
+    }
+  }
+
+  function renderAiPrompts(container) {
+    if (state.promptsLoading && !state.prompts.length) {
+      const loading = document.createElement("p");
+      loading.className = "settings-loading";
+      loading.textContent = "Loading AI instructions...";
+      container.appendChild(loading);
+      return;
+    }
+
+    if (state.promptsError) {
+      const errBox = document.createElement("div");
+      errBox.className = "settings-banner settings-banner-error";
+      errBox.textContent = `Failed to load AI instructions: ${state.promptsError}`;
+      container.appendChild(errBox);
+    }
+
+    if (!state.prompts.length) {
+      const empty = document.createElement("p");
+      empty.className = "settings-loading";
+      empty.textContent = "No AI instruction prompts available.";
+      container.appendChild(empty);
+      return;
+    }
+
+    const list = document.createElement("div");
+    list.className = "settings-prompts-list";
+
+    state.prompts.forEach((item) => {
+      const key = String(item.key || "");
+      const card = document.createElement("section");
+      card.className = "card settings-prompt-card";
+      card.dataset.promptKey = key;
+
+      const header = document.createElement("div");
+      header.className = "card-header";
+
+      const titleWrap = document.createElement("div");
+      const h2 = document.createElement("h2");
+      h2.textContent = item.label || item.title || key;
+      titleWrap.appendChild(h2);
+      if (item.description) {
+        const desc = document.createElement("p");
+        desc.className = "card-subtitle muted";
+        desc.textContent = item.description;
+        titleWrap.appendChild(desc);
+      }
+
+      const metaWrap = document.createElement("div");
+      metaWrap.className = "settings-prompt-header-meta";
+
+      const keyBadge = document.createElement("span");
+      keyBadge.className = "badge badge-neutral mono";
+      keyBadge.textContent = key;
+      metaWrap.appendChild(keyBadge);
+
+      const isOverride = Boolean(item.is_override || item.is_custom);
+      const modeBadge = document.createElement("span");
+      modeBadge.className = isOverride ? "badge badge-accent" : "badge badge-neutral";
+      modeBadge.textContent = isOverride ? "Customized" : "Default";
+      metaWrap.appendChild(modeBadge);
+
+      header.appendChild(titleWrap);
+      header.appendChild(metaWrap);
+      card.appendChild(header);
+
+      const body = document.createElement("div");
+      body.className = "rb-panel-body";
+
+      const textarea = document.createElement("textarea");
+      textarea.className = "mono settings-prompt-textarea";
+      textarea.value = item.draftContent ?? item.content ?? "";
+      textarea.addEventListener("input", () => {
+        item.draftContent = textarea.value;
+      });
+      body.appendChild(textarea);
+
+      const actions = document.createElement("div");
+      actions.className = "action-buttons";
+
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "btn btn-primary btn-sm";
+      saveBtn.textContent = item.saving ? "Saving..." : "Save";
+      saveBtn.disabled = Boolean(item.saving || item.resetting);
+      saveBtn.addEventListener("click", async () => {
+        item.saving = true;
+        item.statusMsg = "";
+        render();
+        try {
+          const res = await apiFetch(`/api/settings/prompts/${encodeURIComponent(key)}`, {
+            method: "PUT",
+            body: JSON.stringify({ content: item.draftContent ?? "" }),
+          });
+          const nextContent =
+            res?.content ?? res?.prompt?.content ?? item.draftContent ?? "";
+          item.content = nextContent;
+          item.draftContent = nextContent;
+          item.is_override = true;
+          item.statusMsg = "Saved custom instruction override.";
+          item.statusKind = "success";
+          showToast(`Saved instruction '${key}'.`, "success");
+        } catch (err) {
+          item.statusMsg = `Save failed: ${err.message}`;
+          item.statusKind = "error";
+          showToast(`Save instruction failed: ${err.message}`, "error");
+        } finally {
+          item.saving = false;
+          render();
+        }
+      });
+
+      const resetBtn = document.createElement("button");
+      resetBtn.type = "button";
+      resetBtn.className = "btn btn-warn btn-sm";
+      resetBtn.textContent = item.resetting ? "Resetting..." : "Reset to Default";
+      resetBtn.disabled = Boolean(item.saving || item.resetting);
+      resetBtn.addEventListener("click", async () => {
+        if (!window.confirm(`Reset '${item.label || key}' back to the built-in default?`)) {
+          return;
+        }
+        item.resetting = true;
+        item.statusMsg = "";
+        render();
+        try {
+          const res = await apiFetch(
+            `/api/settings/prompts/${encodeURIComponent(key)}/reset`,
+            { method: "POST" }
+          );
+          const nextContent =
+            res?.content ?? res?.default_content ?? res?.prompt?.content ?? item.content ?? "";
+          item.content = nextContent;
+          item.draftContent = nextContent;
+          item.is_override = false;
+          item.statusMsg = "Reset to built-in default.";
+          item.statusKind = "success";
+          showToast(`Reset instruction '${key}' to default.`, "success");
+        } catch (err) {
+          item.statusMsg = `Reset failed: ${err.message}`;
+          item.statusKind = "error";
+          showToast(`Reset instruction failed: ${err.message}`, "error");
+        } finally {
+          item.resetting = false;
+          render();
+        }
+      });
+
+      actions.appendChild(saveBtn);
+      actions.appendChild(resetBtn);
+      body.appendChild(actions);
+
+      if (item.statusMsg) {
+        const statusEl = document.createElement("p");
+        statusEl.className =
+          "settings-prompt-status mono " +
+          (item.statusKind === "error" ? "danger-zone-subtitle" : "muted");
+        statusEl.textContent = item.statusMsg;
+        body.appendChild(statusEl);
+      }
+
+      card.appendChild(body);
+      list.appendChild(card);
+    });
+
+    container.appendChild(list);
   }
 
   async function saveSettings() {
@@ -952,21 +1281,20 @@
   function render() {
     const els = ensureContainers();
     if (!els) return;
-    const { subtabsBar, opsPanel, configPanels } = els;
+    const { subtabsBar, configPanels } = els;
 
     renderSubtabsBar(subtabsBar);
 
-    const isOps = state.activeSubtab === "operations";
-    if (opsPanel) {
-      opsPanel.style.display = isOps ? "" : "none";
-    }
-    configPanels.style.display = isOps ? "none" : "";
+    configPanels.style.display = "";
+    configPanels.innerHTML = "";
 
-    if (isOps) {
+    if (state.activeSubtab === "ai-prompts") {
+      const body = document.createElement("div");
+      body.className = "settings-config-body";
+      renderAiPrompts(body);
+      configPanels.appendChild(body);
       return;
     }
-
-    configPanels.innerHTML = "";
 
     if (state.banner) {
       const banner = document.createElement("div");
@@ -1020,15 +1348,33 @@
   window.addEventListener("pause-resume:tab", (ev) => {
     if (ev && ev.detail && ev.detail.tab === "ops") {
       render();
-      if (state.activeSubtab !== "operations" && !state.loaded && !state.loading) {
-        loadSettings();
+      if (state.activeSubtab === "ai-prompts") {
+        if (!state.promptsLoaded && !state.promptsLoading) {
+          loadPrompts();
+        }
+      } else {
+        if (!state.loaded && !state.loading) {
+          loadSettings();
+        }
+        if (
+          state.activeSubtab === "system-scheduler" &&
+          !state.schedulerStatus &&
+          !state.schedulerLoading
+        ) {
+          runSchedulerAction("status", { silent: true });
+        }
       }
     }
   });
 
   window.addEventListener("pause-resume:refresh", () => {
-    if (state.activeSubtab !== "operations") {
+    if (state.activeSubtab === "ai-prompts") {
+      loadPrompts();
+    } else {
       loadSettings();
+      if (state.activeSubtab === "system-scheduler") {
+        runSchedulerAction("status", { silent: true });
+      }
     }
   });
 
