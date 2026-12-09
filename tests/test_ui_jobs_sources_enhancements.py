@@ -776,10 +776,14 @@ def test_jobs_and_sources_enhancements_browser_flow(tmp_path: Path) -> None:
 
                 if path == f"/api/jobs/{job1_id}" and method == "GET":
                     data = client.get(path).json()
-                    data.setdefault("resume_match_score", 0.72)
-                    data.setdefault("deterministic_fit_reason", "Matched Python, Backend")
-                    data.setdefault("user_notes", "Check referral")
-                    data.setdefault("follow_up_date", "2026-12-20")
+                    if data.get("resume_match_score") is None:
+                        data["resume_match_score"] = 0.72
+                    if data.get("deterministic_fit_reason") is None:
+                        data["deterministic_fit_reason"] = "Matched Python, Backend"
+                    if data.get("user_notes") is None:
+                        data["user_notes"] = "Check referral"
+                    if data.get("follow_up_date") is None:
+                        data["follow_up_date"] = "2026-12-20"
                     route.fulfill(status=200, headers={"content-type": "application/json"}, body=json.dumps(data))
                     return
 
