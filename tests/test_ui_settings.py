@@ -100,10 +100,13 @@ def test_settings_tab_js_served_and_valid(tmp_path: Path) -> None:
     assert "//cdn" not in js
     assert "about:blank" not in js
 
-    # Subtabs and key settings controls
+    # Subtabs and key settings controls ("Operations" moved to top-level Operations tab)
+    assert '"Operations"' not in js
+    assert '"operations"' not in js
+    assert 'activeSubtab: "ai-pipeline"' in js
     for label in (
-        '"Operations"',
         '"AI & Pipeline"',
+        '"AI Instructions"',
         '"Browser"',
         '"Detection"',
         '"System"',
@@ -187,14 +190,16 @@ def test_danger_zone_html_structure_and_copy(tmp_path: Path) -> None:
     tracker = _DOMTracker()
     tracker.feed(resp.text)
 
-    ops_panel = tracker.by_id("settings-panel-operations")
-    assert ops_panel is not None
+    assert tracker.by_id("settings-panel-operations") is None
+
+    ops_tab = tracker.by_id("tab-operations")
+    assert ops_tab is not None
 
     danger_card = tracker.by_id("danger-zone-card")
     assert danger_card is not None
     assert "card" in danger_card["classes"]
     assert "danger-zone-card" in danger_card["classes"]
-    assert "settings-panel-operations" in danger_card["ancestors"]
+    assert "tab-operations" in danger_card["ancestors"]
 
     card_text = "".join(danger_card["text_parts"])
     assert "Danger Zone" in card_text
@@ -323,7 +328,7 @@ def _extract_js_block(js: str, signature: str) -> str:
 
 def test_danger_zone_reset_buttons_confirm_endpoints_and_refresh_wiring(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
-    resp = client.get("/static/app.js")
+    resp = client.get("/static/operations_tab.js")
     assert resp.status_code == 200
     js = resp.text.replace("\r\n", "\n")
 
@@ -361,13 +366,15 @@ def test_danger_zone_reset_buttons_confirm_endpoints_and_refresh_wiring(tmp_path
     assert 'method: "POST"' in fn_body
     assert "JSON.stringify({ confirm: true })" in fn_body
     assert "showToast(" in fn_body
-    assert "if (opts.clearSelection)" in fn_body
+    assert "if (opts.clearSelection" in fn_body
+    assert "clearJobSelection" in fn_body
     for refresh_call in (
+        "loadBackups()",
         "loadSummary()",
         "loadJobs()",
         "loadBoards()",
         "loadVault()",
-        "loadOperations()",
+        "loadAnalytics()",
         "loadFiltersMeta()",
         "loadHome()",
     ):

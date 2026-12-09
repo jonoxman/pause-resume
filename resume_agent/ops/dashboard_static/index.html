@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Pause-Resume</title>
   <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/operations.css">
 </head>
 <body>
   <header class="topbar">
@@ -19,6 +20,7 @@
         <button type="button" class="tab-btn" data-tab="resume-bank">Profile</button>
         <button type="button" class="tab-btn" data-tab="filters">Filters</button>
         <button type="button" class="tab-btn" data-tab="boards">Sources</button>
+        <button type="button" class="tab-btn" data-tab="operations">Operations</button>
         <button type="button" class="tab-btn" data-tab="ops">Settings</button>
       </nav>
       <div class="topbar-actions">
@@ -503,6 +505,53 @@
         </div>
       </div>
 
+      <div class="card table-card" id="pipeline-runs-card">
+        <div class="card-header">
+          <h2>Daily Pipeline Runs</h2>
+          <span class="muted" id="pipeline-runs-count-label">0 runs</span>
+        </div>
+        <div class="table-wrap scrollable-list-box" id="pipeline-runs-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Trigger</th>
+                <th>Profile</th>
+                <th>Status</th>
+                <th>Started</th>
+                <th>Finished</th>
+                <th>Discovered</th>
+                <th>Passed</th>
+                <th>Tailored</th>
+                <th>Drafted</th>
+                <th>Stale Closed</th>
+                <th>Errors</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody id="pipeline-runs-tbody">
+              <tr><td colspan="13" class="empty-cell">No daily pipeline runs recorded.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" id="analytics-digest-card">
+        <div class="card-header">
+          <h2>Latest Daily Digest</h2>
+          <span class="muted mono" id="digest-meta">No digest loaded</span>
+        </div>
+        <div class="digest-picker-bar">
+          <label for="digest-date-select">Past Digests</label>
+          <select id="digest-date-select" aria-label="Past Digests">
+            <option value="">Latest Digest</option>
+          </select>
+        </div>
+        <div id="digest-viewer" class="digest-viewer">
+          <p class="muted">No daily Markdown digest found yet.</p>
+        </div>
+      </div>
+
       <div class="analytics-grid">
         <div class="card" id="analytics-fit-tiers-card">
           <div class="card-header">
@@ -849,115 +898,207 @@
 
     <section id="tab-filters" class="tab-panel"></section>
 
-    <section id="tab-ops" class="tab-panel">
-      <div id="settings-subtabs-bar" class="card rb-toolbar"></div>
+    <section id="tab-operations" class="tab-panel">
+      <div class="card ops-mode-bar">
+        <div class="ops-mode-bar-inner">
+          <label class="ops-toggle-label" for="ops-dry-run-toggle">
+            <input type="checkbox" id="ops-dry-run-toggle">
+            <span>Preview Only (Dry Run)</span>
+          </label>
+          <span class="muted ops-mode-hint">When enabled, Pipeline, Discovery, Batch Tailoring, Maintenance, and Batch Apply simulate actions without modifying data.</span>
+        </div>
+      </div>
 
-      <div id="settings-panel-operations" class="settings-subpanel active">
-        <div class="ops-top-grid">
-          <div class="card ops-card">
-            <div class="card-header">
-              <h2>Pipeline, Backup &amp; Maintenance</h2>
+      <div class="card ops-task-card" id="ops-task-card">
+        <div class="card-header">
+          <div class="ops-task-header-left">
+            <h2>Live Task Monitor</h2>
+            <span id="ops-task-status-badge" class="badge badge-neutral">idle</span>
+          </div>
+          <div class="action-buttons">
+            <button type="button" id="ops-task-stop-btn" class="btn btn-danger btn-sm" disabled>Stop</button>
+          </div>
+        </div>
+        <div class="ops-task-body">
+          <div class="ops-task-meta-row">
+            <strong id="ops-task-name">No active task</strong>
+            <span id="ops-task-meta" class="muted mono"></span>
+          </div>
+          <pre id="ops-task-logs" class="ops-task-logs mono">No active task. Start an operation below to stream live output.</pre>
+        </div>
+      </div>
+
+      <div class="ops-top-grid">
+        <div class="card ops-card">
+          <div class="card-header">
+            <h2>Pipeline, Discovery &amp; Batch Runs</h2>
+          </div>
+          <div class="ops-card-body">
+            <div class="ops-subsection">
+              <div class="ops-subsection-head">
+                <h3>Full Daily Pipeline</h3>
+                <button type="button" id="run-daily-btn" class="btn btn-primary btn-sm">Run Pipeline</button>
+              </div>
+              <p class="muted">Runs discovery, prefiltering, batch tailoring, answer drafting, and maintenance end-to-end.</p>
             </div>
-            <div class="ops-card-body">
-              <p class="muted">Trigger the daily pipeline, run stale-link/ghosting maintenance, or create an atomic SQLite backup into <span class="mono">data/backups/</span>.</p>
+
+            <div class="ops-subsection">
+              <h3>Find Jobs (Discovery Only)</h3>
+              <div class="ops-inline-row">
+                <select id="ops-discover-source" aria-label="Discovery source">
+                  <option value="all">All Sources</option>
+                  <option value="ats">ATS Boards</option>
+                  <option value="jobspy">JobSpy</option>
+                  <option value="feeds">Remote Feeds</option>
+                  <option value="aggregators">API Aggregators</option>
+                </select>
+                <button type="button" id="ops-discover-btn" class="btn btn-secondary btn-sm">Find Jobs</button>
+              </div>
+            </div>
+
+            <div class="ops-subsection">
+              <h3>Batch Tailoring (<span class="mono">run_agent.py</span>)</h3>
+              <div class="ops-inline-row">
+                <div class="action-buttons" id="ops-tailor-presets">
+                  <button type="button" class="btn btn-secondary btn-sm" data-tailor-max="5">Tailor 5</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-tailor-max="10">Tailor 10</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-tailor-max="20">Tailor 20</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-tailor-max="all">Tailor All</button>
+                </div>
+                <div class="ops-custom-batch">
+                  <input type="number" id="ops-tailor-custom-input" min="1" step="1" placeholder="Custom #" aria-label="Custom batch size">
+                  <button type="button" id="ops-tailor-custom-btn" class="btn btn-primary btn-sm">Run Custom</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="ops-subsection">
+              <h3>Batch Apply</h3>
+              <div class="ops-inline-row ops-batch-apply-row">
+                <div class="ops-compact-field">
+                  <label for="ops-batch-apply-limit">Job Limit</label>
+                  <input type="number" id="ops-batch-apply-limit" min="1" step="1" value="5">
+                </div>
+                <div class="ops-compact-field">
+                  <label for="ops-batch-apply-tabs">Parallel Tabs</label>
+                  <input type="number" id="ops-batch-apply-tabs" min="1" max="10" step="1" value="3">
+                </div>
+                <button type="button" id="ops-batch-apply-btn" class="btn btn-primary btn-sm">Batch Apply</button>
+              </div>
+            </div>
+
+            <p id="ops-action-status-msg" class="muted mono" aria-live="polite"></p>
+          </div>
+        </div>
+
+        <div class="card ops-card">
+          <div class="card-header">
+            <h2>Maintenance &amp; Setup Health</h2>
+          </div>
+          <div class="ops-card-body">
+            <div class="ops-subsection">
+              <h3>Pipeline Maintenance</h3>
+              <p class="muted">Run all maintenance tasks together or run individual cleanup checks.</p>
               <div class="action-buttons">
-                <button type="button" id="run-daily-btn" class="btn btn-primary">Run Pipeline</button>
-                <button type="button" id="run-maintenance-btn" class="btn btn-secondary">Maintenance</button>
-                <button type="button" id="run-backup-btn" class="btn btn-secondary">Backup DB</button>
+                <button type="button" id="run-maintenance-btn" class="btn btn-primary btn-sm">Run All Maintenance</button>
+                <button type="button" id="ops-maint-links-btn" class="btn btn-secondary btn-sm" data-maint-task="check_links">Check Broken Links</button>
+                <button type="button" id="ops-maint-ghosted-btn" class="btn btn-secondary btn-sm" data-maint-task="mark_ghosted">Mark Ghosted</button>
+                <button type="button" id="ops-maint-cleanup-btn" class="btn btn-secondary btn-sm" data-maint-task="cleanup">Clean Up Old Files</button>
               </div>
-              <p id="ops-action-status-msg" class="muted mono"></p>
-              <p id="backup-status-msg" class="muted mono"></p>
             </div>
-          </div>
-        </div>
 
-        <div class="card table-card" id="pipeline-runs-card">
-          <div class="card-header">
-            <h2>Daily Pipeline Runs</h2>
-            <span class="muted" id="pipeline-runs-count-label">0 runs</span>
-          </div>
-          <div class="table-wrap scrollable-list-box" id="pipeline-runs-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Trigger</th>
-                  <th>Profile</th>
-                  <th>Status</th>
-                  <th>Started</th>
-                  <th>Finished</th>
-                  <th>Discovered</th>
-                  <th>Passed</th>
-                  <th>Tailored</th>
-                  <th>Drafted</th>
-                  <th>Stale Closed</th>
-                  <th>Errors</th>
-                  <th>Notes</th>
-                </tr>
-              </thead>
-              <tbody id="pipeline-runs-tbody">
-                <tr><td colspan="13" class="empty-cell">No daily pipeline runs recorded.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2>Latest Daily Digest</h2>
-            <span class="muted mono" id="digest-meta">No digest loaded</span>
-          </div>
-          <div id="digest-viewer" class="digest-viewer">
-            <p class="muted">No daily Markdown digest found yet.</p>
-          </div>
-        </div>
-
-        <div class="card danger-zone-card" id="danger-zone-card">
-          <div class="card-header">
-            <div>
-              <h2>Danger Zone — Destructive Actions</h2>
-              <p class="card-subtitle danger-zone-subtitle">Irreversible actions that permanently delete stored pipeline data, metadata, answers, or user configuration.</p>
-            </div>
-          </div>
-          <div class="danger-zone-body">
-            <div class="danger-zone-warning" role="alert">
-              <strong>Warning:</strong> These actions are destructive and irreversible. Each action asks for confirmation before deleting data and cannot run while the pipeline is active.
-            </div>
-            <div class="danger-zone-list">
-              <div class="danger-zone-row">
-                <div class="danger-zone-row-info">
-                  <strong>Reset All Pipeline Data</strong>
-                  <p class="muted">Deletes all runtime data including the DB, jobs, tailored resumes, backups, digests, logs, queues, and Answer Pool. Keeps <span class="mono">user_data/</span> and browser profile.</p>
-                </div>
-                <button type="button" id="reset-pipeline-data-btn" class="btn btn-danger">Reset All Pipeline Data</button>
+            <div class="ops-subsection">
+              <div class="ops-subsection-head">
+                <h3>Setup Health Check</h3>
+                <button type="button" id="ops-health-check-btn" class="btn btn-secondary btn-sm">Check Setup</button>
               </div>
-              <div class="danger-zone-row">
-                <div class="danger-zone-row-info">
-                  <strong>Clear Pipeline Metadata</strong>
-                  <p class="muted">Clears discovery runs, pipeline runs, job events, failed board cache, tracked ATS boards, and company overrides. Keeps jobs, Answer Pool, and <span class="mono">user_data/</span>.</p>
-                </div>
-                <button type="button" id="reset-pipeline-metadata-btn" class="btn btn-danger">Clear Pipeline Metadata</button>
-              </div>
-              <div class="danger-zone-row">
-                <div class="danger-zone-row-info">
-                  <strong>Clear All Data &amp; User Data</strong>
-                  <p class="muted">Wipes all pipeline data AND clears <span class="mono">user_data/</span> (profile, config, and resume bank), restoring blank template files.</p>
-                </div>
-                <button type="button" id="reset-user-data-btn" class="btn btn-danger">Clear All Data &amp; User Data</button>
-              </div>
-              <div class="danger-zone-row">
-                <div class="danger-zone-row-info">
-                  <strong>Reset Answer Pool</strong>
-                  <p class="muted">Clears all saved Human and Auto entries in the Answer Pool. Keeps jobs, metadata, and <span class="mono">user_data/</span>.</p>
-                </div>
-                <button type="button" id="reset-answer-pool-btn" class="btn btn-danger">Reset Answer Pool</button>
+              <div id="ops-health-check-list" class="ops-health-list">
+                <p class="muted">Click "Check Setup" to verify Python, pdflatex, agy CLI, Patchright, and config files.</p>
               </div>
             </div>
-            <p id="danger-zone-status-msg" class="muted mono" aria-live="polite"></p>
           </div>
         </div>
       </div>
 
+      <div class="card" id="ops-backups-card">
+        <div class="card-header">
+          <div>
+            <h2>Database Backups &amp; Restore</h2>
+            <p class="card-subtitle muted">Create atomic SQLite snapshots into <span class="mono">data/backups/</span> or restore a saved backup.</p>
+          </div>
+          <div class="action-buttons">
+            <button type="button" id="run-backup-btn" class="btn btn-primary btn-sm">Backup DB</button>
+            <button type="button" id="ops-backups-refresh-btn" class="btn btn-secondary btn-sm">Refresh List</button>
+          </div>
+        </div>
+        <div class="ops-card-body">
+          <p id="backup-status-msg" class="muted mono" aria-live="polite"></p>
+          <div class="table-wrap scrollable-list-box" id="ops-backups-wrap">
+            <table id="ops-backups-table">
+              <thead>
+                <tr>
+                  <th>Filename</th>
+                  <th>Size</th>
+                  <th>Modified</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="ops-backups-tbody">
+                <tr><td colspan="4" class="empty-cell">Loading backups...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card danger-zone-card" id="danger-zone-card">
+        <div class="card-header">
+          <div>
+            <h2>Danger Zone — Destructive Actions</h2>
+            <p class="card-subtitle danger-zone-subtitle">Irreversible actions that permanently delete stored pipeline data, metadata, answers, or user configuration.</p>
+          </div>
+        </div>
+        <div class="danger-zone-body">
+          <div class="danger-zone-warning" role="alert">
+            <strong>Warning:</strong> These actions are destructive and irreversible. Each action asks for confirmation before deleting data and cannot run while the pipeline is active.
+          </div>
+          <div class="danger-zone-list">
+            <div class="danger-zone-row">
+              <div class="danger-zone-row-info">
+                <strong>Reset All Pipeline Data</strong>
+                <p class="muted">Deletes all runtime data including the DB, jobs, tailored resumes, backups, digests, logs, queues, and Answer Pool. Keeps <span class="mono">user_data/</span> and browser profile.</p>
+              </div>
+              <button type="button" id="reset-pipeline-data-btn" class="btn btn-danger">Reset All Pipeline Data</button>
+            </div>
+            <div class="danger-zone-row">
+              <div class="danger-zone-row-info">
+                <strong>Clear Pipeline Metadata</strong>
+                <p class="muted">Clears discovery runs, pipeline runs, job events, failed board cache, tracked ATS boards, and company overrides. Keeps jobs, Answer Pool, and <span class="mono">user_data/</span>.</p>
+              </div>
+              <button type="button" id="reset-pipeline-metadata-btn" class="btn btn-danger">Clear Pipeline Metadata</button>
+            </div>
+            <div class="danger-zone-row">
+              <div class="danger-zone-row-info">
+                <strong>Clear All Data &amp; User Data</strong>
+                <p class="muted">Wipes all pipeline data AND clears <span class="mono">user_data/</span> (profile, config, and resume bank), restoring blank template files.</p>
+              </div>
+              <button type="button" id="reset-user-data-btn" class="btn btn-danger">Clear All Data &amp; User Data</button>
+            </div>
+            <div class="danger-zone-row">
+              <div class="danger-zone-row-info">
+                <strong>Reset Answer Pool</strong>
+                <p class="muted">Clears all saved Human and Auto entries in the Answer Pool. Keeps jobs, metadata, and <span class="mono">user_data/</span>.</p>
+              </div>
+              <button type="button" id="reset-answer-pool-btn" class="btn btn-danger">Reset Answer Pool</button>
+            </div>
+          </div>
+          <p id="danger-zone-status-msg" class="muted mono" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-ops" class="tab-panel">
+      <div id="settings-subtabs-bar" class="card rb-toolbar"></div>
       <div id="settings-config-panels"></div>
     </section>
   </main>
@@ -966,6 +1107,7 @@
   <script src="/static/profile_tab.js"></script>
   <script src="/static/filters_tab.js"></script>
   <script src="/static/sources_tab.js"></script>
+  <script src="/static/operations_tab.js"></script>
   <script src="/static/settings_tab.js"></script>
 </body>
 </html>

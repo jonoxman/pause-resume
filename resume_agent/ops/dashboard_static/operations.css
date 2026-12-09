@@ -1,0 +1,275 @@
+/* Past Digests Picker in Analytics */
+.digest-picker-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-alt);
+  flex-wrap: wrap;
+}
+
+.digest-picker-bar label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.digest-picker-bar select {
+  min-width: 220px;
+  max-width: 340px;
+}
+
+/* Operations Tab */
+.ops-mode-bar {
+  margin-bottom: 16px;
+}
+
+.ops-mode-bar-inner {
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ops-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.ops-toggle-label input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ops-mode-hint {
+  font-size: 12px;
+}
+
+/* Live Task Monitor */
+.ops-task-card {
+  margin-bottom: 16px;
+}
+
+.ops-task-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ops-task-body {
+  padding: 12px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ops-task-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.ops-task-logs {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-nested);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  max-height: 220px;
+  min-height: 76px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Operations Action Subsections */
+.ops-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ops-subsection:last-of-type {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.ops-subsection h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ops-subsection-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ops-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ops-inline-row select {
+  min-width: 170px;
+}
+
+.ops-custom-batch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ops-custom-batch input[type="number"] {
+  width: 96px;
+}
+
+.ops-batch-apply-row {
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.ops-compact-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ops-compact-field label {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.ops-compact-field input[type="number"] {
+  width: 92px;
+}
+
+#ops-action-status-msg:empty,
+#backup-status-msg:empty {
+  display: none;
+}
+
+/* Setup Health Check */
+.ops-health-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ops-health-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-alt);
+  flex-wrap: wrap;
+}
+
+.ops-health-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.ops-health-name {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.ops-health-detail {
+  font-size: 12px;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+/* Settings: Scheduler Controls & AI Instructions */
+.settings-scheduler-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-scheduler-status {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.settings-prompts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-prompt-card .card-header {
+  gap: 10px;
+}
+
+.settings-prompt-header-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-prompt-textarea {
+  width: 100%;
+  min-height: 220px;
+  resize: vertical;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.settings-prompt-status {
+  font-size: 12px;
+  min-height: 16px;
+}
+
+@media (max-width: 640px) {
+  .digest-picker-bar select {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .ops-custom-batch input[type="number"],
+  .ops-compact-field input[type="number"] {
+    width: 80px;
+  }
+}

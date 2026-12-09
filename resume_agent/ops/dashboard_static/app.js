@@ -38,8 +38,6 @@
     return null;
   }
 
-  const THEME_STORAGE_KEY = "resume_agent_theme";
-
   function getSystemTheme() {
     if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
       return "dark";
@@ -47,13 +45,10 @@
     return "light";
   }
 
-  function applyTheme(theme, persist = false) {
+  function applyTheme(theme, explicitOverride = false) {
     const clean = theme === "dark" ? "dark" : "light";
-    if (persist) {
+    if (explicitOverride) {
       document.documentElement.dataset.theme = clean;
-      try {
-        window.localStorage.setItem(THEME_STORAGE_KEY, clean);
-      } catch (_) {}
     } else {
       delete document.documentElement.dataset.theme;
     }
@@ -71,17 +66,7 @@
   }
 
   function initTheme() {
-    let saved = null;
-    try {
-      saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    } catch (_) {
-      saved = null;
-    }
-    if (saved === "dark" || saved === "light") {
-      applyTheme(saved, true);
-    } else {
-      applyTheme(getSystemTheme(), false);
-    }
+    applyTheme(getSystemTheme(), false);
     if (window.matchMedia) {
       const mq = window.matchMedia("(prefers-color-scheme: dark)");
       if (typeof mq.addEventListener === "function") {
@@ -771,6 +756,7 @@
     const data = await apiFetch("/api/analytics");
     state.analytics = data;
     renderAnalytics(data);
+    await Promise.allSettled([loadPipelineRuns(), loadDigestPickerAndLatest()]);
   }
 
   function renderAnalytics(data) {
@@ -1439,12 +1425,13 @@
     renderMarkdownSafe(container, (data && data.content) || "");
   }
 
-  async function loadLatestDigest() {
-    const data = await apiFetch("/api/ops/digest/latest");
+  function renderDigestPayload(data) {
     state.digest = data;
     const viewer = el("digest-viewer");
-    if (!data.exists) {
-      el("digest-meta").textContent = "No digest available";
+    const meta = el("digest-meta");
+    if (!viewer || !meta) return;
+    if (!data || !data.exists) {
+      meta.textContent = "No digest available";
       viewer.innerHTML = "";
       const p = document.createElement("p");
       p.className = "muted";
@@ -1452,12 +1439,70 @@
       viewer.appendChild(p);
       return;
     }
-    el("digest-meta").textContent = `${data.filename || "digest.md"} (${data.date || ""})`;
+    meta.textContent = `${data.filename || "digest.md"} (${data.date || ""})`;
     renderMarkdownSafe(viewer, data.text || data.content || "");
   }
 
-  async function loadOperations() {
-    await Promise.all([loadPipelineRuns(), loadLatestDigest()]);
+  async function loadLatestDigest() {
+    const data = await apiFetch("/api/ops/digest/latest");
+    renderDigestPayload(data);
+  }
+
+  async function loadDigestByFilename(filename) {
+    if (!filename) {
+      await loadLatestDigest();
+      return;
+    }
+    const encoded = String(filename)
+      .split("/")
+      .map((part) => encodeURIComponent(part))
+      .join("/");
+    const data = await apiFetch(`/api/ops/digest/${encoded}`);
+    renderDigestPayload(data);
+  }
+
+  async function loadDigestPickerAndLatest() {
+    const select = el("digest-date-select");
+    if (!select) {
+      await loadLatestDigest();
+      return;
+    }
+    const prevValue = select.value;
+    try {
+      const listRes = await apiFetch("/api/ops/digests");
+      const digests = Array.isArray(listRes?.digests) ? listRes.digests : [];
+      select.innerHTML = "";
+      if (!digests.length) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "No digests available";
+        select.appendChild(opt);
+        await loadLatestDigest();
+        return;
+      }
+      digests.forEach((d, idx) => {
+        const opt = document.createElement("option");
+        opt.value = d.filename || "";
+        const dateLabel = d.date || d.filename || "";
+        opt.textContent = idx === 0 ? `${dateLabel} (Latest)` : dateLabel;
+        select.appendChild(opt);
+      });
+      const stillExists = prevValue && digests.some((d) => d.filename === prevValue);
+      const chosen = stillExists ? prevValue : (digests[0].filename || "");
+      select.value = chosen;
+      await loadDigestByFilename(chosen);
+    } catch (_) {
+      await loadLatestDigest();
+    }
+  }
+
+  function clearJobSelection() {
+    state.selectedJobId = null;
+    state.selectedJobDetail = null;
+    const detailContent = el("detail-content");
+    const detailEmpty = el("detail-empty");
+    if (detailContent) detailContent.classList.add("hidden");
+    if (detailEmpty) detailEmpty.classList.remove("hidden");
   }
 
   function splitCsvList(raw) {
@@ -2693,11 +2738,16 @@
           loadVault().catch((e) => showToast(e.message, "error"));
         } else if (tab === "resume-bank") {
           loadResumeBank().catch((e) => showToast(e.message, "error"));
-        } else if (tab === "ops") {
-          loadOperations().catch((e) => showToast(e.message, "error"));
         }
       });
     });
+
+    const digestSelect = el("digest-date-select");
+    if (digestSelect) {
+      digestSelect.addEventListener("change", () => {
+        loadDigestByFilename(digestSelect.value).catch((e) => showToast(e.message, "error"));
+      });
+    }
 
     document.querySelectorAll(".kpi-card[data-filter-status]").forEach((card) => {
       card.addEventListener("click", () => {
@@ -3063,167 +3113,6 @@
       }
     });
 
-    el("run-daily-btn").addEventListener("click", async () => {
-      const btn = el("run-daily-btn");
-      btn.disabled = true;
-      try {
-        const res = await apiFetch("/api/ops/run-daily", { method: "POST" });
-        el("ops-action-status-msg").textContent = `Daily pipeline spawned (${res.trigger}): ${res.command}`;
-        showToast("Daily pipeline launched in a new console window.", "success");
-      } catch (err) {
-        showToast(`Run daily failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    el("run-maintenance-btn").addEventListener("click", async () => {
-      const btn = el("run-maintenance-btn");
-      btn.disabled = true;
-      try {
-        const res = await apiFetch("/api/ops/maintenance", { method: "POST" });
-        const msg = `Maintenance complete: checked ${res.links_checked} links (${res.links_closed} closed), ghosted ${res.ghosted_count}.`;
-        el("ops-action-status-msg").textContent = msg;
-        showToast(msg, "success");
-        await Promise.all([loadSummary(), loadJobs(), loadOperations()]);
-      } catch (err) {
-        showToast(`Maintenance failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    el("run-backup-btn").addEventListener("click", async () => {
-      const btn = el("run-backup-btn");
-      btn.disabled = true;
-      try {
-        const res = await apiFetch("/api/ops/backup", { method: "POST" });
-        el("backup-status-msg").textContent = `Last backup: ${res.filename} at ${formatTimestamp(res.timestamp)}`;
-        showToast(`Backup created: ${res.filename}`, "success");
-      } catch (err) {
-        showToast(`Backup failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    const dangerResetIds = [
-      "reset-pipeline-data-btn",
-      "reset-pipeline-metadata-btn",
-      "reset-user-data-btn",
-      "reset-answer-pool-btn",
-    ];
-
-    async function runDangerZoneReset(opts) {
-      if (!window.confirm(opts.confirmText)) return;
-      const buttons = dangerResetIds.map((id) => el(id)).filter(Boolean);
-      buttons.forEach((b) => {
-        b.disabled = true;
-      });
-      const statusEl = el("danger-zone-status-msg");
-      if (statusEl) {
-        statusEl.textContent = opts.pendingText;
-      }
-      try {
-        const res = await apiFetch(opts.endpoint, {
-          method: "POST",
-          body: JSON.stringify({ confirm: true }),
-        });
-        const msg = opts.formatResult(res);
-        const errList = Array.isArray(res?.errors) ? res.errors : [];
-        if (statusEl) {
-          statusEl.textContent = errList.length ? `${msg} Errors: ${errList.join("; ")}` : msg;
-        }
-        showToast(msg, errList.length ? "error" : "success");
-        if (opts.clearSelection) {
-          state.selectedJobId = null;
-          state.selectedJobDetail = null;
-          el("detail-content").classList.add("hidden");
-          el("detail-empty").classList.remove("hidden");
-        }
-        const refreshes = [loadSummary(), loadJobs(), loadBoards(), loadVault(), loadOperations()];
-        if (opts.refreshMeta) {
-          refreshes.push(loadFiltersMeta(), loadHome());
-        }
-        await Promise.all(refreshes);
-      } catch (err) {
-        const errMsg = `${opts.label} failed: ${err.message}`;
-        if (statusEl) {
-          statusEl.textContent = errMsg;
-        }
-        showToast(errMsg, "error");
-      } finally {
-        buttons.forEach((b) => {
-          b.disabled = false;
-        });
-      }
-    }
-
-    const dangerConfigs = [
-      {
-        id: "reset-pipeline-data-btn",
-        label: "Reset All Pipeline Data",
-        endpoint: "/api/ops/reset/pipeline-data",
-        pendingText: "Resetting all pipeline runtime data...",
-        confirmText:
-          "Reset All Pipeline Data?\n\nThis permanently deletes the SQLite DB, jobs, tailored resumes, backups, digests, logs, queues, and Answer Pool. Your user_data/ folder and browser profile will be kept.\n\nThis cannot be undone.",
-        clearSelection: true,
-        refreshMeta: false,
-        formatResult: (res) => {
-          const files = Array.isArray(res?.removed_files) ? res.removed_files.length : 0;
-          const dirs = Array.isArray(res?.removed_dirs) ? res.removed_dirs.length : 0;
-          return `Pipeline data reset complete: removed ${files} file(s) and ${dirs} directory(ies).`;
-        },
-      },
-      {
-        id: "reset-pipeline-metadata-btn",
-        label: "Clear Pipeline Metadata",
-        endpoint: "/api/ops/reset/pipeline-metadata",
-        pendingText: "Clearing pipeline metadata...",
-        confirmText:
-          "Clear Pipeline Metadata?\n\nThis permanently clears discovery runs, pipeline runs, job events, failed board cache, tracked ATS boards, and company overrides. Jobs, Answer Pool, and user_data/ will be kept.\n\nThis cannot be undone.",
-        clearSelection: false,
-        refreshMeta: true,
-        formatResult: (res) =>
-          `Pipeline metadata cleared (${Number(res?.total_deleted ?? 0)} row(s) deleted).`,
-      },
-      {
-        id: "reset-user-data-btn",
-        label: "Clear All Data & User Data",
-        endpoint: "/api/ops/reset/user-data",
-        pendingText: "Clearing all pipeline data and user_data/...",
-        confirmText:
-          "Clear All Data & User Data?\n\nThis permanently wipes ALL pipeline runtime data AND deletes your user_data/ profile, config, filters, and resume bank, restoring blank template files.\n\nThis cannot be undone.",
-        clearSelection: true,
-        refreshMeta: true,
-        formatResult: (res) => {
-          const files = Array.isArray(res?.removed_files) ? res.removed_files.length : 0;
-          const dirs = Array.isArray(res?.removed_dirs) ? res.removed_dirs.length : 0;
-          const restored = Array.isArray(res?.restored_files) ? res.restored_files.length : 0;
-          return `All data & user_data cleared: removed ${files} file(s), ${dirs} directory(ies), restored ${restored} template file(s).`;
-        },
-      },
-      {
-        id: "reset-answer-pool-btn",
-        label: "Reset Answer Pool",
-        endpoint: "/api/ops/reset/answer-pool",
-        pendingText: "Resetting Answer Pool...",
-        confirmText:
-          "Reset Answer Pool?\n\nThis permanently deletes all saved Human and Auto entries in the Answer Pool. Jobs, pipeline metadata, and user_data/ will be kept.\n\nThis cannot be undone.",
-        clearSelection: false,
-        refreshMeta: false,
-        formatResult: (res) =>
-          `Answer Pool reset complete (${Number(res?.deleted_count ?? 0)} entry(ies) deleted).`,
-      },
-    ];
-
-    for (const cfg of dangerConfigs) {
-      const btn = el(cfg.id);
-      if (btn) {
-        btn.addEventListener("click", () => runDangerZoneReset(cfg));
-      }
-    }
-
     el("theme-toggle-btn").addEventListener("click", toggleTheme);
     el("toast-dismiss-btn").addEventListener("click", dismissToast);
     el("rb-status-banner-dismiss").addEventListener("click", () => {
@@ -3254,8 +3143,6 @@
           await loadVault();
         } else if (activeTab === "resume-bank") {
           await loadResumeBank();
-        } else if (activeTab === "ops") {
-          await loadOperations();
         }
         window.dispatchEvent(new CustomEvent("pause-resume:refresh"));
         showToast("Dashboard refreshed.", "success");
@@ -3941,6 +3828,12 @@
     loadJobs,
     loadBoards,
     loadFiltersMeta,
+    loadAnalytics,
+    loadPipelineRuns,
+    loadLatestDigest,
+    loadVault,
+    clearJobSelection,
+    formatTimestamp,
     renderBoardsTable,
     getBoards: () => state.boards,
     getResumeBank: () => state.resumeBank,
@@ -3959,6 +3852,7 @@
       el("jobs-table-card"),
       el("analytics-fit-tiers-card"),
       el("analytics-source-ats-card"),
+      el("analytics-digest-card"),
       el("vault-list-card"),
       el("boards-table-card"),
       el("runs-table-card"),
