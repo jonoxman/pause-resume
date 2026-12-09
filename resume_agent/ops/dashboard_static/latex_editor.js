@@ -904,8 +904,10 @@
     wrapperFrag.appendChild(markerEnd);
     range.insertNode(wrapperFrag);
 
-    if (allFormatted) {
-      splitAncestorsAroundMarkers(markerStart, markerEnd, richEl, cmd);
+    splitAncestorsAroundMarkers(markerStart, markerEnd, richEl, cmd);
+    if (!allFormatted) {
+      if (cmd === "sup") splitAncestorsAroundMarkers(markerStart, markerEnd, richEl, "sub");
+      if (cmd === "sub") splitAncestorsAroundMarkers(markerStart, markerEnd, richEl, "sup");
     }
 
     const nextRange = document.createRange();

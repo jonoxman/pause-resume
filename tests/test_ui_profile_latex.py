@@ -376,6 +376,26 @@ def test_profile_limits_one_line_and_latex_editor_browser_e2e(tmp_path: Path) ->
                 page.keyboard.press("Backspace")
                 assert rt_textarea.input_value() == sample
 
+            # Toggle mutually-exclusive sup <-> sub inside existing sup/sub selection
+            rt_mode_btn.click()  # Rich -> Raw
+            rt_textarea.fill(r"\textsuperscript{2}")
+            rt_mode_btn.click()  # Raw -> Rich
+            page.evaluate(
+                """() => {
+                    const surf = document.querySelectorAll('#rb-experience-list .rb-bullet-card .le-rich-surface')[1];
+                    const sup = surf.querySelector('sup');
+                    const r = document.createRange();
+                    r.selectNodeContents(sup);
+                    const sel = window.getSelection();
+                    sel.removeAllRanges();
+                    sel.addRange(r);
+                }"""
+            )
+            rt_wrap.locator('button[data-le-cmd="sub"]').click()
+            assert rt_textarea.input_value() == r"\textsubscript{2}"
+            rt_wrap.locator('button[data-le-cmd="sup"]').click()
+            assert rt_textarea.input_value() == r"\textsuperscript{2}"
+
             # Toggle theme Light/Dark cleanly
             page.click("#theme-toggle-btn")
             assert page_errors == [], f"Unexpected JS page errors: {page_errors}"
