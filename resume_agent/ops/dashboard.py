@@ -24,6 +24,7 @@ from resume_agent.core import db
 from resume_agent.core import ops_utils
 from resume_agent.core import resume_bank
 from resume_agent.ops import reset_data
+from resume_agent.ops import routes_jobs_sources
 from resume_agent.tailoring import build_resume
 
 from resume_agent import PROJECT_ROOT
@@ -471,6 +472,8 @@ def create_app(
     operations_path: Optional[Path | str] = None,
     digest_dir: Path | str | None = None,
     backup_dir: Path | str | None = None,
+    jobs_file: Path | str | None = None,
+    prompts_dir: Path | str | None = None,
     llm_client: Any = None,
     pdflatex_exe: Optional[str] = None,
     popen_fn: Any = subprocess.Popen,
@@ -524,6 +527,23 @@ def create_app(
         resolved_user_dir = resolved_project_root / "user_data"
     else:
         resolved_user_dir = config_loader.get_user_data_dir()
+
+    if jobs_file is not None:
+        resolved_jobs_file = Path(jobs_file)
+    elif (
+        profile_path is not None
+        or resume_bank_dir is not None
+        or resolved_project_root != PROJECT_ROOT.resolve()
+    ):
+        resolved_jobs_file = resolved_user_dir / "jobs.txt"
+    else:
+        resolved_jobs_file = config_loader.get_default_jobs_file()
+
+    resolved_prompts_dir = (
+        _resolve_dir_against_root(prompts_dir, resolved_project_root)
+        if prompts_dir is not None
+        else (resolved_project_root / "data" / "prompts").resolve()
+    )
 
     def _load_live_settings() -> dict[str, Any]:
         if settings_path is not None:
@@ -629,6 +649,30 @@ def create_app(
                 item, resolved_project_root, resolved_tailored_dir
             )
         return result
+
+    app.include_router(
+        routes_jobs_sources.create_jobs_sources_router(
+            resolved_db=resolved_db,
+            resolved_settings_cfg=resolved_settings_cfg,
+            settings_path_provided=settings_path is not None,
+            resolved_profile=resolved_profile,
+            resolved_filters_cfg=resolved_filters_cfg,
+            resolved_sources_cfg=resolved_sources_cfg,
+            sources_path_provided=sources_path is not None,
+            resolved_bank_dir=resolved_bank_dir,
+            resolved_tailored_dir=resolved_tailored_dir,
+            resolved_queue_dir=resolved_queue_dir,
+            resolved_csv_path=resolved_csv_path,
+            resolved_project_root=resolved_project_root,
+            resolved_jobs_file=resolved_jobs_file,
+            resolved_prompts_dir=resolved_prompts_dir,
+            llm_client=llm_client,
+            popen_fn=popen_fn,
+            has_valid_pdf_fn=lambda item: _has_valid_pdf(
+                item, resolved_project_root, resolved_tailored_dir
+            ),
+        )
+    )
 
     @app.get("/api/jobs/{job_id}")
     def get_job_detail(job_id: int) -> dict[str, Any]:

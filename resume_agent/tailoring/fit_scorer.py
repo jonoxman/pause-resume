@@ -280,11 +280,19 @@ def smart_truncate_job_text(raw_text: str, max_chars: int = MAX_JOB_DESC_CHARS) 
     return (head + tail[:allowed_tail]).rstrip()
 
 
+DEFAULT_FIT_SCORING_INSTRUCTIONS = (
+    "You are a strict technical resume fit evaluator.\n"
+    "Score each job posting from 1 to 10 based ONLY on the candidate's credentials, skills, "
+    "projects (including commented/alternate projects), and the filter/geo criteria below."
+)
+
+
 def _build_batch_prompt(
     *,
     resume_text: str,
     filter_ctx: dict[str, Any],
     batch_items: list[tuple[int, Path, str]],
+    instructions_override: Optional[str] = None,
 ) -> str:
     """Builds a strict single-shot JSON-array fit-scoring prompt for batched jobs."""
     jobs_block_parts: list[str] = []
@@ -301,10 +309,14 @@ def _build_batch_prompt(
     disallowed_list = filter_ctx.get("disallowed_locations") or []
     disallowed_str = ", ".join(disallowed_list) if disallowed_list else "None"
 
+    instructions = (
+        instructions_override.strip()
+        if isinstance(instructions_override, str) and instructions_override.strip()
+        else DEFAULT_FIT_SCORING_INSTRUCTIONS
+    )
+
     return (
-        "You are a strict technical resume fit evaluator.\n"
-        "Score each job posting from 1 to 10 based ONLY on the candidate's credentials, skills, "
-        "projects (including commented/alternate projects), and the filter/geo criteria below.\n\n"
+        f"{instructions}\n\n"
         f"MIN_LLM_FIT_SCORE: {filter_ctx['min_llm_fit_score']}\n"
         f"TARGET_ROLE_SUMMARY: {filter_ctx['target_role_summary']}\n"
         f"CUSTOM_LLM_NOTES: {filter_ctx['custom_llm_notes']}\n"

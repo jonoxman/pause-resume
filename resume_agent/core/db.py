@@ -219,6 +219,10 @@ _NEW_JOBS_COLUMNS = (
     ("follow_up_at", "TEXT"),
     ("interview_stage", "TEXT"),
     ("outcome_notes", "TEXT"),
+    ("resume_match_score", "REAL"),
+    ("deterministic_fit_reason", "TEXT"),
+    ("user_notes", "TEXT"),
+    ("follow_up_date", "TEXT"),
 )
 
 _CORP_SUFFIXES = {
@@ -509,6 +513,8 @@ def _jobs_table_ddl(table_name: str = "jobs") -> str:
             status TEXT NOT NULL CHECK (status IN ({status_list_sql})),
             fit_score INTEGER,
             fit_reason TEXT,
+            resume_match_score REAL,
+            deterministic_fit_reason TEXT,
             tailored_tex_path TEXT,
             tailored_pdf_path TEXT,
             apply_url TEXT,
@@ -523,6 +529,8 @@ def _jobs_table_ddl(table_name: str = "jobs") -> str:
             follow_up_at TEXT,
             interview_stage TEXT,
             outcome_notes TEXT,
+            user_notes TEXT,
+            follow_up_date TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )
@@ -575,6 +583,8 @@ def _migrate_jobs_check_constraint(conn: sqlite3.Connection) -> None:
         "status",
         "fit_score",
         "fit_reason",
+        "resume_match_score",
+        "deterministic_fit_reason",
         "tailored_tex_path",
         "tailored_pdf_path",
         "apply_url",
@@ -589,6 +599,8 @@ def _migrate_jobs_check_constraint(conn: sqlite3.Connection) -> None:
         "follow_up_at",
         "interview_stage",
         "outcome_notes",
+        "user_notes",
+        "follow_up_date",
         "created_at",
         "updated_at",
     ]
@@ -2291,6 +2303,7 @@ def upsert_discovered_board(
     company: str,
     source: str,
     region: str = "global",
+    pinned: bool = False,
     db_path: Path | str = DEFAULT_DB_PATH,
 ) -> tuple[bool, int]:
     """
@@ -2303,6 +2316,7 @@ def upsert_discovered_board(
     norm_region = _normalize_board_region(region)
     norm_source = _normalize_board_source(source)
     norm_company = (company or "").strip() or norm_slug
+    pinned_int = 1 if pinned else 0
 
     init_db(db_path)
     now = utc_now_iso()
@@ -2321,9 +2335,9 @@ def upsert_discovered_board(
                 INSERT INTO ats_boards (
                     ats_type, slug, region, company, source,
                     enabled, pinned, consecutive_errors, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 1, 0, 0, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, 1, ?, 0, ?, ?)
                 """,
-                (norm_ats, norm_slug, norm_region, norm_company, norm_source, now, now),
+                (norm_ats, norm_slug, norm_region, norm_company, norm_source, pinned_int, now, now),
             )
             return True, int(cur.lastrowid)
     finally:
@@ -2953,10 +2967,11 @@ def query_jobs(
             "LOWER(COALESCE(j.role, '')) LIKE ? ESCAPE '\\' OR "
             "LOWER(COALESCE(j.location, '')) LIKE ? ESCAPE '\\' OR "
             "LOWER(COALESCE(j.job_id, '')) LIKE ? ESCAPE '\\' OR "
-            "LOWER(COALESCE(j.fit_reason, '')) LIKE ? ESCAPE '\\'"
+            "LOWER(COALESCE(j.fit_reason, '')) LIKE ? ESCAPE '\\' OR "
+            "LOWER(COALESCE(j.user_notes, '')) LIKE ? ESCAPE '\\'"
             ")"
         )
-        params.extend([pat, pat, pat, pat, pat])
+        params.extend([pat, pat, pat, pat, pat, pat])
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     order_sql = _JOB_SORT_SQL[sort_key]
@@ -2997,6 +3012,263 @@ def query_jobs(
         return {"total": total, "items": items}
     finally:
         conn.close()
+
+
+def list_jobs(
+    *,
+    status: Optional[str | Sequence[str]] = None,
+    ats_type: Optional[str | Sequence[str]] = None,
+    min_fit: Optional[int] = None,
+    requires_login: Optional[bool | int | str] = None,
+    search: Optional[str] = None,
+    sort_by: str = "fit_desc",
+    limit: int = 100,
+    offset: int = 0,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> list[dict[str, Any]]:
+    """Returns filtered, sorted job rows as a list of dicts."""
+    return query_jobs(
+        status=status,
+        ats_type=ats_type,
+        min_fit=min_fit,
+        requires_login=requires_login,
+        search=search,
+        sort_by=sort_by,
+        limit=limit,
+        offset=offset,
+        db_path=db_path,
+    )["items"]
+
+
+_UPGRADEABLE_REJECTED_STATUSES = frozenset(
+    {
+        "REJECTED_LLM",
+        "REJECTED_RULES",
+        "FIT_REJECTED",
+        "PREFILTER_REJECTED",
+    }
+)
+
+
+def _fetch_job_row_on_conn(conn: sqlite3.Connection, job_db_id: int) -> dict[str, Any]:
+    prev_factory = conn.row_factory
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute("SELECT * FROM jobs WHERE id = ?", (int(job_db_id),)).fetchone()
+    finally:
+        conn.row_factory = prev_factory
+    if row is None:
+        raise KeyError(f"Job ID {job_db_id} does not exist")
+    return dict(row)
+
+
+def update_deterministic_fit(
+    job_db_id: int,
+    resume_match_score: float,
+    deterministic_fit_reason: str,
+    *,
+    db_path: Path | str = DEFAULT_DB_PATH,
+    conn: Optional[sqlite3.Connection] = None,
+) -> dict[str, Any]:
+    """
+    Persists deterministic `resume_match_score` and `deterministic_fit_reason` on `jobs`
+    without overwriting LLM `fit_score`, `fit_reason`, or `status`.
+    """
+    score_val = float(resume_match_score)
+    reason_val = str(deterministic_fit_reason or "").strip()
+    now = utc_now_iso()
+    jid = int(job_db_id)
+
+    def _apply(active_conn: sqlite3.Connection) -> dict[str, Any]:
+        _fetch_job_row_on_conn(active_conn, jid)
+        active_conn.execute(
+            """
+            UPDATE jobs
+               SET resume_match_score = ?,
+                   deterministic_fit_reason = ?,
+                   updated_at = ?
+             WHERE id = ?
+            """,
+            (score_val, reason_val, now, jid),
+        )
+        return _fetch_job_row_on_conn(active_conn, jid)
+
+    if conn is not None:
+        updated = _apply(conn)
+        if conn.in_transaction:
+            conn.commit()
+        return updated
+
+    return _run_write_transaction(db_path, _apply)
+
+
+def update_llm_fit(
+    job_db_id: int,
+    fit_score: int,
+    fit_reason: str,
+    *,
+    fit_threshold: int = 7,
+    db_path: Path | str = DEFAULT_DB_PATH,
+    conn: Optional[sqlite3.Connection] = None,
+) -> tuple[dict[str, Any], bool]:
+    """
+    Updates LLM `fit_score` and `fit_reason` for a job.
+    Promotes status to PREFILTER_PASSED ONLY if the job was previously rejected
+    (`REJECTED_LLM`/`REJECTED_RULES`) and `fit_score >= fit_threshold`. Never downgrades.
+    Returns `(updated_job_dict, status_upgraded)`.
+    """
+    clean_score = max(1, min(10, int(fit_score)))
+    clean_reason = str(fit_reason or "").strip()
+    threshold = int(fit_threshold)
+    now = utc_now_iso()
+    jid = int(job_db_id)
+
+    def _apply(active_conn: sqlite3.Connection) -> tuple[dict[str, Any], bool]:
+        existing = _fetch_job_row_on_conn(active_conn, jid)
+        old_status = str(existing.get("status") or "")
+        upgraded = old_status in _UPGRADEABLE_REJECTED_STATUSES and clean_score >= threshold
+        next_status = "PREFILTER_PASSED" if upgraded else old_status
+
+        active_conn.execute(
+            """
+            UPDATE jobs
+               SET fit_score = ?,
+                   fit_reason = ?,
+                   status = ?,
+                   updated_at = ?
+             WHERE id = ?
+            """,
+            (clean_score, clean_reason, next_status, now, jid),
+        )
+        if upgraded:
+            active_conn.execute(
+                """
+                INSERT INTO job_events (job_db_id, old_status, new_status, note, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    jid,
+                    old_status,
+                    next_status,
+                    f"LLM fit recalculated (score={clean_score} >= {threshold}); promoted to {next_status}",
+                    now,
+                ),
+            )
+        return _fetch_job_row_on_conn(active_conn, jid), upgraded
+
+    if conn is not None:
+        result = _apply(conn)
+        if conn.in_transaction:
+            conn.commit()
+        return result
+
+    return _run_write_transaction(db_path, _apply)
+
+
+def update_job_notes(
+    job_db_id: int,
+    *,
+    user_notes: Optional[str] = None,
+    follow_up_date: Optional[str] = None,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Updates personal `user_notes` and/or `follow_up_date` (YYYY-MM-DD or empty) on `jobs`."""
+    parsed_date: Optional[str] = None
+    update_date = follow_up_date is not None
+    if update_date:
+        if not isinstance(follow_up_date, str):
+            raise ValueError("follow_up_date must be a YYYY-MM-DD string or empty.")
+        cleaned_date = follow_up_date.strip()
+        parsed_date = _validate_yyyy_mm_dd(cleaned_date) if cleaned_date else None
+
+    update_notes = user_notes is not None
+    parsed_notes: Optional[str] = None
+    if update_notes:
+        if not isinstance(user_notes, str):
+            raise ValueError("user_notes must be a string.")
+        cleaned_notes = user_notes.strip()
+        parsed_notes = cleaned_notes if cleaned_notes else None
+
+    now = utc_now_iso()
+    jid = int(job_db_id)
+
+    def _tx(conn: sqlite3.Connection) -> dict[str, Any]:
+        existing = _fetch_job_row_on_conn(conn, jid)
+        next_notes = parsed_notes if update_notes else existing.get("user_notes")
+        next_date = parsed_date if update_date else existing.get("follow_up_date")
+        conn.execute(
+            """
+            UPDATE jobs
+               SET user_notes = ?,
+                   follow_up_date = ?,
+                   updated_at = ?
+             WHERE id = ?
+            """,
+            (next_notes, next_date, now, jid),
+        )
+        return _fetch_job_row_on_conn(conn, jid)
+
+    return _run_write_transaction(db_path, _tx)
+
+
+def bulk_update_job_status(
+    job_ids: Sequence[int],
+    new_status: str,
+    *,
+    note: Optional[str] = None,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> int:
+    """Bulk updates status for the given job IDs and logs job_events rows. Returns affected count."""
+    _validate_status(new_status)
+    clean_ids = list(dict.fromkeys(int(jid) for jid in job_ids))
+    if not clean_ids:
+        return 0
+    now = utc_now_iso()
+    placeholders = ", ".join("?" for _ in clean_ids)
+
+    def _tx(conn: sqlite3.Connection) -> int:
+        rows = conn.execute(
+            f"SELECT id, status FROM jobs WHERE id IN ({placeholders})",
+            tuple(clean_ids),
+        ).fetchall()
+        if not rows:
+            return 0
+        conn.execute(
+            f"UPDATE jobs SET status = ?, updated_at = ? WHERE id IN ({placeholders})",
+            (new_status, now, *clean_ids),
+        )
+        for row in rows:
+            conn.execute(
+                """
+                INSERT INTO job_events (job_db_id, old_status, new_status, note, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (int(row["id"]), row["status"], new_status, note, now),
+            )
+        return len(rows)
+
+    return _run_write_transaction(db_path, _tx)
+
+
+def bulk_delete_jobs(
+    job_ids: Sequence[int],
+    *,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> int:
+    """Bulk deletes jobs by ID (cascading to events/answers). Returns deleted count."""
+    clean_ids = list(dict.fromkeys(int(jid) for jid in job_ids))
+    if not clean_ids:
+        return 0
+    placeholders = ", ".join("?" for _ in clean_ids)
+
+    def _tx(conn: sqlite3.Connection) -> int:
+        cur = conn.execute(
+            f"DELETE FROM jobs WHERE id IN ({placeholders})",
+            tuple(clean_ids),
+        )
+        return int(cur.rowcount)
+
+    return _run_write_transaction(db_path, _tx)
 
 
 def get_job_detail(
