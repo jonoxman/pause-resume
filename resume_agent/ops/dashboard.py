@@ -24,6 +24,8 @@ from resume_agent.core import db
 from resume_agent.core import ops_utils
 from resume_agent.core import resume_bank
 from resume_agent.ops import reset_data
+from resume_agent.ops import routes_ops
+from resume_agent.ops import task_runner as ops_task_runner
 from resume_agent.tailoring import build_resume
 
 from resume_agent import PROJECT_ROOT
@@ -474,6 +476,8 @@ def create_app(
     llm_client: Any = None,
     pdflatex_exe: Optional[str] = None,
     popen_fn: Any = subprocess.Popen,
+    task_runner: Optional[ops_task_runner.TaskRunner] = None,
+    scheduler_runner: Any = None,
 ) -> FastAPI:
     """Creates the FastAPI dashboard application bound to isolated paths/dependencies."""
     resolved_db = Path(db_path)
@@ -549,6 +553,33 @@ def create_app(
     )
 
     app = FastAPI(title="Resume & Apply Review Dashboard")
+    active_task_runner = task_runner if task_runner is not None else ops_task_runner.TaskRunner()
+    app.state.task_runner = active_task_runner
+
+    app.include_router(
+        routes_ops.create_ops_router(
+            task_runner=active_task_runner,
+            db_path=resolved_db,
+            project_root=resolved_project_root,
+            user_dir=resolved_user_dir,
+            settings_path=Path(settings_path) if settings_path is not None else None,
+            resolved_settings_cfg=resolved_settings_cfg,
+            apply_config_path=Path(apply_config_path) if apply_config_path is not None else None,
+            resolved_apply_cfg=resolved_apply_cfg,
+            operations_path=Path(operations_path) if operations_path is not None else None,
+            resolved_profile=resolved_profile,
+            resolved_filters_cfg=resolved_filters_cfg,
+            resolved_sources_cfg=resolved_sources_cfg,
+            resolved_bank_dir=resolved_bank_dir,
+            resolved_tailored_dir=resolved_tailored_dir,
+            resolved_queue_dir=resolved_queue_dir,
+            resolved_csv_path=resolved_csv_path,
+            resolved_digest_dir_override=resolved_digest_dir_override,
+            resolved_backup_dir_override=resolved_backup_dir_override,
+            load_live_settings_fn=_load_live_settings,
+            scheduler_runner=scheduler_runner,
+        )
+    )
 
     @app.middleware("http")
     async def localhost_csrf_guard(request: Request, call_next):
@@ -1079,31 +1110,6 @@ def create_app(
             "trigger": "dashboard",
             "command": subprocess.list2cmdline(argv),
             "pid": getattr(proc, "pid", None),
-        }
-
-    @app.post("/api/ops/maintenance")
-    def run_ops_maintenance() -> dict[str, Any]:
-        from resume_agent.ops import maintenance
-
-        summary = maintenance.run_maintenance(
-            db_path=resolved_db,
-            settings_path=resolved_settings_cfg if settings_path is not None else None,
-            operations_path=operations_path,
-            apply_config_path=resolved_apply_cfg if apply_config_path is not None else None,
-        )
-        links = summary.get("links") or {}
-        ghosted = summary.get("ghosted") or {}
-        backup = summary.get("backup") or {}
-        cleanup = summary.get("cleanup") or {}
-        return {
-            "timestamp": db.utc_now_iso(),
-            "links_checked": int(links.get("checked", 0)),
-            "links_closed": int(links.get("closed", 0)),
-            "ghosted_count": int(ghosted.get("count", 0)),
-            "pruned_rejected_text": int(summary.get("pruned_rejected_text", 0)),
-            "backup_file": Path(backup["backup_path"]).name if backup.get("backup_path") else None,
-            "cleanup": cleanup,
-            "summary": summary,
         }
 
     def _run_destructive_reset(
