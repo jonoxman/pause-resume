@@ -1,0 +1,405 @@
+/* Compact Per-Field LaTeX Editor (100% offline, uses theme CSS variables) */
+
+.le-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.le-wrap:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.le-wrap.le-inline {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  width: auto;
+  flex: 0 1 auto;
+  min-width: 108px;
+}
+
+.le-wrap.le-inline.rb-row-grow {
+  flex: 1 1 180px;
+}
+
+.filter-group > .le-wrap.le-inline {
+  width: 100%;
+  flex: 0 0 auto;
+}
+
+.le-wrap.le-inline:focus-within {
+  border: none;
+  box-shadow: none;
+}
+
+/* Slim minimal toolbar */
+.le-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px 5px;
+  min-height: 25px;
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+  border-top-left-radius: 5px;
+  border-top-right-radius: 5px;
+  user-select: none;
+}
+
+.le-wrap.le-inline .le-toolbar {
+  display: none;
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 4px);
+  z-index: 45;
+  width: max-content;
+  max-width: min(360px, 92vw);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-float);
+}
+
+.le-wrap.le-inline.is-focused .le-toolbar,
+.le-wrap.le-inline.is-link-open .le-toolbar {
+  display: flex;
+}
+
+.le-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 2px 5px;
+  min-width: 22px;
+  height: 20px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.le-btn:hover:not(:disabled) {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.le-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+.le-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.le-btn-italic {
+  font-style: italic;
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+.le-btn-underline {
+  text-decoration: underline;
+}
+
+.le-btn-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+}
+
+.le-btn-sc {
+  font-variant: small-caps;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+}
+
+.le-sep {
+  width: 1px;
+  height: 13px;
+  background: var(--border);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.le-mode-btn {
+  margin-left: auto;
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+}
+
+.le-wrap.is-raw .le-mode-btn {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+/* Inline raw-mode indicator pill so user can toggle back without hunting */
+.le-inline-raw-badge {
+  display: none;
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.le-wrap.le-inline.is-raw .le-inline-raw-badge {
+  display: inline-flex;
+  align-items: center;
+}
+
+.le-wrap.le-inline.is-raw input {
+  padding-right: 44px;
+}
+
+/* Rich editable surface */
+.le-editor-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+}
+
+.le-rich-surface {
+  outline: none;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  color: var(--text);
+  background: var(--surface);
+  font: inherit;
+  line-height: 1.45;
+  padding: 6px 10px;
+  min-height: 46px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  border-bottom-left-radius: 5px;
+  border-bottom-right-radius: 5px;
+}
+
+.le-wrap.le-inline .le-rich-surface {
+  min-height: 33px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.le-wrap.le-inline .le-rich-surface:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.le-rich-surface.is-empty::before {
+  content: attr(data-placeholder);
+  color: var(--text-muted);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.le-wrap.le-bullet-notes .le-rich-surface.is-empty {
+  position: relative;
+}
+
+.le-wrap.le-bullet-notes .le-rich-surface.is-empty::before {
+  position: absolute;
+  left: 26px;
+  top: 6px;
+}
+
+/* Single-bullet card accent dot */
+.le-bullet-dot {
+  position: absolute;
+  left: 10px;
+  top: 6px;
+  color: var(--accent);
+  font-weight: 700;
+  line-height: 1.45;
+  pointer-events: none;
+  user-select: none;
+}
+
+.le-wrap.le-bullet-single .le-rich-surface {
+  padding-left: 24px;
+}
+
+/* Multiline notes list */
+.le-wrap.le-bullet-notes .le-rich-surface {
+  min-height: 54px;
+}
+
+.le-note-list {
+  margin: 0;
+  padding-left: 16px;
+  list-style: disc;
+}
+
+.le-note-item {
+  margin: 1px 0;
+  min-height: 1.4em;
+}
+
+.le-rich-list {
+  margin: 2px 0;
+  padding-left: 18px;
+}
+
+/* Rich formatting elements */
+.le-rich-surface strong,
+.le-rich-surface b {
+  font-weight: 700;
+}
+
+.le-rich-surface em,
+.le-rich-surface i {
+  font-style: italic;
+}
+
+.le-rich-surface u {
+  text-decoration: underline;
+}
+
+.le-rich-surface code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  background: var(--code-bg);
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
+.le-rich-surface sup {
+  font-size: 0.75em;
+  vertical-align: super;
+  line-height: 0;
+}
+
+.le-rich-surface sub {
+  font-size: 0.75em;
+  vertical-align: sub;
+  line-height: 0;
+}
+
+.le-rich-surface .le-sc {
+  font-variant: small-caps;
+  letter-spacing: 0.03em;
+}
+
+.le-rich-surface a {
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: text;
+}
+
+.le-latex-raw {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85em;
+  padding: 0 4px;
+  margin: 0 1px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  user-select: all;
+}
+
+.le-latex-comment {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+/* Raw input/textarea inside wrapper */
+.le-hidden-raw {
+  display: none !important;
+}
+
+.le-wrap:not(.le-inline) > .le-editor-body > textarea,
+.le-wrap:not(.le-inline) > .le-editor-body > input {
+  width: 100%;
+  border: none !important;
+  border-radius: 0 0 5px 5px;
+  box-shadow: none !important;
+  background: var(--surface);
+}
+
+.le-wrap.le-inline > .le-editor-body > input {
+  width: 100%;
+}
+
+/* Compact inline Link popover */
+.le-link-popover {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  background: var(--surface-elevated);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.le-wrap.le-inline .le-link-popover {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 46;
+  width: min(360px, 92vw);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow-float);
+}
+
+.le-link-popover.hidden {
+  display: none !important;
+}
+
+.le-link-input {
+  flex: 1 1 110px;
+  min-width: 90px;
+  font-size: 12px !important;
+  padding: 3px 7px !important;
+}
+
+.le-link-btn {
+  padding: 3px 7px !important;
+  font-size: 11px !important;
+}
