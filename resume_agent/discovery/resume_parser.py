@@ -384,23 +384,35 @@ def _skill_present_in_text(skill: str, job_text_lower: str, job_tokens_set: set[
     return skill in job_tokens_set
 
 
-def compute_resume_match_score(job_text: str, parsed_resume: ParsedResume) -> float:
+def compute_resume_match_breakdown(job_text: str, parsed_resume: ParsedResume) -> dict[str, object]:
     """
-    Computes a deterministic pure-Python BM25 + normalized skill-overlap score in [0.0, 1.0].
+    Computes deterministic BM25 + skill-overlap score in [0.0, 1.0] along with
+    component breakdown (`score`, `bm25_norm`, `skill_norm`, `matched_skills`, `skill_target`).
     """
     if not job_text or not parsed_resume.corpus_tokens:
-        return 0.0
+        return {
+            "score": 0.0,
+            "bm25_norm": 0.0,
+            "skill_norm": 0.0,
+            "matched_skills": [],
+            "skill_target": 0,
+        }
 
     job_tokens = tokenize_text(job_text)
     if not job_tokens:
-        return 0.0
+        return {
+            "score": 0.0,
+            "bm25_norm": 0.0,
+            "skill_norm": 0.0,
+            "matched_skills": [],
+            "skill_target": 0,
+        }
 
     query_terms = list(dict.fromkeys(job_tokens))
     docs = parsed_resume.documents or (parsed_resume.corpus_tokens,)
     num_docs = len(docs)
     avgdl = sum(len(d) for d in docs) / max(1, num_docs)
 
-    # Document frequency across resume blocks
     df: dict[str, int] = {}
     doc_tfs: list[dict[str, int]] = []
     for doc in docs:
@@ -432,23 +444,36 @@ def compute_resume_match_score(job_text: str, parsed_resume: ParsedResume) -> fl
         if score > best_bm25:
             best_bm25 = score
 
-    # Smooth saturation into [0.0, 1.0)
     bm25_norm = best_bm25 / (best_bm25 + 6.0) if best_bm25 > 0.0 else 0.0
 
-    # Skill overlap component
     job_text_lower = job_text.lower()
     job_tokens_set = set(job_tokens)
+    matched_skills: list[str] = []
+    target_denom = 0
     if parsed_resume.skills:
-        matched_skills = sum(
-            1
+        matched_skills = sorted(
+            skill
             for skill in parsed_resume.skills
             if _skill_present_in_text(skill, job_text_lower, job_tokens_set)
         )
-        # Normalize against a realistic target of 8 matched skills (or total skills if smaller)
         target_denom = max(1, min(len(parsed_resume.skills), 8))
-        skill_norm = min(1.0, matched_skills / target_denom)
+        skill_norm = min(1.0, len(matched_skills) / target_denom)
     else:
         skill_norm = 0.0
 
     combined = 0.65 * bm25_norm + 0.35 * skill_norm
-    return round(min(1.0, max(0.0, combined)), 6)
+    final_score = round(min(1.0, max(0.0, combined)), 6)
+    return {
+        "score": final_score,
+        "bm25_norm": round(bm25_norm, 4),
+        "skill_norm": round(skill_norm, 4),
+        "matched_skills": matched_skills,
+        "skill_target": target_denom,
+    }
+
+
+def compute_resume_match_score(job_text: str, parsed_resume: ParsedResume) -> float:
+    """
+    Computes a deterministic pure-Python BM25 + normalized skill-overlap score in [0.0, 1.0].
+    """
+    return float(compute_resume_match_breakdown(job_text, parsed_resume)["score"])

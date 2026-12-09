@@ -269,16 +269,16 @@ def write_filter_context(
     return out_path
 
 
-def stage_passed_jobs(
+def _write_staged_queue_files(
+    selected_jobs: Sequence[dict],
     *,
-    db_path: Path | str = db.DEFAULT_DB_PATH,
-    queue_dir: Path | str = DEFAULT_QUEUE_DIR,
+    queue_dir: Path | str,
     filters_path: Optional[Path | str] = None,
     profile_override: Optional[str] = None,
     filter_profile: Optional[str] = None,
-    job_ids: Optional[Sequence[int]] = None,
+    profile_path: Optional[Path | str] = None,
 ) -> int:
-    """Rebuilds queue/ with PREFILTER_PASSED jobs (optionally filtered/ordered by job_ids) + filter_context.txt."""
+    """Rebuilds `queue_dir` with `filter_context.txt` and `job_<id>.txt` files for `selected_jobs`."""
     resolved_filters = Path(filters_path) if filters_path is not None else config_loader.get_default_filters_path()
     q_dir = Path(queue_dir)
     if q_dir.exists():
@@ -290,20 +290,7 @@ def stage_passed_jobs(
         resolved_filters,
         profile_override=chosen_profile,
     )
-    write_filter_context(q_dir, profile_name, profile)
-
-    passed_jobs = db.fetch_jobs_by_status("PREFILTER_PASSED", db_path=db_path)
-    if job_ids is not None:
-        by_id = {int(job["id"]): job for job in passed_jobs}
-        selected_jobs = []
-        seen_ids: set[int] = set()
-        for raw_id in job_ids:
-            jid = int(raw_id)
-            if jid in by_id and jid not in seen_ids:
-                selected_jobs.append(by_id[jid])
-                seen_ids.add(jid)
-    else:
-        selected_jobs = passed_jobs
+    write_filter_context(q_dir, profile_name, profile, profile_path=profile_path)
 
     for job in selected_jobs:
         job_db_id = job["id"]
@@ -325,6 +312,92 @@ def stage_passed_jobs(
     return len(selected_jobs)
 
 
+def stage_passed_jobs(
+    *,
+    db_path: Path | str = db.DEFAULT_DB_PATH,
+    queue_dir: Path | str = DEFAULT_QUEUE_DIR,
+    filters_path: Optional[Path | str] = None,
+    profile_override: Optional[str] = None,
+    filter_profile: Optional[str] = None,
+    job_ids: Optional[Sequence[int]] = None,
+    profile_path: Optional[Path | str] = None,
+) -> int:
+    """Rebuilds queue/ with PREFILTER_PASSED jobs (optionally filtered/ordered by job_ids) + filter_context.txt."""
+    passed_jobs = db.fetch_jobs_by_status("PREFILTER_PASSED", db_path=db_path)
+    if job_ids is not None:
+        by_id = {int(job["id"]): job for job in passed_jobs}
+        selected_jobs = []
+        seen_ids: set[int] = set()
+        for raw_id in job_ids:
+            jid = int(raw_id)
+            if jid in by_id and jid not in seen_ids:
+                selected_jobs.append(by_id[jid])
+                seen_ids.add(jid)
+    else:
+        selected_jobs = passed_jobs
+
+    return _write_staged_queue_files(
+        selected_jobs,
+        queue_dir=queue_dir,
+        filters_path=filters_path,
+        profile_override=profile_override,
+        filter_profile=filter_profile,
+        profile_path=profile_path,
+    )
+
+
+def stage_jobs_by_ids(
+    job_ids: Sequence[int],
+    *,
+    db_path: Path | str = db.DEFAULT_DB_PATH,
+    queue_dir: Path | str = DEFAULT_QUEUE_DIR,
+    filters_path: Optional[Path | str] = None,
+    profile_override: Optional[str] = None,
+    filter_profile: Optional[str] = None,
+    profile_path: Optional[Path | str] = None,
+) -> int:
+    """Rebuilds queue/ with the explicitly requested DB job IDs regardless of current status."""
+    selected_jobs = []
+    seen_ids: set[int] = set()
+    for raw_id in job_ids:
+        jid = int(raw_id)
+        if jid in seen_ids:
+            continue
+        job = db.get_job(jid, db_path=db_path)
+        if job is not None:
+            selected_jobs.append(job)
+            seen_ids.add(jid)
+
+    return _write_staged_queue_files(
+        selected_jobs,
+        queue_dir=queue_dir,
+        filters_path=filters_path,
+        profile_override=profile_override,
+        filter_profile=filter_profile,
+        profile_path=profile_path,
+    )
+
+
+def _expand_job_entries(raw_content: str) -> list[str]:
+    """Splits jobs.txt content by ===JOB=== and expands newline-only URL lists."""
+    entries: list[str] = []
+    for chunk in raw_content.split("===JOB==="):
+        cleaned_chunk = _strip_comment_lines(chunk)
+        if (
+            not cleaned_chunk
+            or cleaned_chunk == "Paste job descriptions or URLs here, separated by ===JOB==="
+        ):
+            continue
+        lines = [ln.strip() for ln in cleaned_chunk.splitlines() if ln.strip()]
+        if len(lines) > 1 and all(
+            ln.startswith(("http://", "https://")) and " " not in ln for ln in lines
+        ):
+            entries.extend(lines)
+        else:
+            entries.append(cleaned_chunk)
+    return entries
+
+
 def run_prep_queue(
     *,
     jobs_file: Optional[Path | str] = None,
@@ -333,6 +406,8 @@ def run_prep_queue(
     filters_path: Optional[Path | str] = None,
     csv_path: Path | str = db.DEFAULT_CSV_PATH,
     profile_override: Optional[str] = None,
+    profile_path: Optional[Path | str] = None,
+    resume_bank_dir: Optional[Path | str] = None,
 ) -> dict[str, int]:
     """
     End-to-end intake pipeline:
@@ -354,14 +429,7 @@ def run_prep_queue(
     db.init_db(db_path)
 
     raw_content = j_file.read_text(encoding="utf-8")
-    raw_entries: list[str] = []
-    for chunk in raw_content.split("===JOB==="):
-        cleaned_chunk = _strip_comment_lines(chunk)
-        if (
-            cleaned_chunk
-            and cleaned_chunk != "Paste job descriptions or URLs here, separated by ===JOB==="
-        ):
-            raw_entries.append(cleaned_chunk)
+    raw_entries = _expand_job_entries(raw_content)
 
     inserted = 0
     duplicates = 0
@@ -439,12 +507,15 @@ def run_prep_queue(
         filters_path=resolved_filters,
         profile_override=profile_override,
         recheck=False,
+        resume_bank_dir=resume_bank_dir,
+        profile_path=profile_path,
     )
     staged_count = stage_passed_jobs(
         db_path=db_path,
         queue_dir=queue_dir,
         filters_path=resolved_filters,
         profile_override=profile_override,
+        profile_path=profile_path,
     )
     db.export_summary_csv(csv_path=csv_path, db_path=db_path)
 
