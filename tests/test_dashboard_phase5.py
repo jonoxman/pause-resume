@@ -648,10 +648,11 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
         'id="sources-panel-runs"',
         'id="sources-extra-panels"',
         'id="settings-subtabs-bar"',
-        'id="settings-panel-operations"',
+        'id="tab-operations"',
         'id="settings-config-panels"',
         'id="pipeline-runs-tbody"',
         'id="digest-viewer"',
+        'id="digest-date-select"',
         'id="brand-home-btn"',
         'id="tab-home"',
         'id="home-markdown"',
@@ -680,7 +681,7 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
         ">Template<",
         ">App Profile<",
         ">Run Pipeline<",
-        ">Maintenance<",
+        ">Run All Maintenance<",
         ">Backup DB<",
     ):
         assert label in html
@@ -709,6 +710,7 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
         "/static/profile_tab.js",
         "/static/filters_tab.js",
         "/static/sources_tab.js",
+        "/static/operations_tab.js",
         "/static/settings_tab.js",
     ):
         assert script_src in html
@@ -720,6 +722,7 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
         html.index('data-tab="resume-bank"'),
         html.index('data-tab="filters"'),
         html.index('data-tab="boards"'),
+        html.index('data-tab="operations"'),
         html.index('data-tab="ops"'),
     ]
     assert tab_positions == sorted(tab_positions)
@@ -902,8 +905,8 @@ def test_phase5_browser_ui_digest_gfm_tables_xss_and_lifecycle_refresh(tmp_path:
             assert page.locator("#pdf-iframe").get_attribute("src") is None
             assert page.locator("#detail-posting-section").evaluate("el => el.open") is False
 
-            # 2. Switch to Operations tab and verify GFM pipe-table rendering + XSS safety
-            page.click('.tab-btn[data-tab="ops"]')
+            # 2. Switch to Analytics tab and verify GFM pipe-table rendering + XSS safety
+            page.click('.tab-btn[data-tab="analytics"]')
             page.wait_for_selector("#digest-viewer table.digest-table")
 
             headers = page.locator("#digest-viewer table.digest-table thead th")
@@ -1184,7 +1187,7 @@ def test_phase5_responsive_shell_progressive_overflow_and_bounds(tmp_path: Path)
                     assert vault_more_visible is False, f"Vault More button should be hidden at {width}px"
 
                 # Other tabs
-                for extra_tab in ("boards", "ops", "home", "analytics", "resume-bank", "filters"):
+                for extra_tab in ("boards", "operations", "ops", "home", "analytics", "resume-bank", "filters"):
                     assert_bounds_and_no_hscroll(extra_tab)
         finally:
             browser.close()
