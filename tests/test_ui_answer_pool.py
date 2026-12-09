@@ -307,29 +307,17 @@ def test_per_job_answers_and_company_role_badges_removed(tmp_path: Path) -> None
     parser = _AnswerPoolDOMParser()
     parser.feed(html)
 
-    # Job detail has #detail-answers-section with #open-answer-pool-btn
-    answers_sec = parser.by_id("detail-answers-section")
-    assert answers_sec is not None
-    assert "job-detail-pane" in answers_sec["ancestors"]
-    assert "Custom application answers are managed centrally in the Q&A Answer Pool." in "".join(
-        answers_sec["text_parts"]
-    )
-
-    open_btn = parser.by_id("open-answer-pool-btn")
-    assert open_btn is not None
-    assert open_btn["tag"] == "button"
-    assert "detail-answers-section" in open_btn["ancestors"]
-    assert "".join(open_btn["text_parts"]).strip() == "Open Q&A Pool"
+    # Legacy per-job #detail-answers-section and #open-answer-pool-btn removed from job detail & JS;
+    # top-level Answer Pool tab (#tab-vault) remains intact.
+    assert parser.by_id("detail-answers-section") is None
+    assert parser.by_id("open-answer-pool-btn") is None
+    assert parser.by_id("tab-vault") is not None
+    assert "detail-answers-section" not in js
+    assert "open-answer-pool-btn" not in js
 
     # Per-job editing UI removed from HTML
     assert parser.by_id("draft-answers-btn") is None
     assert parser.by_id("answers-list") is None
-
-    # Clicking #open-answer-pool-btn jumps to vault tab and loads the pool
-    open_idx = js.index('const openPoolBtn = el("open-answer-pool-btn");')
-    open_body = _extract_js_block(js[open_idx:], "if (openPoolBtn)")
-    assert 'activateTab("vault")' in open_body
-    assert "loadVault()" in open_body
 
     # Per-job answer editing & per-job company/role context badges removed from JS
     for removed in (
