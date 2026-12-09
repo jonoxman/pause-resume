@@ -342,11 +342,12 @@
     if (!state.jobs.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 8;
+      td.colSpan = 9;
       td.className = "empty-cell";
       td.textContent = "No jobs match the current filters.";
       tr.appendChild(td);
       tbody.appendChild(tr);
+      window.dispatchEvent(new CustomEvent("pause-resume:jobs-rendered", { detail: { jobs: state.jobs } }));
       return;
     }
 
@@ -356,6 +357,18 @@
         tr.classList.add("selected");
       }
       tr.addEventListener("click", () => selectJob(job.id));
+
+      const tdCheck = document.createElement("td");
+      tdCheck.className = "jobs-select-col";
+      tdCheck.addEventListener("click", (e) => e.stopPropagation());
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.className = "job-row-checkbox";
+      cb.dataset.jobId = String(job.id);
+      cb.setAttribute("aria-label", `Select job ${job.id}`);
+      cb.addEventListener("click", (e) => e.stopPropagation());
+      tdCheck.appendChild(cb);
+      tr.appendChild(tdCheck);
 
       const tdId = document.createElement("td");
       tdId.className = "mono";
@@ -407,6 +420,7 @@
 
       tbody.appendChild(tr);
     }
+    window.dispatchEvent(new CustomEvent("pause-resume:jobs-rendered", { detail: { jobs: state.jobs } }));
   }
 
   async function selectJob(jobId) {
@@ -542,6 +556,7 @@
     updatePdfPreview(job);
 
     renderEvents(job.events || []);
+    window.dispatchEvent(new CustomEvent("pause-resume:job-detail", { detail: { job } }));
   }
 
   function updatePdfPreview(job) {
@@ -2938,14 +2953,6 @@
       }
     });
 
-    const openPoolBtn = el("open-answer-pool-btn");
-    if (openPoolBtn) {
-      openPoolBtn.addEventListener("click", () => {
-        activateTab("vault");
-        loadVault().catch((e) => showToast(e.message, "error"));
-      });
-    }
-
     ["board-filter-ats", "board-filter-source", "board-filter-state"].forEach((id) => {
       el(id).addEventListener("change", renderBoardsTable);
     });
@@ -3827,14 +3834,26 @@
     loadSummary,
     loadJobs,
     loadBoards,
-    loadFiltersMeta,
     loadAnalytics,
+    loadFiltersMeta,
     loadPipelineRuns,
     loadLatestDigest,
     loadVault,
     clearJobSelection,
     formatTimestamp,
+    selectJob,
+    renderJobDetail,
+    renderJobsTable,
     renderBoardsTable,
+    getJobs: () => state.jobs,
+    getSelectedJobId: () => state.selectedJobId,
+    getSelectedJobDetail: () => state.selectedJobDetail,
+    clearSelectedJob: () => {
+      state.selectedJobId = null;
+      state.selectedJobDetail = null;
+      el("detail-content")?.classList.add("hidden");
+      el("detail-empty")?.classList.remove("hidden");
+    },
     getBoards: () => state.boards,
     getResumeBank: () => state.resumeBank,
     makeCardCollapsible,

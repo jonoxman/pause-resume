@@ -660,7 +660,6 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
         'id="detail-posting-text"',
         'id="boards-table"',
         'id="boards-add-tbody"',
-        'id="open-answer-pool-btn"',
         'id="danger-zone-card"',
     ):
         assert dom_id in html
@@ -675,7 +674,6 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
         ">Prefer<",
         ">Block<",
         ">Open PDF<",
-        ">Open Q&amp;A Pool<",
         "+ Add Answer",
         ">Header<",
         ">Template<",
@@ -688,14 +686,17 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
 
     assert "bindResponsiveRow" in js
 
-    # Removed Attention & legacy Company Overrides DOM elements
+    # Removed Attention, legacy Company Overrides, & deprecated per-job Q&A DOM elements
     for removed_id in (
         'id="an-attention-total"',
         'id="attention-expiring-list"',
         'id="attention-followups-list"',
         'id="overrides-tbody"',
+        'id="detail-answers-section"',
+        'id="open-answer-pool-btn"',
     ):
         assert removed_id not in html
+    assert ">Open Q&amp;A Pool<" not in html
 
     # T6 header, tabs order, SVG icons, ATS options, and sibling script tags
     assert "<title>Pause-Resume</title>" in html

@@ -6,6 +6,7 @@
   <title>Pause-Resume</title>
   <link rel="stylesheet" href="/static/styles.css">
   <link rel="stylesheet" href="/static/operations.css">
+  <link rel="stylesheet" href="/static/jobs_sources.css">
 </head>
 <body>
   <header class="topbar">
@@ -102,6 +103,7 @@
 
           <div class="filter-actions">
             <button type="button" id="refilter-jobs-btn" class="btn btn-secondary">Refilter</button>
+            <button type="button" id="export-jobs-csv-btn" class="btn btn-secondary"><span class="label-full">Export Spreadsheet</span><span class="label-short">Export</span></button>
             <button type="button" id="jobs-intake-toggle-btn" class="btn btn-primary"><span class="label-full">+ Add Job</span><span class="label-short">+ Add</span></button>
             <button type="button" id="jobs-filters-toggle-btn" class="btn btn-secondary filter-drawer-toggle" aria-expanded="false" aria-controls="jobs-filters-panel">More</button>
           </div>
@@ -218,10 +220,21 @@
             <h2>Jobs</h2>
             <span class="muted" id="jobs-count-label">0 matching</span>
           </div>
+          <div id="jobs-bulk-bar" class="bulk-actions-bar hidden" role="region" aria-label="Bulk job actions">
+            <span id="bulk-selected-count" class="bulk-selected-count">0 selected</span>
+            <div class="bulk-actions-buttons">
+              <button type="button" class="btn btn-warn btn-sm" data-bulk-action="skip">Skip Selected</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-bulk-action="defer">Defer Selected</button>
+              <button type="button" class="btn btn-primary btn-sm" data-bulk-action="tailor">Tailor Selected</button>
+              <button type="button" class="btn btn-danger btn-sm" data-bulk-action="delete">Delete Selected</button>
+              <button type="button" id="bulk-clear-btn" class="btn btn-secondary btn-sm">Clear</button>
+            </div>
+          </div>
           <div class="table-wrap scrollable-list-box" id="jobs-table-wrap">
             <table id="jobs-table">
               <thead>
                 <tr>
+                  <th class="jobs-select-col"><input type="checkbox" id="jobs-select-all" aria-label="Select all jobs"></th>
                   <th class="sortable" data-sort-asc="id_asc" data-sort-desc="id_desc">ID</th>
                   <th class="sortable" data-sort-asc="company_asc" data-sort-desc="company_asc">Company</th>
                   <th>Role</th>
@@ -234,7 +247,7 @@
               </thead>
               <tbody id="jobs-tbody">
                 <tr>
-                  <td colspan="8" class="empty-cell">Loading jobs...</td>
+                  <td colspan="9" class="empty-cell">Loading jobs...</td>
                 </tr>
               </tbody>
             </table>
@@ -270,7 +283,26 @@
 
             <div class="detail-section" id="detail-fit-reason-wrap">
               <h3>Fit Assessment</h3>
-              <p id="detail-fit-reason" class="fit-reason"></p>
+              <div class="fit-subsection" id="detail-det-fit-section">
+                <div class="section-row fit-sub-header">
+                  <div class="fit-sub-title">
+                    <span class="fit-sub-label">Deterministic Fit Score</span>
+                    <span class="badge badge-neutral mono" id="detail-det-fit-score">-</span>
+                  </div>
+                  <button type="button" id="recalc-det-fit-btn" class="btn btn-secondary btn-sm">Recalculate Deterministic Fit</button>
+                </div>
+                <p id="detail-det-fit-reason" class="fit-reason"></p>
+              </div>
+              <div class="fit-subsection" id="detail-llm-fit-section">
+                <div class="section-row fit-sub-header">
+                  <div class="fit-sub-title">
+                    <span class="fit-sub-label">AI Fit Assessment</span>
+                    <span class="badge badge-accent mono" id="detail-llm-fit-score">-</span>
+                  </div>
+                  <button type="button" id="recalc-llm-fit-btn" class="btn btn-secondary btn-sm">Recalculate AI Fit</button>
+                </div>
+                <p id="detail-fit-reason" class="fit-reason"></p>
+              </div>
             </div>
 
             <div class="detail-section">
@@ -286,6 +318,23 @@
                 <button type="button" class="btn btn-primary" id="launch-apply-btn">Apply</button>
               </div>
               <div id="launch-command-box" class="command-box hidden"></div>
+            </div>
+
+            <div class="detail-section" id="detail-notes-section">
+              <div class="section-row">
+                <h3>Notes &amp; Follow-Up</h3>
+                <button type="button" class="btn btn-primary btn-sm" id="save-job-notes-btn">Save Notes</button>
+              </div>
+              <div class="notes-followup-grid">
+                <div class="filter-group">
+                  <label for="job-follow-up-date">Follow-Up Date</label>
+                  <input type="date" id="job-follow-up-date">
+                </div>
+              </div>
+              <div class="filter-group">
+                <label for="job-user-notes">Personal Notes</label>
+                <textarea id="job-user-notes" rows="3" placeholder="Add personal notes, referral contacts, prep reminders..."></textarea>
+              </div>
             </div>
 
             <div class="detail-section" id="lifecycle-section">
@@ -341,14 +390,6 @@
                 <iframe id="pdf-iframe" title="Tailored Resume PDF"></iframe>
               </div>
               <p id="pdf-missing-msg" class="muted">No tailored PDF available on disk.</p>
-            </div>
-
-            <div class="detail-section" id="detail-answers-section">
-              <div class="section-row">
-                <h3>Application Q&amp;A</h3>
-                <button type="button" class="btn btn-secondary btn-sm" id="open-answer-pool-btn">Open Q&amp;A Pool</button>
-              </div>
-              <p class="muted">Custom application answers are managed centrally in the Q&amp;A Answer Pool.</p>
             </div>
 
             <details class="detail-section events-details">
@@ -442,6 +483,49 @@
                 </tr>
               </tbody>
             </table>
+          </div>
+        </div>
+
+        <div class="sources-enhancements-grid" id="sources-enhancements-grid">
+          <div class="card" id="sources-manual-jobs-card">
+            <div class="card-header">
+              <div>
+                <h2>Manual Job Links (<span class="mono">jobs.txt</span>)</h2>
+                <p class="card-subtitle muted">Edit manual job URLs saved in <span class="mono">user_data/jobs.txt</span>.</p>
+              </div>
+              <span class="badge badge-neutral mono" id="manual-jobs-count">0 links</span>
+            </div>
+            <div class="sources-card-body">
+              <div class="filter-group">
+                <label for="manual-jobs-textarea">Job URLs (one per line)</label>
+                <textarea id="manual-jobs-textarea" class="mono sources-textarea" rows="6" placeholder="Paste one job URL per line (# comments allowed)..."></textarea>
+              </div>
+              <div class="action-buttons">
+                <button type="button" id="manual-jobs-save-btn" class="btn btn-primary btn-sm">Save Links</button>
+                <button type="button" id="manual-jobs-clear-btn" class="btn btn-secondary btn-sm">Clear</button>
+                <button type="button" id="manual-jobs-import-btn" class="btn btn-success btn-sm">Import Links Now</button>
+              </div>
+              <p id="manual-jobs-status" class="muted mono sources-status-msg" aria-live="polite"></p>
+            </div>
+          </div>
+
+          <div class="card" id="sources-bulk-boards-card">
+            <div class="card-header">
+              <div>
+                <h2>Bulk Import Company Career Pages</h2>
+                <p class="card-subtitle muted">Paste career page URLs or <span class="mono">company,ats,url</span> rows (one per line).</p>
+              </div>
+            </div>
+            <div class="sources-card-body">
+              <div class="filter-group">
+                <label for="bulk-boards-textarea">Career Pages / Board List</label>
+                <textarea id="bulk-boards-textarea" class="mono sources-textarea" rows="6" placeholder="Paste career page URLs or company,ats,url lines..."></textarea>
+              </div>
+              <div class="action-buttons">
+                <button type="button" id="bulk-boards-import-btn" class="btn btn-primary btn-sm">Bulk Import Boards</button>
+              </div>
+              <p id="bulk-boards-status" class="muted mono sources-status-msg" aria-live="polite"></p>
+            </div>
           </div>
         </div>
       </div>
@@ -1109,5 +1193,7 @@
   <script src="/static/sources_tab.js"></script>
   <script src="/static/operations_tab.js"></script>
   <script src="/static/settings_tab.js"></script>
+  <script src="/static/jobs_enhancements.js"></script>
+  <script src="/static/sources_enhancements.js"></script>
 </body>
 </html>
