@@ -1568,8 +1568,12 @@
       max_projects: Number(el("rb-limit-proj").value),
       max_bullets_per_project: Number(el("rb-limit-proj-bullets").value),
       max_skills_per_category: Number(el("rb-limit-skills").value),
+      max_publications: Number(el("rb-limit-pubs").value),
       min_page_fill_ratio: Number(el("rb-limit-fill").value),
     };
+    if (window.ProfilePublications) {
+      window.ProfilePublications.syncPinnedSectionsFromDom(bank, el("rb-pinned-sections-list"));
+    }
     return bank;
   }
 
@@ -1844,7 +1848,12 @@
     el("rb-limit-proj").value = String(lim.max_projects ?? 2);
     el("rb-limit-proj-bullets").value = String(lim.max_bullets_per_project ?? 3);
     el("rb-limit-skills").value = String(lim.max_skills_per_category ?? 10);
+    el("rb-limit-pubs").value = String(lim.max_publications ?? 2);
     el("rb-limit-fill").value = String(lim.min_page_fill_ratio ?? 0.9);
+
+    if (window.ProfilePublications) {
+      window.ProfilePublications.renderPinnedSections(bank, el("rb-pinned-sections-list"));
+    }
   }
 
   function renderRbExperienceSection() {
@@ -2665,6 +2674,9 @@
 
   function applyLoadedResumeBank(data) {
     state.resumeBank = data;
+    if (!Array.isArray(state.resumeBank.publications)) {
+      state.resumeBank.publications = [];
+    }
     for (const p of state.resumeBank.projects || []) {
       p._savedId = p.id;
       p._isNew = false;
@@ -2691,6 +2703,15 @@
     renderRbHeaderSection();
     renderRbExperienceSection();
     renderRbEducationSection();
+    if (window.ProfilePublications) {
+      window.ProfilePublications.renderPublicationsSection({
+        resumeBank: state.resumeBank,
+        attachLatexField,
+        splitCsvList,
+        joinCsvList,
+        showToast,
+      });
+    }
     renderRbSkillsSection();
     renderRbProjectsSection();
     renderRbTemplateSection();
@@ -2702,6 +2723,7 @@
   }
 
   async function afterResumeBankMutation() {
+    window.dispatchEvent(new CustomEvent("pr:profile-saved"));
     await Promise.all([loadSummary(), loadJobs()]);
     if (state.rbPreviewActive) {
       await fetchResumeBankPreview(null).catch(() => {});
@@ -3370,6 +3392,22 @@
         btn.disabled = false;
       }
     });
+
+    if (window.ProfilePublications) {
+      window.ProfilePublications.initPublicationsControls({
+        getResumeBank: () => state.resumeBank,
+        apiFetch,
+        applyLoadedResumeBank,
+        renderRbHeaderSection,
+        showRbResetFeedback,
+        afterResumeBankMutation,
+        fetchResumeBankPreview,
+        attachLatexField,
+        splitCsvList,
+        joinCsvList,
+        showToast,
+      });
+    }
 
     el("rb-add-cat-btn").addEventListener("click", () => {
       if (!state.resumeBank) return;

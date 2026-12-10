@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/operations.css">
   <link rel="stylesheet" href="/static/jobs_sources.css">
   <link rel="stylesheet" href="/static/latex_editor.css">
+  <link rel="stylesheet" href="/static/profile_publications.css">
 </head>
 <body>
   <header class="topbar">
@@ -747,6 +748,7 @@
           <button type="button" class="rb-subtab-btn active" data-rb-subtab="header">Header</button>
           <button type="button" class="rb-subtab-btn" data-rb-subtab="experience">Experience</button>
           <button type="button" class="rb-subtab-btn" data-rb-subtab="education">Education</button>
+          <button type="button" class="rb-subtab-btn" data-rb-subtab="publications" data-rb-section="publications">Publications</button>
           <button type="button" class="rb-subtab-btn" data-rb-subtab="skills">Skills</button>
           <button type="button" class="rb-subtab-btn" data-rb-subtab="projects">Projects</button>
           <button type="button" class="rb-subtab-btn" data-rb-subtab="template">Template</button>
@@ -802,7 +804,7 @@
 
               <div class="rb-subsection">
                 <h3>Selection Limits</h3>
-                <div class="rb-limits-grid rb-limits-grid-6">
+                <div class="rb-limits-grid rb-limits-grid-7">
                   <div class="filter-group">
                     <label for="rb-limit-exp" title="Max Experiences">Max Exp</label>
                     <input type="number" id="rb-limit-exp" min="1">
@@ -824,10 +826,28 @@
                     <input type="number" id="rb-limit-skills" min="1">
                   </div>
                   <div class="filter-group">
+                    <label for="rb-limit-pubs" title="Max Publications">Max Pubs</label>
+                    <input type="number" id="rb-limit-pubs" min="0">
+                  </div>
+                  <div class="filter-group">
                     <label for="rb-limit-fill" title="Min Page Fill Ratio">Min Fill</label>
                     <input type="number" id="rb-limit-fill" min="0.1" max="1" step="0.05">
                   </div>
                 </div>
+              </div>
+
+              <div class="rb-subsection" id="rb-pinned-sections-subsection">
+                <h3>Pinned Sections</h3>
+                <p class="muted rb-pinned-help">Pinned sections always appear on tailored resumes; unpinned sections appear only when relevant items fit.</p>
+                <div id="rb-pinned-sections-list" class="rb-pinned-sections-grid"></div>
+              </div>
+
+              <div class="rb-subsection rb-restore-defaults-row">
+                <div>
+                  <strong>Restore Defaults</strong>
+                  <p class="muted rb-restore-defaults-help">Resets Pinned Sections and Selection Limits to defaults without touching personal info or entries.</p>
+                </div>
+                <button type="button" id="rb-restore-defaults-btn" class="btn btn-secondary btn-sm">Restore Defaults</button>
               </div>
             </div>
           </div>
@@ -857,6 +877,20 @@
             </div>
             <div class="rb-panel-body">
               <div id="rb-education-list" class="rb-stack"></div>
+            </div>
+          </div>
+
+          <div id="rb-panel-publications" class="card rb-subpanel">
+            <div class="card-header rb-sticky-header">
+              <h2>Publications</h2>
+              <div class="action-buttons">
+                <button type="button" id="rb-add-pub-btn" class="btn btn-secondary btn-sm">+ Add Publication</button>
+                <button type="button" id="rb-preview-unsaved-pub-btn" class="btn btn-secondary btn-sm">Preview</button>
+                <button type="button" id="rb-save-pub-btn" class="btn btn-primary btn-sm">Save</button>
+              </div>
+            </div>
+            <div class="rb-panel-body">
+              <div id="rb-publications-list" class="rb-stack"></div>
             </div>
           </div>
 
@@ -1189,6 +1223,7 @@
   </main>
 
   <script src="/static/latex_editor.js"></script>
+  <script src="/static/profile_publications.js"></script>
   <script src="/static/app.js"></script>
   <script src="/static/profile_tab.js"></script>
   <script src="/static/filters_tab.js"></script>
