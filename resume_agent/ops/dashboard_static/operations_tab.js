@@ -6,6 +6,10 @@
     pollInFlight: false,
     wasRunning: false,
     lastTaskId: null,
+    currentTaskId: null,
+    currentLineCount: 0,
+    clearedTaskId: null,
+    clearedLineCount: 0,
     backups: [],
     healthChecks: null,
   };
@@ -85,6 +89,21 @@
     const nameEl = el("ops-task-name");
     const metaEl = el("ops-task-meta");
     const logsEl = el("ops-task-logs");
+    const clearLogsBtn = el("ops-clear-logs-btn");
+    if (clearLogsBtn) {
+      clearLogsBtn.addEventListener("click", () => {
+        state.clearedTaskId = state.currentTaskId;
+        state.clearedLineCount = state.currentLineCount;
+        const logsEl = el("ops-task-logs");
+        if (logsEl) {
+          logsEl.textContent =
+            state.currentLineCount > 0
+              ? "Logs cleared."
+              : "No active task. Start an operation below to stream live output.";
+        }
+      });
+    }
+
     const stopBtn = el("ops-task-stop-btn");
     if (!badge || !nameEl || !metaEl || !logsEl || !stopBtn) return;
 
@@ -106,13 +125,29 @@
 
     stopBtn.disabled = !running;
 
+    const taskId = task?.task_id || null;
     const lines = Array.isArray(task?.lines) ? task.lines : [];
+    if (taskId !== state.clearedTaskId) {
+      state.clearedTaskId = taskId;
+      state.clearedLineCount = 0;
+    }
+    state.currentTaskId = taskId;
+    state.currentLineCount = lines.length;
+
+    const visibleLines =
+      state.clearedLineCount > 0 ? lines.slice(state.clearedLineCount) : lines;
+
     const wasNearBottom =
       logsEl.scrollHeight - logsEl.scrollTop - logsEl.clientHeight < 28;
-    if (lines.length) {
-      logsEl.textContent = lines.join("\n");
+    if (visibleLines.length) {
+      logsEl.textContent = visibleLines.join("\n");
     } else if (running) {
-      logsEl.textContent = "Waiting for output...";
+      logsEl.textContent =
+        state.clearedLineCount > 0
+          ? "Logs cleared. Waiting for new output..."
+          : "Waiting for output...";
+    } else if (state.clearedLineCount > 0 && lines.length > 0) {
+      logsEl.textContent = "Logs cleared.";
     } else {
       logsEl.textContent =
         "No active task. Start an operation below to stream live output.";
@@ -272,12 +307,24 @@
       tr.appendChild(tdMod);
 
       const tdAction = document.createElement("td");
+      const actionsWrap = document.createElement("div");
+      actionsWrap.className = "action-buttons";
+
       const restoreBtn = document.createElement("button");
       restoreBtn.type = "button";
       restoreBtn.className = "btn btn-warn btn-sm";
       restoreBtn.textContent = "Restore";
       restoreBtn.addEventListener("click", () => restoreBackup(item.filename, restoreBtn));
-      tdAction.appendChild(restoreBtn);
+      actionsWrap.appendChild(restoreBtn);
+
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "btn btn-danger btn-sm";
+      deleteBtn.textContent = "Delete";
+      deleteBtn.addEventListener("click", () => deleteBackup(item.filename, deleteBtn));
+      actionsWrap.appendChild(deleteBtn);
+
+      tdAction.appendChild(actionsWrap);
       tr.appendChild(tdAction);
 
       tbody.appendChild(tr);
@@ -333,6 +380,30 @@
       await Promise.allSettled(refreshes);
     } catch (err) {
       showToast(`Restore failed: ${err.message}`, "error");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function deleteBackup(filename, btn) {
+    if (!filename) return;
+    const confirmed = window.confirm(
+      `Delete backup "${filename}"?\n\nThis permanently removes the backup file from data/backups/.`
+    );
+    if (!confirmed) return;
+
+    if (btn) btn.disabled = true;
+    try {
+      await apiFetch(`/api/ops/backups/${encodeURIComponent(filename)}`, {
+        method: "DELETE",
+      });
+      const msg = `Deleted backup ${filename}.`;
+      const statusEl = el("backup-status-msg");
+      if (statusEl) statusEl.textContent = msg;
+      showToast(msg, "success");
+      await loadBackups();
+    } catch (err) {
+      showToast(`Delete backup failed: ${err.message}`, "error");
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -606,6 +677,21 @@
         launchMaintenance(btn.dataset.maintTask || "all", btn);
       });
     });
+
+    const clearLogsBtn = el("ops-clear-logs-btn");
+    if (clearLogsBtn) {
+      clearLogsBtn.addEventListener("click", () => {
+        state.clearedTaskId = state.currentTaskId;
+        state.clearedLineCount = state.currentLineCount;
+        const logsEl = el("ops-task-logs");
+        if (logsEl) {
+          logsEl.textContent =
+            state.currentLineCount > 0
+              ? "Logs cleared."
+              : "No active task. Start an operation below to stream live output.";
+        }
+      });
+    }
 
     const stopBtn = el("ops-task-stop-btn");
     if (stopBtn) {

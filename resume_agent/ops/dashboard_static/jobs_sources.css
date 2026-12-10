@@ -108,3 +108,43 @@
     grid-template-columns: 1fr;
   }
 }
+
+#boards-table th:last-child,
+#boards-table td:last-child {
+  min-width: 240px;
+  white-space: nowrap;
+}
+
+#boards-table td:last-child > .btn {
+  margin-right: 6px;
+}
+
+#boards-table .sources-row-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.jobs-header-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.jobs-annual-pay-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.jobs-annual-pay-toggle input[type="checkbox"] {
+  cursor: pointer;
+  margin: 0;
+}
