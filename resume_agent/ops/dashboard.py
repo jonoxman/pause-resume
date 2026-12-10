@@ -25,6 +25,7 @@ from resume_agent.core import ops_utils
 from resume_agent.core import resume_bank
 from resume_agent.ops import reset_data
 from resume_agent.ops import routes_jobs_sources
+from resume_agent.ops import routes_notifications_quota
 from resume_agent.ops import routes_ops
 from resume_agent.ops import task_runner as ops_task_runner
 from resume_agent.tailoring import build_resume
@@ -604,6 +605,17 @@ def create_app(
             resolved_backup_dir_override=resolved_backup_dir_override,
             load_live_settings_fn=_load_live_settings,
             scheduler_runner=scheduler_runner,
+        )
+    )
+    app.include_router(
+        routes_notifications_quota.create_notifications_quota_router(
+            resolved_db=resolved_db,
+            resolved_prompts_dir=resolved_prompts_dir,
+            resolved_settings_cfg=resolved_settings_cfg,
+            settings_path_provided=settings_path is not None,
+            project_root=resolved_project_root,
+            resolved_backup_dir_override=resolved_backup_dir_override,
+            load_live_settings_fn=_load_live_settings,
         )
     )
 
