@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/operations.css">
   <link rel="stylesheet" href="/static/jobs_sources.css">
   <link rel="stylesheet" href="/static/latex_editor.css">
+  <link rel="stylesheet" href="/static/topbar_widgets.css">
 </head>
 <body>
   <header class="topbar">
@@ -77,7 +78,7 @@
         <span class="kpi-label">Prefilter Passed</span>
         <strong class="kpi-value" id="kpi-prefilter">0</strong>
       </article>
-      <article class="kpi-card">
+      <article class="kpi-card kpi-card-clickable" id="tile-active-boards" tabindex="0" role="button" aria-label="View Active ATS Boards">
         <span class="kpi-label">Active Boards</span>
         <strong class="kpi-value" id="kpi-boards">0 / 0</strong>
       </article>
@@ -86,6 +87,70 @@
         <strong class="kpi-value" id="kpi-answer-pool">0</strong>
         <span class="kpi-meta" id="kpi-answer-pool-meta">0 Auto to review</span>
       </article>
+      <article class="kpi-card kpi-card-notifications notify-clear" id="tile-notifications" tabindex="0" role="button" aria-label="Notifications">
+        <div class="notif-header">
+          <span class="kpi-label">Notifications</span>
+          <div class="notif-header-actions">
+            <span id="tile-notifications-badge" class="notif-count-badge hidden"></span>
+            <button type="button" id="tile-notifications-dismiss" class="notif-dismiss-btn hidden" aria-label="Dismiss notification" title="Dismiss">&times;</button>
+          </div>
+        </div>
+        <strong class="kpi-value notif-title" id="tile-notifications-title">All clear</strong>
+        <span class="kpi-meta notif-meta" id="tile-notifications-meta">No notifications</span>
+      </article>
+    </section>
+
+    <section id="quick-actions-strip" class="quick-actions-strip" aria-label="Quick Actions">
+      <button type="button" class="quick-action-tile" id="qa-discover" data-action="discover">
+        <div class="qa-head">
+          <span class="qa-title">Find Jobs</span>
+          <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+        </div>
+        <span class="qa-subtitle" id="qa-discover-sub">All sources</span>
+      </button>
+      <button type="button" class="quick-action-tile" id="qa-refilter" data-action="refilter">
+        <div class="qa-head">
+          <span class="qa-title">Filter</span>
+          <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+        </div>
+        <span class="qa-subtitle" id="qa-refilter-sub">Active profile</span>
+      </button>
+      <button type="button" class="quick-action-tile" id="qa-tailor" data-action="tailor">
+        <div class="qa-head">
+          <span class="qa-title">Batch Tailor</span>
+          <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+        </div>
+        <span class="qa-subtitle" id="qa-tailor-sub">Batch: 3</span>
+      </button>
+      <button type="button" class="quick-action-tile" id="qa-batch-apply" data-action="batch-apply">
+        <div class="qa-head">
+          <span class="qa-title">Batch Apply</span>
+          <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+        </div>
+        <span class="qa-subtitle" id="qa-batch-apply-sub">Limit: 5 &middot; 3 tabs</span>
+      </button>
+      <button type="button" class="quick-action-tile" id="qa-review-answers" data-action="review-answers">
+        <div class="qa-head">
+          <span class="qa-title">Review Answers</span>
+          <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+        </div>
+        <span class="qa-subtitle" id="qa-review-answers-sub">Auto-draft: Off &middot; 0 Auto</span>
+      </button>
+      <button type="button" class="quick-action-tile" id="qa-maintenance" data-action="maintenance">
+        <div class="qa-head">
+          <span class="qa-title">Maintenance</span>
+          <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+        </div>
+        <span class="qa-subtitle" id="qa-maintenance-sub">Ghosted: 30d &middot; Keep: 60d</span>
+      </button>
+    </section>
+
+    <section id="topbar-quota-bar" class="topbar-quota-bar" aria-label="AI Quota">
+      <span class="quota-bar-label">AI Quota</span>
+      <div id="topbar-quota-groups" class="quota-groups">
+        <span class="quota-muted">Loading quota...</span>
+      </div>
+      <button type="button" id="topbar-quota-refresh-btn" class="quota-refresh-btn" aria-label="Refresh AI Quota" title="Refresh AI Quota">&#x21bb;</button>
     </section>
 
     <section id="tab-home" class="tab-panel active">
@@ -1197,5 +1262,6 @@
   <script src="/static/settings_tab.js"></script>
   <script src="/static/jobs_enhancements.js"></script>
   <script src="/static/sources_enhancements.js"></script>
+  <script src="/static/topbar_widgets.js"></script>
 </body>
 </html>
