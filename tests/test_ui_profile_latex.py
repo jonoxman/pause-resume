@@ -97,9 +97,9 @@ def test_latex_editor_assets_served_and_offline_clean(tmp_path: Path) -> None:
         assert "cdn." not in asset.lower()
 
     # Concise Selection Limits labels and one-line CSS rules
-    for lbl in ("Max Exp", "Exp Bullets", "Max Projects", "Proj Bullets", "Max Skills", "Min Fill"):
+    for lbl in ("Max Exp", "Exp Bullets", "Max Projects", "Proj Bullets", "Max Skills", "Max Pubs", "Min Fill"):
         assert lbl in html
-    assert "rb-limits-grid-6" in html
+    assert "rb-limits-grid-7" in html
     assert ".rb-limits-grid.rb-limits-grid-6" in styles
     assert "window.LatexEditor" in le_js
     assert "attachLatexField" in app_js
@@ -143,9 +143,9 @@ def test_profile_limits_one_line_and_latex_editor_browser_e2e(tmp_path: Path) ->
                         return { top: Math.round(r.top), bottom: Math.round(r.bottom), width: Math.round(r.width) };
                     })"""
                 )
-                assert len(box_tops) == 6
+                assert len(box_tops) == 7
                 tops = {b["top"] for b in box_tops}
-                assert len(tops) == 1, f"Expected all 6 Selection Limits on one line at {width}px, got {box_tops}"
+                assert len(tops) == 1, f"Expected all 7 Selection Limits on one line at {width}px, got {box_tops}"
                 assert all(b["width"] >= 70 for b in box_tops)
 
             # Mobile viewport wraps gracefully without overflowing Selection Limits card

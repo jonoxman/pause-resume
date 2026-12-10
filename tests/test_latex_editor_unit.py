@@ -188,13 +188,14 @@ def test_selection_limits_markup_concise_labels_and_css() -> None:
         ("rb-limit-proj", "Max Projects", "Max Projects"),
         ("rb-limit-proj-bullets", "Max Bullets per Project", "Proj Bullets"),
         ("rb-limit-skills", "Max Skills per Category", "Max Skills"),
+        ("rb-limit-pubs", "Max Publications", "Max Pubs"),
         ("rb-limit-fill", "Min Page Fill Ratio", "Min Fill"),
     ]
     for input_id, title_attr, short_label in expected_labels:
         pattern = rf'<label\s+for="{input_id}"\s+title="{re.escape(title_attr)}">{re.escape(short_label)}</label>'
         assert re.search(pattern, html), f"Missing concise Selection Limits label for {input_id}"
 
-    assert 'class="rb-limits-grid rb-limits-grid-6"' in html
+    assert 'class="rb-limits-grid rb-limits-grid-7"' in html
     assert ".rb-limits-grid.rb-limits-grid-6" in styles
     assert "repeat(auto-fit, minmax(76px, 1fr))" in styles
     assert "@media (max-width: 640px)" in styles
@@ -237,9 +238,9 @@ def test_selection_limits_desktop_one_line_and_mobile_wrap(tmp_path: Path) -> No
                 }"""
             )
             assert not metrics["scrollOverflow"], f"Grid overflowed horizontally at {width}px"
-            assert len(metrics["items"]) == 6
+            assert len(metrics["items"]) == 7
             tops = {item["top"] for item in metrics["items"]}
-            assert len(tops) == 1, f"All 6 Selection Limits must sit on 1 row at {width}px: {metrics['items']}"
+            assert len(tops) == 1, f"All 7 Selection Limits must sit on 1 row at {width}px: {metrics['items']}"
             for item in metrics["items"]:
                 assert item["width"] >= 70
                 assert item["labelHeight"] <= 24, f"Label wrapped at {width}px: {item}"
