@@ -16,12 +16,19 @@ header:
 section_order:
   - "experience"
   - "education"
+  - "publications"
   - "skills"
   - "projects"
+
+pinned_sections:
+  - "experience"
+  - "education"
+  - "skills"
 
 section_titles:
   experience: "Experience"
   education: "Education"
+  publications: "Publications"
   skills: "Skills"
   projects: "Projects"
 
@@ -30,5 +37,6 @@ selection_limits:
   max_bullets_per_experience: 3
   max_projects: 2
   max_bullets_per_project: 3
+  max_publications: 3
   max_skills_per_category: 10
   min_page_fill_ratio: 0.9

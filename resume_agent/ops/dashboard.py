@@ -134,6 +134,7 @@ class ResumeBankConfigUpdateRequest(BaseModel):
     text_format: str = "latex"
     header: dict[str, Any]
     section_order: list[str]
+    pinned_sections: Optional[list[str]] = None
     section_titles: dict[str, str] = Field(default_factory=dict)
     selection_limits: dict[str, Any] = Field(default_factory=dict)
 
@@ -150,6 +151,10 @@ class ResumeBankSkillsUpdateRequest(BaseModel):
     rules: dict[str, Any] = Field(default_factory=dict)
     categories: list[dict[str, Any]]
     skills: list[dict[str, Any]]
+
+
+class ResumeBankPublicationsUpdateRequest(BaseModel):
+    publications: list[dict[str, Any]]
 
 
 class ResumeBankProjectRequest(BaseModel):
@@ -179,6 +184,7 @@ class ResumeBankPreviewRequest(BaseModel):
     experiences: Optional[list[dict[str, Any]]] = None
     educations: Optional[list[dict[str, Any]]] = None
     skills: Optional[dict[str, Any]] = None
+    publications: Optional[list[dict[str, Any]]] = None
     project: Optional[dict[str, Any]] = None
     project_target_id: Optional[str] = None
 
@@ -933,7 +939,8 @@ def create_app(
             resolved_profile,
             yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
         )
-        return get_profile_endpoint()
+        notify_info = _notify_profile_outdated("Profile updated via dashboard")
+        return {**get_profile_endpoint(), **notify_info}
 
     def _load_filters_or_default() -> dict[str, Any]:
         if resolved_filters_cfg.is_file():
@@ -1794,15 +1801,15 @@ def create_app(
             "region": ex_reg,
         }
 
-    def _reset_jobs_for_bank_change(note: str) -> dict[str, int]:
-        return db.reset_unsubmitted_jobs_for_reprocessing(
-            db_path=resolved_db,
-            queue_dir=resolved_queue_dir,
-            tailored_dir=resolved_tailored_dir,
-            project_root=resolved_project_root,
-            csv_path=resolved_csv_path,
-            note=note,
-        )
+    def _notify_profile_outdated(note: str = "") -> dict[str, Any]:
+        del note
+        try:
+            from resume_agent.ops import notifications
+
+            notifications.raise_profile_outdated_notification(resolved_db)
+        except ImportError:
+            pass
+        return {"profile_outdated_notified": True}
 
     @app.get("/api/resume-bank")
     def get_resume_bank_endpoint() -> dict[str, Any]:
@@ -1826,13 +1833,49 @@ def create_app(
     @app.put("/api/resume-bank/bank")
     def update_resume_bank_config(body: ResumeBankConfigUpdateRequest) -> dict[str, Any]:
         try:
-            bank = resume_bank.save_bank_yaml(resolved_bank_dir, body.model_dump())
+            payload = body.model_dump()
+            if payload.get("pinned_sections") is None:
+                payload.pop("pinned_sections", None)
+            bank = resume_bank.save_bank_yaml(resolved_bank_dir, payload)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        reset_info = _reset_jobs_for_bank_change("Resume bank config (bank.yaml) updated via dashboard")
-        return {**resume_bank.serialize_bank_to_dict(bank), **reset_info}
+        notify_info = _notify_profile_outdated("Resume bank config (bank.yaml) updated via dashboard")
+        return {**resume_bank.serialize_bank_to_dict(bank), **notify_info}
+
+    @app.post("/api/resume-bank/restore-defaults")
+    def restore_resume_bank_defaults() -> dict[str, Any]:
+        try:
+            existing = resume_bank.load_resume_bank(resolved_bank_dir, validate_latex=True)
+            defaults = resume_bank.get_default_header_settings()
+            payload = {
+                "schema_version": existing.schema_version,
+                "text_format": existing.text_format,
+                "header": {
+                    "full_name": existing.header.full_name,
+                    "contact_items": list(existing.header.contact_items),
+                    "links": [{"label": ln.label, "url": ln.url} for ln in existing.header.links],
+                },
+                "section_order": defaults["section_order"],
+                "pinned_sections": defaults["pinned_sections"],
+                "section_titles": dict(existing.section_titles),
+                "selection_limits": defaults["selection_limits"],
+            }
+            bank = resume_bank.save_bank_yaml(resolved_bank_dir, payload)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except resume_bank.ResumeBankValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        notify_info = _notify_profile_outdated("Resume bank header settings restored to defaults")
+        serialized = resume_bank.serialize_bank_to_dict(bank)
+        return {
+            "ok": True,
+            "pinned_sections": list(bank.pinned_sections),
+            "selection_limits": serialized["bank"]["selection_limits"],
+            **serialized,
+            **notify_info,
+        }
 
     @app.put("/api/resume-bank/experience")
     def update_resume_bank_experience(body: ResumeBankExperienceUpdateRequest) -> dict[str, Any]:
@@ -1842,8 +1885,8 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        reset_info = _reset_jobs_for_bank_change("Resume bank experience.yaml updated via dashboard")
-        return {**resume_bank.serialize_bank_to_dict(bank), **reset_info}
+        notify_info = _notify_profile_outdated("Resume bank experience.yaml updated via dashboard")
+        return {**resume_bank.serialize_bank_to_dict(bank), **notify_info}
 
     @app.put("/api/resume-bank/education")
     def update_resume_bank_education(body: ResumeBankEducationUpdateRequest) -> dict[str, Any]:
@@ -1853,8 +1896,8 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        reset_info = _reset_jobs_for_bank_change("Resume bank education.yaml updated via dashboard")
-        return {**resume_bank.serialize_bank_to_dict(bank), **reset_info}
+        notify_info = _notify_profile_outdated("Resume bank education.yaml updated via dashboard")
+        return {**resume_bank.serialize_bank_to_dict(bank), **notify_info}
 
     @app.put("/api/resume-bank/skills")
     def update_resume_bank_skills(body: ResumeBankSkillsUpdateRequest) -> dict[str, Any]:
@@ -1864,8 +1907,19 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        reset_info = _reset_jobs_for_bank_change("Resume bank skills.yaml updated via dashboard")
-        return {**resume_bank.serialize_bank_to_dict(bank), **reset_info}
+        notify_info = _notify_profile_outdated("Resume bank skills.yaml updated via dashboard")
+        return {**resume_bank.serialize_bank_to_dict(bank), **notify_info}
+
+    @app.put("/api/resume-bank/publications")
+    def update_resume_bank_publications(body: ResumeBankPublicationsUpdateRequest) -> dict[str, Any]:
+        try:
+            bank = resume_bank.save_publications_yaml(resolved_bank_dir, body.model_dump())
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except resume_bank.ResumeBankValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        notify_info = _notify_profile_outdated("Resume bank publications.yaml updated via dashboard")
+        return {**resume_bank.serialize_bank_to_dict(bank), **notify_info}
 
     @app.post("/api/resume-bank/projects")
     def create_resume_bank_project(body: ResumeBankProjectRequest) -> dict[str, Any]:
@@ -1875,7 +1929,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        reset_info = _reset_jobs_for_bank_change(
+        notify_info = _notify_profile_outdated(
             f"Resume bank project '{created_path.name}' created via dashboard"
         )
         serialized = resume_bank.serialize_bank_to_dict(bank)
@@ -1887,7 +1941,7 @@ def create_app(
             "project": created_proj,
             "filename": created_path.name,
             **serialized,
-            **reset_info,
+            **notify_info,
         }
 
     @app.put("/api/resume-bank/projects/{project_id:path}")
@@ -1902,7 +1956,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        reset_info = _reset_jobs_for_bank_change(
+        notify_info = _notify_profile_outdated(
             f"Resume bank project '{updated_path.name}' updated via dashboard"
         )
         serialized = resume_bank.serialize_bank_to_dict(bank)
@@ -1914,7 +1968,7 @@ def create_app(
             "project": updated_proj,
             "filename": updated_path.name,
             **serialized,
-            **reset_info,
+            **notify_info,
         }
 
     @app.delete("/api/resume-bank/projects/{project_id:path}")
@@ -1925,14 +1979,14 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        reset_info = _reset_jobs_for_bank_change(
+        notify_info = _notify_profile_outdated(
             f"Resume bank project '{project_id}' deleted via dashboard"
         )
         return {
             "deleted": True,
             "id": project_id,
             **resume_bank.serialize_bank_to_dict(bank),
-            **reset_info,
+            **notify_info,
         }
 
     @app.get("/api/resume-bank/template")
@@ -1961,11 +2015,11 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        reset_info = _reset_jobs_for_bank_change("Resume bank custom template.tex updated via dashboard")
+        notify_info = _notify_profile_outdated("Resume bank custom template.tex updated via dashboard")
         return {
             "is_custom": True,
             "content": bank.template_path.read_text(encoding="utf-8"),
-            **reset_info,
+            **notify_info,
         }
 
     @app.delete("/api/resume-bank/template")
@@ -1976,11 +2030,11 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        reset_info = _reset_jobs_for_bank_change("Resume bank template reset to default via dashboard")
+        notify_info = _notify_profile_outdated("Resume bank template reset to default via dashboard")
         return {
             "is_custom": False,
             "content": bank.template_path.read_text(encoding="utf-8"),
-            **reset_info,
+            **notify_info,
         }
 
     @app.post("/api/resume-bank/import-tex")
@@ -2041,11 +2095,11 @@ def create_app(
                     old_p.unlink()
 
         bank = resume_bank.load_resume_bank(resolved_bank_dir, validate_latex=True)
-        reset_info = _reset_jobs_for_bank_change("Resume bank imported from pasted .tex via dashboard")
+        notify_info = _notify_profile_outdated("Resume bank imported from pasted .tex via dashboard")
         return {
             "import_summary": summary,
             **resume_bank.serialize_bank_to_dict(bank),
-            **reset_info,
+            **notify_info,
         }
 
     @app.post("/api/resume-bank/preview")
@@ -2067,6 +2121,7 @@ def create_app(
                 experience_payload=req.experiences,
                 education_payload=req.educations,
                 skills_payload=req.skills,
+                publications_payload=req.publications,
                 project_payload=req.project,
                 project_target_id=req.project_target_id,
                 template_tex=req.template_tex,

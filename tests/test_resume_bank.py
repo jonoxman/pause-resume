@@ -233,3 +233,111 @@ def test_fit_and_compile_selection_overflow_trimming_and_underfill_promotion(tmp
     assert "exp_example_ci" in promoted_sel.selected_bullets["exp_example_corp"]
     assert "TypeScript" not in promoted_tex  # spilled to 2 pages -> reverted
     assert "Bash" in promoted_tex or "Docker" in promoted_tex
+
+
+def test_publications_pool_and_missing_yaml_backward_compat(tmp_path: Path):
+    from resume_agent.discovery import resume_parser
+
+    bank_dir = _copy_bank(tmp_path)
+    bank = resume_bank.load_resume_bank(bank_dir)
+    assert len(bank.publications) == 1
+    assert bank.publications[0].id == "pub_distributed_cache_2025"
+    assert bank.selection_limits.max_publications == 3
+    assert bank.pinned_sections == ("experience", "education", "skills")
+
+    # Plain text and BM25 parser include publications
+    plain = resume_bank.bank_to_plain_text(bank)
+    assert "Publications" in plain
+    assert "Adaptive Partitioning" in plain
+    parsed = resume_parser.parse_resume_bank_obj(bank)
+    assert "partitioning" in parsed.corpus_tokens
+
+    # Missing publications.yaml cleanly defaults to publications: []
+    (bank_dir / "publications.yaml").unlink()
+    bank_no_pubs = resume_bank.load_resume_bank(bank_dir)
+    assert bank_no_pubs.publications == ()
+
+    # Backward compatibility when bank.yaml omits pinned_sections and publications from section_order
+    bank_yaml = yaml.safe_load((bank_dir / "bank.yaml").read_text(encoding="utf-8"))
+    bank_yaml.pop("pinned_sections", None)
+    bank_yaml["section_order"] = ["experience", "education", "skills", "projects"]
+    (bank_dir / "bank.yaml").write_text(yaml.safe_dump(bank_yaml), encoding="utf-8")
+    bank_legacy = resume_bank.load_resume_bank(bank_dir)
+    assert bank_legacy.pinned_sections == ("experience", "education", "skills")
+    assert bank_legacy.section_order == ("experience", "education", "skills", "projects")
+
+
+def test_pinned_sections_and_unpinned_omission_and_catalog(tmp_path: Path):
+    bank_dir = _copy_bank(tmp_path)
+    pubs_data = {
+        "publications": [
+            {
+                "id": "pub_pinned",
+                "title": "Pinned Systems Paper",
+                "authors": "J. Doe",
+                "venue": "SysConf 2025",
+                "url": "https://example.org/p1",
+                "format": "Conference",
+                "notes": "Best paper finalist.",
+                "tags": ["systems"],
+                "pinned": True,
+            },
+            {
+                "id": "pub_opt_1",
+                "title": "Optional ML Paper",
+                "authors": "J. Doe, B. Lee",
+                "venue": "MLConf 2024",
+                "url": "",
+                "format": "Workshop",
+                "notes": "",
+                "tags": ["ml"],
+                "pinned": False,
+            },
+            {
+                "id": "pub_opt_2",
+                "title": "Optional Vision Paper",
+                "authors": "J. Doe",
+                "venue": "VisionConf 2023",
+                "pinned": False,
+            },
+        ]
+    }
+    (bank_dir / "publications.yaml").write_text(yaml.safe_dump(pubs_data), encoding="utf-8")
+    bank = resume_bank.load_resume_bank(bank_dir)
+
+    # Catalog & prompt include publications and selected_publication_ids
+    catalog = run_agent._build_resume_catalog(bank)
+    assert catalog["pinned_sections"] == ["experience", "education", "skills"]
+    assert catalog["selection_limits"]["max_publications"] == 3
+    assert len(catalog["publications"]) == 3
+    prompt = run_agent.build_selection_prompt(bank, "Backend Engineer role", {})
+    assert "selected_publication_ids" in prompt
+
+    # Unpinned section (projects) with [] from LLM -> omitted from rendered LaTeX
+    # Pinned section (experience) with [] from LLM -> still populated with >=1 item
+    sel_omit_proj = resume_bank.resolve_selection(
+        bank,
+        {
+            "experience_ids": [],
+            "project_ids": [],
+            "selected_publication_ids": ["pub_opt_1"],
+        },
+    )
+    assert len(sel_omit_proj.experience_ids) >= 1
+    assert sel_omit_proj.project_ids == []
+    assert sel_omit_proj.publication_ids == ["pub_pinned", "pub_opt_1"]
+
+    tex = resume_bank.render_resume_tex(bank, sel_omit_proj)
+    assert r"\header{Experience}" in tex
+    assert r"\header{Projects}" not in tex
+    assert r"\header{Publications}" in tex
+    assert "Pinned Systems Paper" in tex
+    assert "Optional ML Paper" in tex
+    assert "Optional Vision Paper" not in tex
+
+    # get_default_header_settings returns strictly non-personal defaults
+    defaults = resume_bank.get_default_header_settings()
+    assert defaults["pinned_sections"] == ["experience", "education", "skills"]
+    assert defaults["section_order"] == ["experience", "education", "publications", "skills", "projects"]
+    assert defaults["selection_limits"]["max_publications"] == 3
+    assert "header" not in defaults
