@@ -413,3 +413,106 @@ def test_ddgs_recovers_company_from_snippet_and_url_slug():
     assert rows[0]["title"] == "Senior AI Engineer"
     assert rows[0]["company"] == "SnippetCorp"
     assert rows[1]["company"] == "Cloud Nine Ai"
+
+
+def test_localized_linkedin_suffix_stripped_and_company_rejected():
+    for suffix in (
+        "LinkedIn Perú",
+        "LinkedIn Peru",
+        "LinkedIn Canada",
+        "LinkedIn UK",
+        "LinkedIn Brasil",
+        "LinkedIn España",
+        "LinkedIn Deutschland",
+    ):
+        role, company, loc = lsf._parse_serp_title(f"Senior Backend Engineer | {suffix}")
+        assert role == "Senior Backend Engineer"
+        assert company == "Unknown"
+        assert loc == ""
+
+    assert lsf.is_linkedin_placeholder_company("LinkedIn") is True
+    assert lsf.is_linkedin_placeholder_company("LinkedIn Perú") is True
+    assert lsf.is_linkedin_placeholder_company("Acme Corp") is False
+
+    # Even if a localized LinkedIn string lands in the company slot, it is normalized to Unknown
+    role2, company2, loc2 = lsf._parse_serp_title("ML Engineer - LinkedIn Perú - Lima")
+    assert role2 == "ML Engineer"
+    assert company2 == "Unknown"
+    assert loc2 == "Lima"
+
+
+def test_fetch_linkedin_guest_posting_parses_html_and_handles_429():
+    html = """
+    <html><body>
+      <h2 class="top-card-layout__title">Senior ML Engineer</h2>
+      <a class="topcard__org-name-link">Vertex AI Labs</a>
+      <span class="topcard__flavor--bullet">Toronto, ON</span>
+      <div class="show-more-less-html__markup">
+        <p>Build production ML systems.</p>
+        <ul><li>Python and PyTorch</li><li>Salary: $120,000 - $150,000 CAD/yr</li></ul>
+      </div>
+    </body></html>
+    """
+
+    class _OkResp:
+        status_code = 200
+        text = html
+
+    with patch.object(lsf.requests, "get", return_value=_OkResp()):
+        parsed = lsf.fetch_linkedin_guest_posting("4123456789")
+    assert parsed is not None
+    assert parsed["role"] == "Senior ML Engineer"
+    assert parsed["company"] == "Vertex AI Labs"
+    assert parsed["location"] == "Toronto, ON"
+    assert "Build production ML systems." in parsed["description"]
+    assert "Python and PyTorch" in parsed["description"]
+
+    class _RateLimitResp:
+        status_code = 429
+        text = "Too Many Requests"
+
+    with patch.object(lsf.requests, "get", return_value=_RateLimitResp()):
+        assert lsf.fetch_linkedin_guest_posting("4123456789") is None
+
+
+def test_ddgs_uses_guest_fetcher_and_falls_back_cleanly_without_linkedin_prefix():
+    fake_items = [
+        {
+            "title": "ML Engineer | LinkedIn Perú",
+            "href": "https://pe.linkedin.com/jobs/view/ml-engineer-at-andean-tech-987654321",
+            "body": "2 days ago · Build NLP pipelines in Lima.",
+        },
+        {
+            "title": "Data Scientist | LinkedIn Canada",
+            "href": "https://ca.linkedin.com/jobs/view/123456789",
+            "body": "3 days ago · Work on analytics.",
+        },
+    ]
+
+    def _guest_fetcher(job_id: str):
+        if job_id == "987654321":
+            return {
+                "role": "Machine Learning Engineer",
+                "company": "Andean Tech",
+                "location": "Lima, Peru",
+                "description": "Full guest JD: Build NLP pipelines and deploy models.",
+            }
+        return None  # Simulate failure/rate-limit on second item
+
+    with patch.object(lsf.harvest_boards, "_search_query_with_fallback", return_value=fake_items):
+        rows = lsf.search_linkedin_jobs_via_ddgs(
+            search_term="ML",
+            ddgs_client=object(),
+            guest_fetcher=_guest_fetcher,
+        )
+
+    assert len(rows) == 2
+    assert rows[0]["title"] == "Machine Learning Engineer"
+    assert rows[0]["company"] == "Andean Tech"
+    assert rows[0]["location"] == "Lima, Peru"
+    assert rows[0]["description"] == "Full guest JD: Build NLP pipelines and deploy models."
+
+    # Second item fell back to cleaned SERP data without "LinkedIn" in company/description
+    assert rows[1]["company"] == "Unknown"
+    assert "3 days ago · Work on analytics." in rows[1]["description"]
+    assert "LinkedIn" not in rows[1]["description"]

@@ -7,7 +7,7 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 from resume_agent.core import config_loader
 from resume_agent.core import db
 from resume_agent.core.progress import ProgressReporter
-from resume_agent.discovery import resume_parser
+from resume_agent.discovery import pay_extractor, resume_parser
 
 DEFAULT_KNOCKOUT_PHRASES: tuple[str, ...] = (
     "unable to sponsor",
@@ -884,15 +884,46 @@ def run_prefilter(
         else:
             summary["rejected"] += 1
 
-        if not (job["status"] == new_status and (job.get("fit_reason") or "") == reason):
+        raw_text = job.get("raw_text") or ""
+        body_text = "\n".join(_strip_metadata_header(raw_text))
+        title_header = extract_title_header(job)
+        job_text = f"{title_header}\n{body_text}".strip()
+
+        if parsed_resume is not None:
+            resume_score = float(resume_parser.compute_resume_match_score(job_text, parsed_resume))
+        else:
+            resume_score = 0.0
+
+        status_changed = job["status"] != new_status
+        det_changed = (
+            (job.get("deterministic_fit_reason") or "") != reason
+            or job.get("resume_match_score") != resume_score
+        )
+
+        if status_changed:
+            # Never overwrite LLM fit_reason/fit_score during deterministic prefilter/refilter.
             db.update_job_status(
                 job["id"],
                 new_status,
-                fit_reason=reason,
                 note=f"[{profile_name}] {reason}",
                 db_path=db_path,
             )
-        else:
+        if det_changed:
+            db.update_deterministic_fit(
+                job["id"],
+                resume_score,
+                reason,
+                db_path=db_path,
+            )
+
+        pay_info = pay_extractor.extract_compensation(
+            job_text,
+            location=str(job.get("location") or ""),
+        )
+        if pay_info.get("pay_display") and pay_info.get("pay_display") != job.get("pay_display"):
+            db.update_job_pay(job["id"], pay_info, db_path=db_path)
+
+        if not status_changed and not det_changed:
             summary["unchanged"] += 1
 
         reporter.advance(

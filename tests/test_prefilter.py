@@ -1,4 +1,5 @@
 from pathlib import Path
+import pytest
 import yaml
 
 from resume_agent.core import db
@@ -578,3 +579,58 @@ def test_empty_keywords_any_falls_back_to_resume_bank_skills_and_settings_knocko
     )
     assert status == "REJECTED_RULES"
     assert "unable to sponsor custom" in reason.lower()
+
+
+def test_run_prefilter_persists_deterministic_fit_and_pay_without_overwriting_llm_fit(
+    tmp_path: Path,
+):
+    import shutil
+    from resume_agent.core import config_loader
+
+    db_path = tmp_path / "jobs.db"
+    db.init_db(db_path)
+
+    filters_file = tmp_path / "filters.yaml"
+    filters_file.write_text(
+        yaml.safe_dump({"active_profile": "default", "profiles": {"default": _sample_profile()}}),
+        encoding="utf-8",
+    )
+    bank_dir = tmp_path / "resume_bank"
+    shutil.copytree(config_loader.PROJECT_ROOT / "templates" / "resume_bank", bank_dir)
+
+    jid, _ = db.upsert_job(
+        dedupe_key="refilter-preserve-llm",
+        canonical_url="https://example.com/jobs/202",
+        company="Acme",
+        role="ML Engineer",
+        job_id="202",
+        ats_type="greenhouse",
+        source="test",
+        raw_text="ML Engineer building Python and PyTorch systems. Salary: $80,000 - $120,000/yr.",
+        location="Toronto, ON",
+        db_path=db_path,
+    )
+    # Pre-seed an AI fit assessment
+    db.update_llm_fit(
+        jid,
+        9,
+        "AI fit: Strong Python and PyTorch alignment with candidate projects.",
+        db_path=db_path,
+    )
+
+    stats = prefilter.run_prefilter(
+        db_path=db_path,
+        filters_path=filters_file,
+        recheck=True,
+        resume_bank_dir=bank_dir,
+    )
+    assert stats["evaluated"] == 1
+    assert stats["passed"] == 1
+
+    job = db.get_job(jid, db_path=db_path)
+    assert job["status"] == "PREFILTER_PASSED"
+    assert job["fit_score"] == 9
+    assert job["fit_reason"] == "AI fit: Strong Python and PyTorch alignment with candidate projects."
+    assert job["resume_match_score"] is not None and job["resume_match_score"] > 0.0
+    assert (job["deterministic_fit_reason"] or "").startswith("Rule pass:")
+    assert job["pay_display"] == "80000-120000 CAD/year"

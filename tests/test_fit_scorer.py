@@ -517,3 +517,92 @@ def test_run_agent_parallel_workers_clean_output_and_429_backoff(
     out_text = capsys.readouterr().out
     assert "[Tailor]" in out_text
     assert "ETA" in out_text
+
+
+def test_fit_scorer_preserves_long_reason_and_persists_pay(tmp_path: Path):
+    from resume_agent.filtering import fit_recalculator
+
+    queue_dir = tmp_path / "queue"
+    queue_dir.mkdir(parents=True)
+    db_path = tmp_path / "jobs.db"
+    out_dir = tmp_path / "out"
+    bank_dir = tmp_path / "resume_bank"
+    shutil.copytree("templates/resume_bank", bank_dir)
+    db.init_db(db_path)
+
+    jid, _ = db.upsert_job(
+        dedupe_key="long-reason-pay",
+        canonical_url="https://example.com/jobs/101",
+        company="PayCo",
+        role="ML Engineer",
+        job_id="101",
+        ats_type="greenhouse",
+        source="test",
+        raw_text="ML Engineer in Toronto, ON. Python PyTorch. Compensation: 80000-120000 CAD/year.",
+        location="Toronto, ON",
+        db_path=db_path,
+    )
+    q_file = queue_dir / f"job_{jid}.txt"
+    q_file.write_text(f"DB_ID: {jid}\nML Engineer at PayCo.\n", encoding="utf-8")
+
+    long_reason = (
+        "Strong alignment with Python, PyTorch, and production ML pipelines demonstrated across recent projects. "
+        "Location in Toronto, ON matches the candidate's Canadian work authorization cleanly without sponsorship hurdles. "
+        "Compensation is clearly stated in the target range and role seniority fits early-career engineering experience well."
+    )
+    assert len(long_reason) > 250
+
+    class StubClient:
+        def complete(self, prompt: str) -> str:
+            assert '"pay": str' in prompt
+            return json.dumps(
+                [
+                    {
+                        "db_id": jid,
+                        "company": "PayCo",
+                        "role": "ML Engineer",
+                        "job_id": "101",
+                        "score": 9,
+                        "reason": long_reason,
+                        "pay": "80000-120000 CAD/year",
+                    }
+                ]
+            )
+
+    summary = fit_scorer.score_staged_queue(
+        queue_dir=queue_dir,
+        db_path=db_path,
+        output_dir=out_dir,
+        resume_bank_dir=bank_dir,
+        llm_client=StubClient(),
+    )
+    assert summary["scored"] == 1
+    staged_text = q_file.read_text(encoding="utf-8")
+    assert f"FIT_REASON: {long_reason}" in staged_text
+    job_row = db.get_job(jid, db_path=db_path)
+    assert job_row["pay_display"] == "80000-120000 CAD/year"
+    assert job_row["pay_currency"] == "CAD"
+
+    # Also verify recalculate_llm_fit preserves long reason and updates pay
+    class RecalcClient:
+        def complete(self, _prompt: str) -> str:
+            return json.dumps(
+                {
+                    "db_id": jid,
+                    "company": "PayCo",
+                    "role": "ML Engineer",
+                    "job_id": "101",
+                    "score": 9,
+                    "reason": long_reason,
+                    "pay": "90000-130000 CAD/year",
+                }
+            )
+
+    recalc = fit_recalculator.recalculate_llm_fit(
+        db_path,
+        jid,
+        config={"resume_bank_dir": bank_dir, "llm_client": RecalcClient()},
+    )
+    assert recalc["fit_reason"] == long_reason
+    assert recalc["job"]["fit_reason"] == long_reason
+    assert recalc["job"]["pay_display"] == "90000-130000 CAD/year"

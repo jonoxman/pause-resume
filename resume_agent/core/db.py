@@ -204,6 +204,7 @@ CSV_HEADERS = [
     "Follow_Up_At",
     "Interview_Stage",
     "Outcome_Notes",
+    "Pay",
 ]
 
 _NEW_JOBS_COLUMNS = (
@@ -223,6 +224,11 @@ _NEW_JOBS_COLUMNS = (
     ("deterministic_fit_reason", "TEXT"),
     ("user_notes", "TEXT"),
     ("follow_up_date", "TEXT"),
+    ("pay_display", "TEXT"),
+    ("pay_min", "REAL"),
+    ("pay_max", "REAL"),
+    ("pay_currency", "TEXT"),
+    ("pay_period", "TEXT"),
 )
 
 _CORP_SUFFIXES = {
@@ -531,6 +537,11 @@ def _jobs_table_ddl(table_name: str = "jobs") -> str:
             outcome_notes TEXT,
             user_notes TEXT,
             follow_up_date TEXT,
+            pay_display TEXT,
+            pay_min REAL,
+            pay_max REAL,
+            pay_currency TEXT,
+            pay_period TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )
@@ -601,6 +612,11 @@ def _migrate_jobs_check_constraint(conn: sqlite3.Connection) -> None:
         "outcome_notes",
         "user_notes",
         "follow_up_date",
+        "pay_display",
+        "pay_min",
+        "pay_max",
+        "pay_currency",
+        "pay_period",
         "created_at",
         "updated_at",
     ]
@@ -1587,6 +1603,7 @@ def export_summary_csv(
                         j.get("follow_up_at") or "",
                         j.get("interview_stage") or "",
                         j.get("outcome_notes") or "",
+                        j.get("pay_display") or "",
                     ]
                     writer.writerow([_sanitize_csv_cell(cell) for cell in row])
 
@@ -3090,6 +3107,48 @@ def update_deterministic_fit(
              WHERE id = ?
             """,
             (score_val, reason_val, now, jid),
+        )
+        return _fetch_job_row_on_conn(active_conn, jid)
+
+    if conn is not None:
+        updated = _apply(conn)
+        if conn.in_transaction:
+            conn.commit()
+        return updated
+
+    return _run_write_transaction(db_path, _apply)
+
+
+def update_job_pay(
+    job_db_id: int,
+    pay_info: Mapping[str, Any],
+    *,
+    db_path: Path | str = DEFAULT_DB_PATH,
+    conn: Optional[sqlite3.Connection] = None,
+) -> dict[str, Any]:
+    """Persists extracted compensation fields on `jobs` without altering fit or status."""
+    pay_display = str(pay_info.get("pay_display") or "").strip() or None
+    pay_min = float(pay_info["pay_min"]) if pay_info.get("pay_min") is not None else None
+    pay_max = float(pay_info["pay_max"]) if pay_info.get("pay_max") is not None else None
+    pay_currency = str(pay_info.get("pay_currency") or "").strip() or None
+    pay_period = str(pay_info.get("pay_period") or "").strip() or None
+    now = utc_now_iso()
+    jid = int(job_db_id)
+
+    def _apply(active_conn: sqlite3.Connection) -> dict[str, Any]:
+        _fetch_job_row_on_conn(active_conn, jid)
+        active_conn.execute(
+            """
+            UPDATE jobs
+               SET pay_display = ?,
+                   pay_min = ?,
+                   pay_max = ?,
+                   pay_currency = ?,
+                   pay_period = ?,
+                   updated_at = ?
+             WHERE id = ?
+            """,
+            (pay_display, pay_min, pay_max, pay_currency, pay_period, now, jid),
         )
         return _fetch_job_row_on_conn(active_conn, jid)
 

@@ -1062,6 +1062,12 @@ def create_app(
                 profile_override=profile_override,
             )
             db.export_summary_csv(csv_path=resolved_csv_path, db_path=resolved_db)
+            try:
+                from resume_agent.ops.notifications import clear_notification
+
+                clear_notification(resolved_db, "profile_outdated")
+            except ImportError:
+                pass
         except (config_loader.ConfigValidationError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

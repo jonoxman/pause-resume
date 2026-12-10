@@ -11,7 +11,7 @@ from typing import Any, Mapping, Optional
 from resume_agent import PROJECT_ROOT
 from resume_agent.apply.llm_client import LLMClient, LLMClientError, invoke_llm
 from resume_agent.core import config_loader, db
-from resume_agent.discovery import prefilter, resume_parser
+from resume_agent.discovery import pay_extractor, prefilter, resume_parser
 from resume_agent.tailoring import fit_scorer
 
 DEFAULT_FIT_THRESHOLD = 7
@@ -327,11 +327,20 @@ def recalculate_llm_fit(
         raise ValueError(f"Invalid score returned by LLM fit scorer: {entry!r}") from exc
 
     score = max(1, min(10, raw_score))
-    reason = fit_scorer._clean_header_value(
+    reason = fit_scorer._clean_fit_reason(
         entry.get("reason"),
         "Evaluated by fit scorer.",
-        180,
+        1200,
     )
+
+    raw_pay = str(entry.get("pay") or "").strip()
+    if raw_pay:
+        pay_info = pay_extractor.extract_compensation(
+            raw_pay,
+            location=str(job.get("location") or ""),
+        )
+        if pay_info.get("pay_display"):
+            db.update_job_pay(jid, pay_info, db_path=db_path, conn=active_conn)
 
     updated_job, status_upgraded = db.update_llm_fit(
         jid,

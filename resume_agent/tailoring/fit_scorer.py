@@ -16,6 +16,7 @@ from resume_agent import PROJECT_ROOT
 from resume_agent.apply.llm_client import LLMClient, LLMClientError, invoke_llm
 from resume_agent.core import config_loader, db, resume_bank
 from resume_agent.core.progress import ProgressReporter
+from resume_agent.discovery import pay_extractor
 from resume_agent.tailoring import build_resume
 
 logger = logging.getLogger(__name__)
@@ -337,8 +338,10 @@ def _build_batch_prompt(
         f"{jobs_block}\n\n"
         "OUTPUT FORMAT:\n"
         "Return ONLY a valid JSON array (no markdown fences, no commentary) with one object per job:\n"
-        '[{"db_id": int, "company": str, "role": str, "job_id": str, "score": int, "reason": str}]\n'
-        'Use "NoID" for job_id if no requisition/job ID is present, and keep reason to one short sentence.'
+        '[{"db_id": int, "company": str, "role": str, "job_id": str, "score": int, "reason": str, "pay": str}]\n'
+        'Use "NoID" for job_id if no requisition/job ID is present, keep reason concise (1-2 complete sentences), '
+        'and set "pay" to numeric compensation in "<amount> <CURRENCY>/<hour|month|year>" format '
+        '(e.g. "80000-120000 CAD/year") or "" if not stated.'
     )
 
 
@@ -370,6 +373,26 @@ def _clean_header_value(value: Any, default: str, max_len: int = 200) -> str:
     return text[:max_len] if text else default
 
 
+def _clean_fit_reason(value: Any, default: str, max_len: int = 1200) -> str:
+    """Normalizes whitespace and preserves full sentences up to `max_len` without mid-sentence truncation."""
+    text = re.sub(r"\s+", " ", str(value if value is not None else "")).strip()
+    if not text:
+        return default
+    if len(text) <= max_len:
+        return text
+    window = text[:max_len]
+    for punct in (". ", "! ", "? "):
+        idx = window.rfind(punct)
+        if idx >= max_len // 2:
+            return window[: idx + 1].strip()
+    if window.endswith((".", "!", "?")):
+        return window.strip()
+    space_idx = window.rfind(" ")
+    if space_idx >= max_len // 2:
+        return window[:space_idx].rstrip(" ,;:-")
+    return window
+
+
 def prepend_job_metadata(
     job_path: Path,
     *,
@@ -391,7 +414,7 @@ def prepend_job_metadata(
         f"ROLE: {_clean_header_value(role, 'Unknown', 120)}",
         f"JOB_ID: {_clean_header_value(job_id, 'NoID', 80)}",
         f"FIT_SCORE: {int(score)}",
-        f"FIT_REASON: {_clean_header_value(reason, 'Passed fit pre-screen.', 180)}",
+        f"FIT_REASON: {_clean_fit_reason(reason, 'Passed fit pre-screen.', 1200)}",
     ]
     new_content = "\n".join(header_lines) + "\n" + body
     if not new_content.endswith("\n"):
@@ -588,8 +611,19 @@ def score_staged_queue(
             company = _clean_header_value(entry.get("company"), "Unknown", 120)
             role = _clean_header_value(entry.get("role"), "Unknown", 120)
             job_id = _clean_header_value(entry.get("job_id"), "NoID", 80)
-            reason = _clean_header_value(entry.get("reason"), "Evaluated by fit scorer.", 180)
+            reason = _clean_fit_reason(entry.get("reason"), "Evaluated by fit scorer.", 1200)
             scored_count += 1
+
+            raw_pay = str(entry.get("pay") or "").strip()
+            if raw_pay and resolved_db.exists():
+                existing_job = db.get_job(db_id, db_path=resolved_db)
+                if existing_job is not None:
+                    pay_info = pay_extractor.extract_compensation(
+                        raw_pay,
+                        location=str(existing_job.get("location") or ""),
+                    )
+                    if pay_info.get("pay_display"):
+                        db.update_job_pay(db_id, pay_info, db_path=resolved_db)
 
             if score < min_score:
                 build_resume.mark_job_skipped(
