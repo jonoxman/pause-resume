@@ -1058,6 +1058,14 @@
   }
 
   function renderAiPrompts(container) {
+    const warnBanner = document.createElement("div");
+    warnBanner.className = "danger-zone-warning";
+    warnBanner.style.marginBottom = "12px";
+    warnBanner.setAttribute("role", "alert");
+    warnBanner.textContent =
+      "WARNING: These instructions are sent as prompts to your AI agent. Modifying them may increase token usage and cause other unexpected and possibly very bad effects. Be careful making changes in this section!";
+    container.appendChild(warnBanner);
+
     if (state.promptsLoading && !state.prompts.length) {
       const loading = document.createElement("p");
       loading.className = "settings-loading";
@@ -1158,6 +1166,7 @@
           item.statusMsg = "Saved custom instruction override.";
           item.statusKind = "success";
           showToast(`Saved instruction '${key}'.`, "success");
+          window.dispatchEvent(new CustomEvent("pr:prompts-updated"));
         } catch (err) {
           item.statusMsg = `Save failed: ${err.message}`;
           item.statusKind = "error";
@@ -1193,6 +1202,7 @@
           item.statusMsg = "Reset to built-in default.";
           item.statusKind = "success";
           showToast(`Reset instruction '${key}' to default.`, "success");
+          window.dispatchEvent(new CustomEvent("pr:prompts-updated"));
         } catch (err) {
           item.statusMsg = `Reset failed: ${err.message}`;
           item.statusKind = "error";

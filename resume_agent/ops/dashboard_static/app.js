@@ -336,13 +336,64 @@
     renderJobsTable();
   }
 
+  function formatJobPay(job, convertToAnnual) {
+    const rawDisplay = job && job.pay_display != null ? String(job.pay_display).trim() : "";
+    if (!convertToAnnual) {
+      return rawDisplay || "—";
+    }
+
+    let minVal = job && job.pay_min != null && job.pay_min !== "" ? Number(job.pay_min) : null;
+    let maxVal = job && job.pay_max != null && job.pay_max !== "" ? Number(job.pay_max) : null;
+    let currency = job && job.pay_currency ? String(job.pay_currency).trim() : "";
+    let period = job && job.pay_period ? String(job.pay_period).trim().toLowerCase() : "";
+
+    if (!Number.isFinite(minVal)) minVal = null;
+    if (!Number.isFinite(maxVal)) maxVal = null;
+
+    if (minVal === null && maxVal === null && rawDisplay) {
+      const m = rawDisplay.match(
+        /^\s*[$€£]?\s*([\d,]+(?:\.\d+)?)\s*(?:[-–—to]+\s*[$€£]?\s*([\d,]+(?:\.\d+)?))?\s*([A-Za-z]{3})?\s*(?:\/\s*([A-Za-z]+))?/i
+      );
+      if (m) {
+        minVal = Number(m[1].replace(/,/g, ""));
+        if (m[2]) maxVal = Number(m[2].replace(/,/g, ""));
+        if (!currency && m[3]) currency = m[3].toUpperCase();
+        if (!period && m[4]) period = m[4].toLowerCase();
+      }
+    }
+
+    if (minVal === null && maxVal === null) {
+      return rawDisplay || "—";
+    }
+
+    let multiplier = 1;
+    if (/^(hour|hr|hourly)$/.test(period)) {
+      multiplier = 2080;
+    } else if (/^(month|mo|monthly)$/.test(period)) {
+      multiplier = 12;
+    } else if (/^(year|yr|annual|annually)$/.test(period) || !period) {
+      multiplier = 1;
+    } else {
+      return rawDisplay || "—";
+    }
+
+    const convMin = minVal !== null ? Math.round(minVal * multiplier) : null;
+    const convMax = maxVal !== null ? Math.round(maxVal * multiplier) : null;
+    const curSuffix = currency ? ` ${currency}` : "";
+    if (convMin !== null && convMax !== null && convMin !== convMax) {
+      return `${convMin}-${convMax}${curSuffix}/year`;
+    }
+    const single = convMin !== null ? convMin : convMax;
+    return `${single}${curSuffix}/year`;
+  }
+
   function renderJobsTable() {
     const tbody = el("jobs-tbody");
     tbody.innerHTML = "";
     if (!state.jobs.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 9;
+      td.colSpan = 10;
       td.className = "empty-cell";
       td.textContent = "No jobs match the current filters.";
       tr.appendChild(td);
@@ -350,6 +401,8 @@
       window.dispatchEvent(new CustomEvent("pause-resume:jobs-rendered", { detail: { jobs: state.jobs } }));
       return;
     }
+
+    const convertToAnnual = Boolean(el("jobs-convert-pay-annual")?.checked);
 
     for (const job of state.jobs) {
       const tr = document.createElement("tr");
@@ -405,6 +458,14 @@
         tdLoc.title = job.location;
       }
       tr.appendChild(tdLoc);
+
+      const tdPay = document.createElement("td");
+      tdPay.className = "mono";
+      tdPay.textContent = formatJobPay(job, convertToAnnual);
+      if (job.pay_display) {
+        tdPay.title = job.pay_display;
+      }
+      tr.appendChild(tdPay);
 
       const tdStatus = document.createElement("td");
       const sBadge = document.createElement("span");
@@ -2899,6 +2960,13 @@
       });
     });
 
+    const convertPayCheckbox = el("jobs-convert-pay-annual");
+    if (convertPayCheckbox) {
+      convertPayCheckbox.addEventListener("change", () => {
+        renderJobsTable();
+      });
+    }
+
     const refilterBtn = el("refilter-jobs-btn");
     if (refilterBtn) {
       refilterBtn.addEventListener("click", async () => {
@@ -2911,6 +2979,7 @@
           const rejected = res?.rejected ?? 0;
           showToast(`Refilter complete: ${passed} passed, ${rejected} rejected.`, "success");
           await Promise.all([loadSummary(), loadJobs()]);
+          window.dispatchEvent(new CustomEvent("pr:refilter-done"));
         } catch (err) {
           showToast(`Refilter failed: ${err.message}`, "error");
         } finally {

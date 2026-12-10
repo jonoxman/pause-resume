@@ -169,8 +169,8 @@
           </div>
 
           <div class="filter-actions">
-            <button type="button" id="refilter-jobs-btn" class="btn btn-secondary">Refilter</button>
-            <button type="button" id="export-jobs-csv-btn" class="btn btn-secondary"><span class="label-full">Export Spreadsheet</span><span class="label-short">Export</span></button>
+            <button type="button" id="refilter-jobs-btn" class="btn btn-primary">Refilter</button>
+            <button type="button" id="export-jobs-csv-btn" class="btn btn-primary"><span class="label-full">Export Spreadsheet</span><span class="label-short">Export</span></button>
             <button type="button" id="jobs-intake-toggle-btn" class="btn btn-primary"><span class="label-full">+ Add Job</span><span class="label-short">+ Add</span></button>
             <button type="button" id="jobs-filters-toggle-btn" class="btn btn-secondary filter-drawer-toggle" aria-expanded="false" aria-controls="jobs-filters-panel">More</button>
           </div>
@@ -285,7 +285,13 @@
         <div class="card table-card" id="jobs-table-card">
           <div class="card-header">
             <h2>Jobs</h2>
-            <span class="muted" id="jobs-count-label">0 matching</span>
+            <div class="jobs-header-controls">
+              <label class="checkbox-label jobs-annual-pay-toggle">
+                <input type="checkbox" id="jobs-convert-pay-annual">
+                <span>Convert pay to annual</span>
+              </label>
+              <span class="muted" id="jobs-count-label">0 matching</span>
+            </div>
           </div>
           <div id="jobs-bulk-bar" class="bulk-actions-bar hidden" role="region" aria-label="Bulk job actions">
             <span id="bulk-selected-count" class="bulk-selected-count">0 selected</span>
@@ -308,13 +314,14 @@
                   <th class="sortable" data-sort-asc="fit_asc" data-sort-desc="fit_desc">Fit</th>
                   <th>ATS</th>
                   <th>Location</th>
+                  <th>Pay</th>
                   <th>Status</th>
                   <th class="sortable" data-sort-asc="updated_asc" data-sort-desc="updated_desc">Updated</th>
                 </tr>
               </thead>
               <tbody id="jobs-tbody">
                 <tr>
-                  <td colspan="9" class="empty-cell">Loading jobs...</td>
+                  <td colspan="10" class="empty-cell">Loading jobs...</td>
                 </tr>
               </tbody>
             </table>
@@ -1100,6 +1107,7 @@
             <span id="ops-task-status-badge" class="badge badge-neutral">idle</span>
           </div>
           <div class="action-buttons">
+            <button type="button" id="ops-clear-logs-btn" class="btn btn-secondary btn-sm">Clear</button>
             <button type="button" id="ops-task-stop-btn" class="btn btn-danger btn-sm" disabled>Stop</button>
           </div>
         </div>

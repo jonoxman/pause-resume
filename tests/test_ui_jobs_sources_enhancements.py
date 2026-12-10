@@ -501,7 +501,7 @@ def test_jobs_bulk_selection_actions_and_export_csv(tmp_path: Path) -> None:
     parser = _DomParser()
     parser.feed(html)
 
-    # Select-all header checkbox & 9-column table
+    # Select-all header checkbox & 10-column table (including Pay)
     select_all = parser.by_id("jobs-select-all")
     assert select_all is not None
     assert select_all["tag"] == "input"
@@ -512,12 +512,12 @@ def test_jobs_bulk_selection_actions_and_export_csv(tmp_path: Path) -> None:
         n for n in parser.nodes
         if n["tag"] == "th" and "jobs-table" in n["ancestors"]
     ]
-    assert len(header_ths) == 9
+    assert len(header_ths) == 10
     empty_tds = [
         n for n in parser.nodes
         if n["tag"] == "td" and "jobs-tbody" in n["ancestors"]
     ]
-    assert empty_tds and empty_tds[0]["attrs"].get("colspan") == "9"
+    assert empty_tds and empty_tds[0]["attrs"].get("colspan") == "10"
 
     # Bulk actions bar and buttons
     bulk_bar = parser.by_id("jobs-bulk-bar")
@@ -543,7 +543,7 @@ def test_jobs_bulk_selection_actions_and_export_csv(tmp_path: Path) -> None:
 
     # app.js renders row checkboxes with stopPropagation and emits pause-resume:jobs-rendered
     render_table_body = _extract_js_block(app_js, "function renderJobsTable()")
-    assert "td.colSpan = 9;" in render_table_body
+    assert "td.colSpan = 10;" in render_table_body
     assert 'cb.className = "job-row-checkbox";' in render_table_body
     assert "e.stopPropagation()" in render_table_body
     assert 'new CustomEvent("pause-resume:jobs-rendered"' in render_table_body

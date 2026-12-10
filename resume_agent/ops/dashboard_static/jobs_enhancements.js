@@ -190,6 +190,7 @@
           ]);
         }
         showToast(msg, "success");
+        window.dispatchEvent(new CustomEvent("pr:ai-task-done"));
       } catch (err) {
         showToast(`AI fit failed: ${err.message}`, "error");
       } finally {
