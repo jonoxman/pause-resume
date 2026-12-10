@@ -113,7 +113,7 @@ def test_publications_card_ui_editors_plain_inputs_no_bullets_and_crud(tmp_path:
         assert structure["bulletCount"] == 0
         assert structure["hasRemove"] is True
         assert structure["hasPinned"] is True
-        for expected_ph in ("Title", "Author(s)", "Venue / Journal", "Journal, Conference", "Optional notes"):
+        for expected_ph in ("Title", "comma-separated", "Venue / Journal", "Journal, Conference", "Optional notes"):
             assert any(expected_ph in ph for ph in structure["richPlaceholders"]), (
                 f"Missing rich LatexEditor for {expected_ph}: {structure['richPlaceholders']}"
             )
@@ -144,7 +144,7 @@ def test_publications_card_ui_editors_plain_inputs_no_bullets_and_crud(tmp_path:
                 setPlain('tags', 'ml, systems');
                 card.querySelector('input[type="checkbox"]').click();
                 setRich('Title', 'Scaling Distributed Systems');
-                setRich('Author(s)', 'Jane Doe, John Smith');
+                setRich('comma-separated', 'Jane Doe, John Smith');
                 setRich('Venue / Journal', 'NeurIPS 2025');
                 setRich('Journal, Conference', 'Conference');
                 setRich('Optional notes', 'Spotlight');

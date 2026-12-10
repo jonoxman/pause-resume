@@ -658,3 +658,71 @@ def test_profile_and_resume_bank_saves_preserve_jobs_and_invoke_notification_hoo
     # Unsubmitted jobs were NOT reset
     assert db.get_job(jid_prefilter, db_path=fx["db_path"])["status"] == "PREFILTER_PASSED"
     assert db.get_job(jid_tailored, db_path=fx["db_path"])["status"] == "TAILORED"
+
+
+def test_format_publication_authors_for_line_dynamic_truncation_and_latex_macros():
+    # 1. Short list fits completely without et al., preserving exact order
+    short = resume_bank.format_publication_authors_for_line(
+        "Jane Doe, John Smith, Alex Lee",
+        venue="NeurIPS 2025",
+    )
+    assert short == "Jane Doe, John Smith, Alex Lee"
+
+    # 2. Long list with LaTeX bolding on a middle author truncates dynamically to max k
+    many = (
+        "Alice Johnson, Bob Williams, \\textbf{Jane Doe}, Carol Davis, "
+        "David Miller, Emily Wilson, Frank Moore, Grace Taylor"
+    )
+    truncated = resume_bank.format_publication_authors_for_line(
+        many,
+        venue="ICML 2025",
+        format_label="Conference",
+        max_line_units=75.0,
+    )
+    assert truncated.endswith(r", \textit{et al.}")
+    # Order preserved and \textbf{Jane Doe} group intact
+    assert r"\textbf{Jane Doe}" in truncated
+    assert truncated.index("Alice Johnson") < truncated.index("Bob Williams") < truncated.index(r"\textbf{Jane Doe}")
+    assert "Frank Moore" not in truncated
+    assert "Grace Taylor" not in truncated
+    # Visual width + venue + gap fits within max_line_units
+    visual_authors = len(resume_bank.clean_latex_inline(truncated))
+    visual_venue = len(resume_bank.clean_latex_inline("ICML 2025 (Conference)"))
+    assert visual_authors + visual_venue + 4.0 <= 75.0
+
+    # 3. Comma inside {...} LaTeX group is not split mid-group
+    grouped = resume_bank.format_publication_authors_for_line(
+        r"\textbf{Doe, Jane}, Smith, John, Lee, Alex",
+        venue="ACL 2025",
+        max_line_units=36.0,
+    )
+    assert grouped.startswith(r"\textbf{Doe, Jane}")
+    assert grouped.endswith(r", \textit{et al.}")
+
+
+def test_publication_latex_rendering_truncates_many_authors_cleanly(tmp_path: Path):
+    bank_dir = _copy_template_bank(tmp_path)
+    many_authors = ", ".join([f"Author {i} Lastname" for i in range(1, 15)])
+    resume_bank.save_publications_yaml(
+        bank_dir,
+        {
+            "publications": [
+                {
+                    "id": "pub_many_authors",
+                    "title": "Large Scale Systems",
+                    "authors": many_authors,
+                    "venue": "SOSP 2025",
+                    "format": "Conference",
+                    "pinned": True,
+                }
+            ]
+        },
+    )
+    bank = resume_bank.load_resume_bank(bank_dir)
+    sel = resume_bank.resolve_selection(bank, {"selected_publication_ids": ["pub_many_authors"]})
+    tex = resume_bank.render_resume_tex(bank, sel)
+    pub_sec = tex.split(r"\header{Publications}")[1].split(r"\header{")[0]
+    assert r"\textit{et al.}" in pub_sec
+    assert "Author 14 Lastname" not in pub_sec
+    assert r"\resumePubItem{\textbf{Large Scale Systems}}" in pub_sec
+

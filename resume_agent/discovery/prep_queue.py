@@ -17,7 +17,7 @@ from resume_agent.discovery import prefilter
 
 from resume_agent import PROJECT_ROOT
 DEFAULT_QUEUE_DIR = PROJECT_ROOT / "queue"
-MAX_CHARS_PER_JOB = 7000
+MAX_CHARS_PER_JOB = 200_000
 MIN_EXTRACTED_CHARS = 120
 
 

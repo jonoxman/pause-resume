@@ -288,3 +288,28 @@ def test_prep_queue_strips_comments_preserves_header_h1_and_uses_ats_api_for_ash
     assert jobs[0]["role"] == "ML Engineer"
     assert jobs[0]["job_id"] == "ashby-uuid-42"
     assert jobs[0]["location"] == "Toronto, ON"
+
+
+def test_prep_queue_preserves_long_job_description_over_7000_chars(tmp_path: Path):
+    db_file = tmp_path / "jobs.db"
+    queue_dir = tmp_path / "queue"
+    jobs_file = tmp_path / "jobs.txt"
+    filters_file = _write_test_filters(tmp_path / "filters.yaml")
+    csv_file = tmp_path / "jobs.csv"
+
+    long_desc = "Python PyTorch Machine Learning Engineer. " + ("Detail " * 1400)  # > 9,800 chars
+    jobs_file.write_text(f"===JOB===\n{long_desc}\n", encoding="utf-8")
+
+    stats = prep_queue.run_prep_queue(
+        jobs_file=jobs_file,
+        db_path=db_file,
+        queue_dir=queue_dir,
+        filters_path=filters_file,
+        csv_path=csv_file,
+    )
+    assert stats["inserted"] == 1
+    jobs = db.fetch_all_jobs(db_file)
+    assert len(jobs) == 1
+    assert len(jobs[0]["raw_text"]) > 7000
+    assert jobs[0]["raw_text"] == long_desc.strip()
+

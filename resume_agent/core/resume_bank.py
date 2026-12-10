@@ -1240,6 +1240,79 @@ def resolve_selection(bank: ResumeBank, raw_selection: Mapping[str, Any]) -> Res
     )
 
 
+def _split_latex_comma_list(text: str) -> list[str]:
+    """Splits a comma-separated LaTeX string without breaking {...} groups."""
+    items: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            buf.append(text[i : i + 2])
+            i += 2
+            continue
+        if ch == "{":
+            depth += 1
+            buf.append(ch)
+        elif ch == "}":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            item = "".join(buf).strip()
+            if item:
+                items.append(item)
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        items.append(tail)
+    return items
+
+
+def format_publication_authors_for_line(
+    authors: str,
+    venue: str = "",
+    format_label: str = "",
+    max_line_units: float = 95.0,
+) -> str:
+    """
+    Formats comma-separated publication authors to fit on a single line alongside the venue.
+    Chooses the maximum prefix k from N down to 1 such that authors (+ ', \\textit{et al.}' if k < N)
+    plus venue and gap fit within max_line_units of visual text width.
+    """
+    raw_authors = (authors or "").strip()
+    if not raw_authors:
+        return ""
+    parsed = _split_latex_comma_list(raw_authors)
+    if not parsed:
+        return raw_authors
+
+    venue_clean = (venue or "").strip()
+    fmt_clean = (format_label or "").strip()
+    if venue_clean and fmt_clean:
+        venue_text = f"{venue_clean} ({fmt_clean})"
+    else:
+        venue_text = venue_clean or fmt_clean
+
+    venue_units = float(len(clean_latex_inline(venue_text)))
+    gap_units = 4.0 if venue_units > 0 else 0.0
+    available_units = max_line_units - venue_units - gap_units
+
+    for k in range(len(parsed), 0, -1):
+        if k == len(parsed):
+            candidate = ", ".join(parsed)
+        else:
+            candidate = ", ".join(parsed[:k]) + r", \textit{et al.}"
+        if float(len(clean_latex_inline(candidate))) <= available_units:
+            return candidate
+
+    return parsed[0] + r", \textit{et al.}" if len(parsed) > 1 else parsed[0]
+
+
 def render_resume_tex(bank: ResumeBank, selection: ResolvedSelection) -> str:
     """
     Renders a pixel-faithful LaTeX resume from `bank` and `selection` using `bank.template_path`,
@@ -1384,14 +1457,23 @@ def render_resume_tex(bank: ResumeBank, selection: ResolvedSelection) -> str:
                     if entry.url
                     else rf"\textbf{{{entry.title}}}"
                 )
-                venue_tex = f"{entry.venue} ({entry.format})" if entry.format else entry.venue
+                venue_tex = (
+                    f"{entry.venue} ({entry.format})"
+                    if (entry.venue and entry.format)
+                    else (entry.venue or entry.format)
+                )
+                authors_tex = format_publication_authors_for_line(
+                    entry.authors,
+                    venue=entry.venue,
+                    format_label=entry.format,
+                )
                 if uses_pub_macro:
                     lines.append(
-                        rf"\resumePubItem{{{title_tex}}}{{{entry.authors}}}{{{venue_tex}}}{{{entry.notes}}}"
+                        rf"\resumePubItem{{{title_tex}}}{{{authors_tex}}}{{{venue_tex}}}{{{entry.notes}}}"
                     )
                 else:
                     lines.append(rf"{title_tex}\\")
-                    lines.append(rf"{entry.authors} \hfill \textit{{{venue_tex}}}\\")
+                    lines.append(rf"{authors_tex} \hfill \textit{{{venue_tex}}}\\")
                     if entry.notes:
                         lines.append(rf"{entry.notes}\\")
             lines.append(r"\vspace{1.5mm}")

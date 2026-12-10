@@ -24,7 +24,7 @@ from resume_agent.core.progress import ProgressReporter
 
 logger = logging.getLogger(__name__)
 
-MAX_DESCRIPTION_CHARS = 7000
+MAX_DESCRIPTION_CHARS = 200_000
 
 
 def _html_to_clean_text(raw_html: Optional[str]) -> str:

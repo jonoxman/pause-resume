@@ -162,7 +162,7 @@
 
       const authorsIn = document.createElement("input");
       authorsIn.type = "text";
-      authorsIn.placeholder = "Author(s)";
+      authorsIn.placeholder = "e.g., Jane Doe, John Smith, Alex Lee (comma-separated, in order)";
       authorsIn.value = pub.authors || "";
       authorsIn.addEventListener("input", () => {
         pub.authors = authorsIn.value;

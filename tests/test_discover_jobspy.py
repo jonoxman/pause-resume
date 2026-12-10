@@ -71,7 +71,7 @@ def test_jobspy_prefers_direct_url_resolves_redirect_and_formats_raw_text(tmp_pa
     db_path = tmp_path / "jobs.db"
 
     recent_date = (datetime.now(timezone.utc) - timedelta(days=2)).date()
-    very_long_desc = (LONG_DESC + " ") * 50  # > 7000 chars to verify capping
+    very_long_desc = (LONG_DESC + " ") * 50  # > 7000 chars should be preserved in raw_text
 
     df = pd.DataFrame(
         [
@@ -142,7 +142,8 @@ def test_jobspy_prefers_direct_url_resolves_redirect_and_formats_raw_text(tmp_pa
         "Workplace: hybrid",
         "Source URL: https://boards.greenhouse.io/acmeai/jobs/424242",
     ]
-    assert len(body) == 7000
+    assert len(body) > 7000
+    assert body == very_long_desc.strip()
 
 
 def test_linkedin_easy_apply_when_direct_url_missing_or_nan(tmp_path: Path):

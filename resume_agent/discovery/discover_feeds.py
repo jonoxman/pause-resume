@@ -24,7 +24,7 @@ from resume_agent.discovery import prefilter
 
 logger = logging.getLogger(__name__)
 
-MAX_DESCRIPTION_CHARS = 7000
+MAX_DESCRIPTION_CHARS = 200_000
 
 HIMALAYAS_API_URL = "https://himalayas.app/jobs/api"
 HIMALAYAS_SEARCH_URL = "https://himalayas.app/jobs/api/search"

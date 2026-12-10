@@ -145,7 +145,9 @@ def test_greenhouse_html_unescape_script_style_removal_and_formatting(tmp_path: 
     assert "Python & PyTorch" in raw
 
     body_after_header = raw.split("\n\n", 1)[1]
-    assert len(body_after_header) == discover_ats.MAX_DESCRIPTION_CHARS
+    assert len(body_after_header) > 7000
+    assert long_tail in body_after_header
+    assert len(body_after_header) <= discover_ats.MAX_DESCRIPTION_CHARS
 
     runs = db.fetch_recent_discovery_runs(limit=5, db_path=db_file)
     assert len(runs) == 1

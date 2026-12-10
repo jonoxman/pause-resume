@@ -55,7 +55,7 @@ RESERVED_ATS_SLUGS = frozenset(
 )
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
-_MAX_DESCRIPTION_CHARS = 7000
+_MAX_DESCRIPTION_CHARS = 200_000
 
 
 def _host_matches(hostname: str, domain: str) -> bool:
