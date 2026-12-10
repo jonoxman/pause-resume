@@ -52,6 +52,10 @@ By default, the model used is Gemini 4 Hydrogen (Low), which consumes very littl
 
 ## Quick Start
 
+Choose either the **CLI** workflow or the **Dashboard** workflow below.
+
+### CLI
+
 Once `user_data/` is configured, run the full pipeline from Command Prompt inside the project folder and open the interactive web GUI:
 
 1. **Initialize and verify your workspace** (skip if already verified; run `reset_data.bat --dry-run` and `reset_data.bat` first if clearing prior test/runtime data):
@@ -64,11 +68,49 @@ Once `user_data/` is configured, run the full pipeline from Command Prompt insid
    run_daily.bat --dry-run
    run_daily.bat
    ```
-   *(Or run stages individually: `discover_and_prep.bat`, then `run_agent.bat`, then `draft_answers.bat`.)*
-3. **Review outcomes and launch applications in the web dashboard** (`http://127.0.0.1:8765`, or use `apply_batch.bat` for CLI apply):
+   *(Or run stages individually: `discover_and_prep.bat` or `prep_batch.bat`, then `run_agent.bat`, then `draft_answers.bat`, and `apply_batch.bat` for CLI apply; use `run_maintenance.bat` for cleanup/backups and `setup_scheduler.bat` for daily scheduling.)*
+3. **Review outcomes and launch applications in the web dashboard** (`http://127.0.0.1:8765`):
    ```bat
    launch_dashboard.bat
    ```
+
+### Dashboard
+
+You can run the entire job search pipeline from the local web dashboard (`http://127.0.0.1:8765`) without running terminal commands after launching it once:
+
+1. **Launch & Verify Setup**:
+   - Double-click `launch_dashboard.bat` (or run `launch_dashboard.bat` once) to open `http://127.0.0.1:8765`.
+   - Open the **Operations** tab and click **Check Setup** under **Setup Health Check** to verify Python, `pdflatex`, `agy` CLI, Patchright, and your config files.
+2. **Set Up Profile & Settings**:
+   - Open **Profile** to edit your **Header** (including **Pinned Sections** and **Restore Defaults**), **Experience**, **Education**, **Publications**, **Skills**, **Projects**, and **Template** (using the compact rich/raw LaTeX editor or **Import Existing Single-Column .tex Resume**), then click **Preview PDF** in **Base Resume Preview**.
+   - Open **Profile -> App Profile** to review inherited fields (`Pulled from Resume`) and set work authorization, Equal Employment defaults, and `never_auto_fill` topics.
+   - Open **Settings** to configure **AI & Pipeline**, **AI Instructions** (custom prompt overrides with **Save** / **Reset to Default**), **Browser** (including **Auto-Draft Unmatched Questions (AI)**), **Detection**, and **System**.
+3. **Configure Sources & Filters**:
+   - Open **Sources** to add or bulk-import boards (**Boards** + **Bulk Import Company Career Pages**), paste manual job URLs (**Manual Job Links (`jobs.txt`)** -> **Save Links** / **Import Links Now**), and configure **Feeds & APIs**, **JobSpy**, and **Discovery**. (You can also jump directly to **Sources -> Boards** by clicking the **Active Boards** topbar KPI tile.)
+   - Open **Filters** to create, activate, and save filter presets (role titles, skills, blocked words, experience, locations, and minimum fit score).
+4. **Find Jobs**:
+   - Click the **Find Jobs** topbar Quick-Action tile to discover across all enabled sources, or open **Operations -> Find Jobs (Discovery Only)** to choose a specific source (`All Sources`, `ATS Boards`, `JobSpy`, `Remote Feeds`, `API Aggregators`) and monitor progress in **Live Task Monitor**.
+5. **Filter Jobs**:
+   - Click the **Filter** topbar Quick-Action tile, or click **Refilter** in the **Jobs** tab to apply your active **Filters** preset.
+6. **Review & Score Jobs**:
+   - Open **Jobs** to search, sort, and filter by Status, ATS Type, Min Fit, or Login; toggle **Convert pay to annual** to normalize hourly/monthly compensation in the **Pay** column.
+   - Select any job to inspect its **Job Posting**, split **Fit Assessment** (**Deterministic Fit Score** with **Recalculate Deterministic Fit**, and **AI Fit Assessment** with **Recalculate AI Fit**), and **Notes & Follow-Up** (**Follow-Up Date**, **Personal Notes**, **Save Notes**).
+   - Use **+ Add Job** for ad-hoc URLs or `===JOB===-`separated descriptions, select checkboxes to run **Bulk Actions** (**Skip Selected**, **Defer Selected**, **Tailor Selected**, **Delete Selected**), or click **Export Spreadsheet** to download a CSV.
+7. **Batch Tailor Resumes**:
+   - Click the **Batch Tailor** topbar Quick-Action tile, or open **Operations -> Batch Tailoring** and choose `Tailor 5`, `Tailor 10`, `Tailor 20`, `Tailor All`, or **Run Custom**.
+   - To tailor or regenerate a single job, click **Generate** (or **Regenerate**) in its **Tailored Resume PDF** panel.
+8. **Review Q&A Answers**:
+   - Click the **Review Answers** topbar Quick-Action tile or open the **Q&A** tab to search the **Answer Pool**, filter by tag (`All Tags`, `Human`, `Auto`), add new entries (**+ Add Answer**), or edit `Auto` answers (which automatically promotes them to `Human`).
+9. **Batch Apply**:
+   - Click the **Batch Apply** topbar Quick-Action tile, or open **Operations -> Batch Apply**, set **Job Limit** and **Parallel Tabs**, and click **Batch Apply** (or click **Apply** on an individual job under **Review Actions**).
+   - Review each prefilled browser window, submit manually if ready, and record the result in **Review Actions** (**Submitted**, **Defer**, **Skip**, **Failed**).
+10. **Track Outcomes & Analytics**:
+    - Update **Application Outcome & Follow-Up** (**Lifecycle Status**, **Follow-Up Date**, **Interview Stage**, **Outcome Notes**, and **Prefer** / **Block** company overrides) in the **Jobs** detail pane.
+    - Open **Analytics** to inspect the **Pipeline Conversion Funnel**, **Daily Pipeline Runs**, **Latest Daily Digest** (with the **Past Digests** date picker), **Fit Score Tiers**, and **Source & ATS Breakdown**.
+    - Watch the topbar **Notifications** tile for alerts (such as `profile_outdated` after editing your Resume Bank) and the **AI Quota** bar for 5-hour / weekly usage across your configured model families.
+11. **Run Maintenance, Scheduling & Backups**:
+    - Click the **Maintenance** topbar Quick-Action tile, or open **Operations -> Pipeline Maintenance** to run **Run All Maintenance**, **Check Broken Links**, **Mark Ghosted**, or **Clean Up Old Files** (toggle **Preview Only (Dry Run)** first to simulate).
+    - Use **Operations -> Database Backups & Restore** (**Backup DB**, restore, or delete snapshots), **Settings -> System -> Windows Task Scheduler** (**Check Status**, **Enable Schedule**, **Disable Schedule**), and **Operations -> Danger Zone** when you need to reset data.
 
 ---
 
@@ -255,15 +297,16 @@ Opens a local web page (`http://127.0.0.1:8765`) to add jobs, trigger runs, revi
 - Press `Ctrl+C` in Command Prompt to stop the dashboard.
 
 #### Dashboard Tabs (**Pause-Resume**)
-Click **Pause-Resume** at the top-left anytime to return to the default **Homepage** (renders customizable Markdown from `docs/dashboard_home.md` with top summary KPI shortcuts). Light/dark theme and refresh icons sit at the top-right, and all navigation, filter, and action bars adapt responsively on a single row with progressive **More** overflow drawers and collapsible, scrollable list boxes with **↑ Top** buttons.
+Click **Pause-Resume** at the top-left anytime to return to the default **Homepage** (renders customizable Markdown from `docs/dashboard_home.md`). The topbar includes summary KPI shortcuts (including the clickable **Active Boards** tile and the **Notifications** alert tile), 6 one-click **Quick Actions** tiles (**Find Jobs**, **Filter**, **Batch Tailor**, **Batch Apply**, **Review Answers**, **Maintenance**), a live **AI Quota** bar (5-hour and weekly remaining percentages), and light/dark theme and refresh icons at the top-right.
 
-- **Jobs**: Add jobs via **+ Add Job** (with a **Filter Preset** selector), run manual **Refilter** against your active preset, search/filter jobs, inspect capped 5-location rows (`and another X`) with full locations and a collapsible **Job Posting** text viewer in the detail pane, **Generate** / **Regenerate** tailored PDFs on demand (ignoring `min_llm_fit_score`, with confirmation before resetting already-submitted jobs), click **Apply** to launch `apply_batch.bat`, jump from **Application Q&A** via **Open Q&A Pool** to manage reusable answers, mark **Prefer** / **Block** on companies (updates only the active preset in `filters.yaml`), and track interview outcomes and follow-up dates.
-- **Analytics**: View your cumulative pipeline conversion funnel chart, **Fit Score Tiers**, and **Source & ATS Breakdown**.
-- **Q&A**: Search, filter by tag (`All Tags`, `Human`, `Auto`), add, edit (editing an `Auto` answer automatically promotes it to `Human`), or delete reusable generic answers in the centralized **Answer Pool** (`/api/answer-pool`, with `/api/answer-vault` alias).
-- **Profile**: View, edit, import (`.tex` paste verbatim/smart), and preview your modular resume (`Header`, `Experience`, `Education`, `Skills`, `Projects`, `Template`) in **Base Resume Preview** (`default` 1-page selection, `Show all entries`, or **Preview** unsaved edits), plus edit `user_data/config/profile.yaml` in **App Profile** (shows `Pulled from Resume` inherited fields with optional overrides and `PAUSE_FOR_HUMAN` controls). Saving Resume Bank changes resets unsubmitted jobs to `DISCOVERED` while preserving submitted/interviewing/rejected/ghosted/closed records; saving **App Profile** does not reset tailored jobs.
-- **Filters**: Visually create, switch, activate, delete, and edit presets in `user_data/config/filters.yaml` (with automatic resume-skill fallback preview when `keywords_any` is empty). Saving updates `filters.yaml` without auto-refiltering; click **Refilter** in **Jobs** when ready.
-- **Sources**: Manage `user_data/config/sources.yaml` and tracked boards across 5 sub-tabs: **Boards** (inline top-row **Add** with `Pinned` dropdown, enable/disable, block/unblock, remove, and 12 ATS platforms), **Feeds & APIs** (Himalayas, Remotive, Jobicy, plus structured Adzuna/JSearch query cards with env-var status badges), **JobSpy**, **Discovery** (board harvesting and polling settings), and **Runs** (recent discovery history).
-- **Settings**: Manage operations and unified `user_data/config/settings.yaml` across 5 sub-tabs: **Operations** (**Run Pipeline**, **Maintenance**, **Backup DB**, daily run history, latest Markdown digest, and the red **Danger Zone** destructive resets via `/api/ops/reset/*`), **AI & Pipeline** (models, `max_tailor_per_run`, `tailor_batch_size`, workers), **Browser** (browser/pacing, **Auto-Draft Unmatched Questions (AI)** toggle synced to `answer_drafting.enabled`, custom site assist, and locked safety indicators), **Detection** (unified pill tag editor for closed and knockout phrases), and **System** (dashboard loopback host/port, lifecycle thresholds, retention, and scheduler settings).
+- **Jobs**: Add jobs via **+ Add Job** (with a **Filter Preset** selector), run manual **Refilter**, click **Export Spreadsheet** for CSV export, toggle **Convert pay to annual** for the **Pay** column, select rows for **Bulk Actions** (**Skip Selected**, **Defer Selected**, **Tailor Selected**, **Delete Selected**), inspect capped 5-location rows (`and another X`) and collapsible **Job Posting** text, review split **Fit Assessment** (**Deterministic Fit Score** + **Recalculate Deterministic Fit**, **AI Fit Assessment** + **Recalculate AI Fit**), save **Notes & Follow-Up**, **Generate** / **Regenerate** tailored PDFs on demand, click **Apply** to launch `apply_batch.bat`, mark **Prefer** / **Block** on companies (updates only the active preset in `filters.yaml`), and track interview outcomes and follow-up dates.
+- **Analytics**: View your cumulative **Pipeline Conversion Funnel** chart, **Daily Pipeline Runs** table, **Latest Daily Digest** with the **Past Digests** date picker, **Fit Score Tiers**, and **Source & ATS Breakdown**.
+- **Q&A**: Search, filter by tag (`All Tags`, `Human`, `Auto`), add (`+ Add Answer`), edit (editing an `Auto` answer automatically promotes it to `Human`), or delete reusable generic answers in the centralized **Answer Pool** (`/api/answer-pool`, with `/api/answer-vault` alias).
+- **Profile**: View, edit, import (`.tex` paste verbatim/smart), and preview your modular resume (`Header` with **Pinned Sections** and **Restore Defaults**, `Experience`, `Education`, `Publications`, `Skills`, `Projects`, `Template` with a compact rich/raw LaTeX editor) in **Base Resume Preview** (`default` 1-page selection, `Show all entries`, or **Preview** unsaved edits), plus edit `user_data/config/profile.yaml` in **App Profile** (shows `Pulled from Resume` inherited fields with optional overrides and `PAUSE_FOR_HUMAN` controls). Saving Resume Bank changes triggers a non-dismissible `profile_outdated` notification instead of auto-resetting existing jobs; saving **App Profile** does not affect tailored jobs.
+- **Filters**: Visually create, switch, activate, delete, and edit presets in `user_data/config/filters.yaml` (with automatic resume-skill fallback preview when `keywords_any` is empty). Saving updates `filters.yaml` without auto-refiltering; click **Refilter** in **Jobs** (or the **Filter** Quick-Action tile) when ready.
+- **Sources**: Manage `user_data/config/sources.yaml` and tracked boards across 5 sub-tabs: **Boards** (inline top-row **Add** with `Pinned` dropdown, enable/disable, block/unblock, remove, 12 ATS platforms, **Manual Job Links (`jobs.txt`)** editor/importer, and **Bulk Import Company Career Pages**), **Feeds & APIs** (Himalayas, Remotive, Jobicy, plus structured Adzuna/JSearch query cards with env-var status badges), **JobSpy**, **Discovery** (board harvesting and polling settings), and **Runs** (recent discovery history).
+- **Operations**: Toggle **Preview Only (Dry Run)**, monitor streaming stdout/stderr in **Live Task Monitor** (**Clear** / **Stop**), run **Full Daily Pipeline**, **Find Jobs (Discovery Only)**, **Batch Tailoring** (`Tailor 5`/`10`/`20`/`All` or **Run Custom**), **Batch Apply** (**Job Limit** & **Parallel Tabs**), **Pipeline Maintenance** (`Run All Maintenance`, `Check Broken Links`, `Mark Ghosted`, `Clean Up Old Files`), **Setup Health Check** (`Check Setup`), **Database Backups & Restore** (`Backup DB`, restore/delete snapshots), and the red **Danger Zone** resets via `/api/ops/reset/*`.
+- **Settings**: Manage unified `user_data/config/settings.yaml` across 5 sub-tabs: **AI & Pipeline** (models, `max_tailor_per_run`, `tailor_batch_size`, workers), **AI Instructions** (custom prompt overrides in `data/prompts/` with a token/cost warning banner and **Save** / **Reset to Default** controls), **Browser** (browser/pacing, **Auto-Draft Unmatched Questions (AI)** toggle synced to `answer_drafting.enabled`, custom site assist, and locked safety indicators), **Detection** (unified pill tag editor for closed and knockout phrases), and **System** (dashboard loopback host/port, lifecycle thresholds, retention, and **Windows Task Scheduler** controls: **Check Status**, **Enable Schedule**, **Disable Schedule**).
 
 ---
 
@@ -317,7 +360,7 @@ Creates or removes a daily Windows Task Scheduler job that runs `run_daily.bat` 
 ### 11. Reset Pipeline Data (`reset_data.bat` & Dashboard Danger Zone)
 
 The lock-checked, path-jailed reset engine in `resume_agent/ops/reset_data.py` supports 4 reset modes:
-- **Reset All Pipeline Data** (`reset_data.bat` CLI or **Settings -> Operations -> Danger Zone** -> `POST /api/ops/reset/pipeline-data`): deletes `data/jobs.db`, backups, digests, logs, error screenshots, lockfiles, `queue/`, `sandbox/`, `tailored_resumes/`, and stray root LaTeX build files while keeping pipeline source code, `user_data/` (`resume_bank/`, `jobs.txt`, `config/*.yaml`), and your Patchright `data/browser_profile/` login session intact by default.
+- **Reset All Pipeline Data** (`reset_data.bat` CLI or **Operations -> Danger Zone** -> `POST /api/ops/reset/pipeline-data`): deletes `data/jobs.db`, backups, digests, logs, error screenshots, lockfiles, `queue/`, `sandbox/`, `tailored_resumes/`, and stray root LaTeX build files while keeping pipeline source code, `user_data/` (`resume_bank/`, `jobs.txt`, `config/*.yaml`), and your Patchright `data/browser_profile/` login session intact by default.
 - **Clear Pipeline Metadata** (**Danger Zone** -> `POST /api/ops/reset/pipeline-metadata`): clears `discovery_runs`, `pipeline_runs`, `job_events`, `failed_board_candidates`, `ats_boards`, and `company_overrides` while keeping `jobs`, `answer_pool`, and `user_data/`.
 - **Clear All Data & User Data** (**Danger Zone** -> `POST /api/ops/reset/user-data`): wipes all pipeline runtime data and `user_data/`, then restores blank template files from `templates/`.
 - **Reset Answer Pool** (**Danger Zone** -> `POST /api/ops/reset/answer-pool`): clears all saved `Human` and `Auto` entries in `answer_pool` while keeping `jobs`, pipeline metadata, and `user_data/`.
