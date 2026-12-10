@@ -69,7 +69,9 @@ def test_publications_card_ui_editors_plain_inputs_no_bullets_and_crud(tmp_path:
         page.click('button.rb-subtab-btn[data-rb-section="publications"]')
         page.wait_for_selector("#rb-panel-publications.active")
 
-        # Empty state initially
+        # Remove any seeded template entries to verify empty state
+        while page.locator("#rb-publications-list .rb-pub-card").count() > 0:
+            page.locator('#rb-publications-list .rb-pub-card button:has-text("Remove")').first.click()
         assert "No publication entries yet." in page.locator("#rb-publications-list").inner_text()
 
         # Add two publications
@@ -411,7 +413,7 @@ def test_restore_defaults_api_cancel_and_fallback_preserve_personal_info(tmp_pat
         page.unroute("**/api/resume-bank/restore-defaults", handle_404)
 
         assert page.locator("#rb-full-name").input_value() == "Ada Lovelace"
-        assert page.locator("#rb-limit-pubs").input_value() == "2"
+        assert page.locator("#rb-limit-pubs").input_value() == "3"
         assert page.locator('#rb-pinned-sections-list input[data-pinned-section="projects"]').is_checked() is False
 
     _with_dashboard_page(tmp_path, check)

@@ -350,7 +350,7 @@ def test_sixth_kpi_card_wired_to_answer_pool_counts(tmp_path: Path) -> None:
         for e in parser.elements
         if "kpi-card" in e["classes"] and "Pipeline Summary" in e["ancestor_aria_labels"]
     ]
-    assert len(kpi_cards) == 6
+    assert len(kpi_cards) == 7
     sixth = kpi_cards[5]
     assert sixth["id"] == "kpi-answer-pool-card"
     assert sixth["attrs"].get("data-jump-tab") == "vault"

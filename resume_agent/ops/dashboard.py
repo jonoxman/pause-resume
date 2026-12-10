@@ -135,7 +135,7 @@ class ResumeBankConfigUpdateRequest(BaseModel):
     text_format: str = "latex"
     header: dict[str, Any]
     section_order: list[str]
-    pinned_sections: Optional[list[str]] = None
+    pinned_sections: Optional[list[str] | dict[str, Any]] = None
     section_titles: dict[str, str] = Field(default_factory=dict)
     selection_limits: dict[str, Any] = Field(default_factory=dict)
 
@@ -1816,8 +1816,9 @@ def create_app(
     def _notify_profile_outdated(note: str = "") -> dict[str, Any]:
         del note
         try:
-            from resume_agent.ops import notifications
+            import importlib
 
+            notifications = importlib.import_module("resume_agent.ops.notifications")
             notifications.raise_profile_outdated_notification(resolved_db)
         except ImportError:
             pass
@@ -1848,6 +1849,10 @@ def create_app(
             payload = body.model_dump()
             if payload.get("pinned_sections") is None:
                 payload.pop("pinned_sections", None)
+            elif isinstance(payload.get("pinned_sections"), dict):
+                payload["pinned_sections"] = [
+                    str(k) for k, v in payload["pinned_sections"].items() if v
+                ]
             bank = resume_bank.save_bank_yaml(resolved_bank_dir, payload)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc

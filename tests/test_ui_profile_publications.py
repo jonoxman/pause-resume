@@ -69,7 +69,7 @@ def test_publications_ui_pinned_sections_restore_defaults_and_event(tmp_path: Pa
 
         # Personal info untouched; pinned_sections & selection_limits restored
         assert page.locator("#rb-full-name").input_value() == original_name
-        assert page.locator("#rb-limit-pubs").input_value() == "2"
+        assert page.locator("#rb-limit-pubs").input_value() == "3"
         restored_pinned = page.evaluate(
             """() => {
                 const out = {};
@@ -99,12 +99,15 @@ def test_publications_ui_pinned_sections_restore_defaults_and_event(tmp_path: Pa
         # 4. Publications subtab & card UI (no bullets, compact LatexEditor in rich mode on text fields)
         page.click('button.rb-subtab-btn[data-rb-section="publications"]')
         page.wait_for_selector("#rb-panel-publications.active")
+        initial_pub_count = page.locator("#rb-publications-list .rb-pub-card").count()
         page.click("#rb-add-pub-btn")
         page.wait_for_selector("#rb-publications-list .rb-pub-card")
+        assert page.locator("#rb-publications-list .rb-pub-card").count() == initial_pub_count + 1
 
         card_metrics = page.evaluate(
             """() => {
-                const card = document.querySelector('#rb-publications-list .rb-pub-card');
+                const cards = document.querySelectorAll('#rb-publications-list .rb-pub-card');
+                const card = cards[cards.length - 1];
                 const richSurfaces = card.querySelectorAll('.le-wrap:not(.is-raw) .le-rich-surface');
                 const bulletControls = card.querySelectorAll('.rb-bullet-card, [data-bullet-mode]');
                 const labels = Array.from(card.querySelectorAll('label')).map(l => l.textContent.trim());
@@ -124,7 +127,7 @@ def test_publications_ui_pinned_sections_restore_defaults_and_event(tmp_path: Pa
             assert expected_lbl in card_metrics["labels"]
 
         # Remove button deletes the card
-        page.locator('#rb-publications-list .rb-pub-card button:has-text("Remove")').click()
-        assert page.locator("#rb-publications-list .rb-pub-card").count() == 0
+        page.locator('#rb-publications-list .rb-pub-card button:has-text("Remove")').last.click()
+        assert page.locator("#rb-publications-list .rb-pub-card").count() == initial_pub_count
 
     _with_dashboard_page(tmp_path, check)

@@ -23,7 +23,7 @@
     max_projects: 2,
     max_bullets_per_project: 3,
     max_skills_per_category: 10,
-    max_publications: 2,
+    max_publications: 3,
     min_page_fill_ratio: 0.9,
   };
 

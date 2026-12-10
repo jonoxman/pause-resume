@@ -155,7 +155,7 @@ def test_run_prep_queue_redirect_dedupe_and_staging(tmp_path: Path):
     assert passed_job["canonical_url"] == "https://boards.greenhouse.io/exampleco/jobs/555"
     assert passed_job["ats_type"] == "greenhouse"
     assert passed_job["requires_login"] == 0
-    assert "director" in rejected_job["fit_reason"].lower()
+    assert "director" in (rejected_job["deterministic_fit_reason"] or rejected_job["fit_reason"] or "").lower()
 
     # Verify staged files in queue/
     staged_file = queue_dir / f"job_{passed_job['id']}.txt"

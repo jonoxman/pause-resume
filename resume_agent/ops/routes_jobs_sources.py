@@ -254,6 +254,13 @@ def create_jobs_sources_router(
         except (LLMClientError, FileNotFoundError, ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+        try:
+            from resume_agent.ops import quota_tracker
+
+            quota_tracker.refresh_quota_async()
+        except Exception:
+            pass
+
         job = _enrich_job(res["job"])
         return {
             "ok": True,
