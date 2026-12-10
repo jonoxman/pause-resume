@@ -89,21 +89,6 @@
     const nameEl = el("ops-task-name");
     const metaEl = el("ops-task-meta");
     const logsEl = el("ops-task-logs");
-    const clearLogsBtn = el("ops-clear-logs-btn");
-    if (clearLogsBtn) {
-      clearLogsBtn.addEventListener("click", () => {
-        state.clearedTaskId = state.currentTaskId;
-        state.clearedLineCount = state.currentLineCount;
-        const logsEl = el("ops-task-logs");
-        if (logsEl) {
-          logsEl.textContent =
-            state.currentLineCount > 0
-              ? "Logs cleared."
-              : "No active task. Start an operation below to stream live output.";
-        }
-      });
-    }
-
     const stopBtn = el("ops-task-stop-btn");
     if (!badge || !nameEl || !metaEl || !logsEl || !stopBtn) return;
 
