@@ -1,0 +1,12 @@
+publications:
+  - id: "pub_distributed_cache_2025"
+    title: "Adaptive Partitioning for Low-Latency Distributed Feature Stores"
+    authors: "J. Doe, A. Smith"
+    venue: "Workshop on Machine Learning Systems"
+    url: "https://example.org/papers/adaptive-partitioning"
+    format: "Workshop Paper"
+    notes: "Evaluated on 10M+ daily feature lookups."
+    tags:
+      - "distributed-systems"
+      - "ml-infra"
+    pinned: false

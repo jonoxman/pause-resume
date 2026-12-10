@@ -332,6 +332,19 @@ def parse_resume_bank_obj(bank: resume_bank.ResumeBank) -> ParsedResume:
             documents.append(tuple(toks))
             corpus_tokens.extend(toks)
 
+    for pub in bank.publications:
+        pub_parts = [
+            resume_bank.clean_latex_inline(pub.title),
+            resume_bank.clean_latex_inline(pub.authors),
+            resume_bank.clean_latex_inline(pub.venue),
+            resume_bank.clean_latex_inline(pub.format),
+            resume_bank.clean_latex_inline(pub.notes),
+        ]
+        toks = tokenize_text(" ".join(p for p in pub_parts if p))
+        if toks:
+            documents.append(tuple(toks))
+            corpus_tokens.extend(toks)
+
     skills: set[str] = set()
     skill_tokens: list[str] = []
     for sk in bank.skills:

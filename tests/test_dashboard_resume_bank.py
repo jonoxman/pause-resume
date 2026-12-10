@@ -106,11 +106,31 @@ def test_resume_bank_crud_endpoints(tmp_path: Path):
     r_bank = client.put("/api/resume-bank/bank", json=bank_payload)
     assert r_bank.status_code == 200
     assert r_bank.json()["bank"]["header"]["full_name"] == "Alex Taylor"
-    assert r_bank.json()["reset_count"] == 0
-    assert r_bank.json()["preserved_count"] == 0
+    assert r_bank.json()["profile_outdated_notified"] is True
     reloaded = resume_bank.load_resume_bank(fx["bank_dir"])
     assert reloaded.header.full_name == "Alex Taylor"
     assert reloaded.selection_limits.max_projects == 1
+
+    # 2b. PUT publications.yaml
+    pubs_payload = copy.deepcopy(data["publications"])
+    pubs_payload.append(
+        {
+            "id": "pub_new_2026",
+            "title": "Deterministic Tailoring at Scale",
+            "authors": "A. Taylor",
+            "venue": "SystemsConf 2026",
+            "url": "https://example.org/pub2",
+            "format": "Poster",
+            "notes": "Accepted poster.",
+            "tags": ["systems"],
+            "pinned": True,
+        }
+    )
+    r_pubs = client.put("/api/resume-bank/publications", json={"publications": pubs_payload})
+    assert r_pubs.status_code == 200
+    assert len(r_pubs.json()["publications"]) == 2
+    assert r_pubs.json()["profile_outdated_notified"] is True
+    assert len(resume_bank.load_resume_bank(fx["bank_dir"]).publications) == 2
 
     # 3. PUT experience.yaml
     exp_payload = copy.deepcopy(data["experiences"])
@@ -507,7 +527,10 @@ def test_resume_bank_preview_real_pdflatex_when_available(tmp_path: Path):
         assert int(resp.headers["x-resume-preview-pages"]) >= 1
 
 
-def test_resume_bank_mutation_resets_unsubmitted_jobs_and_preserves_protected(tmp_path: Path):
+def test_resume_bank_mutation_notifies_without_auto_resetting_jobs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
     fx = _seed_resume_bank_fixture(tmp_path)
 
     seeded_jobs: dict[str, int] = {}
@@ -544,19 +567,16 @@ def test_resume_bank_mutation_resets_unsubmitted_jobs_and_preserves_protected(tm
                 tailored_tex_path=tex_rel,
                 db_path=fx["db_path"],
             )
-            if status == "FAILED":
-                conn = db.get_connection(fx["db_path"])
-                try:
-                    with conn:
-                        conn.execute(
-                            "UPDATE jobs SET attempt_error = ? WHERE id = ?",
-                            ("Compile failed earlier", jid),
-                        )
-                finally:
-                    conn.close()
 
         if status in db.RESETTABLE_JOB_STATUSES:
             (fx["queue_dir"] / f"job_{jid}.txt").write_text(f"DB_ID: {jid}\n", encoding="utf-8")
+
+    import sys
+    import types
+    notified_paths: list[Path] = []
+    fake_mod = types.ModuleType("resume_agent.ops.notifications")
+    fake_mod.raise_profile_outdated_notification = lambda p: notified_paths.append(Path(p))  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "resume_agent.ops.notifications", fake_mod)
 
     client = _make_client(fx, tmp_path)
     bank_payload = client.get("/api/resume-bank").json()["bank"]
@@ -565,58 +585,57 @@ def test_resume_bank_mutation_resets_unsubmitted_jobs_and_preserves_protected(tm
     r_put = client.put("/api/resume-bank/bank", json=bank_payload)
     assert r_put.status_code == 200
     body = r_put.json()
-    assert body["reset_count"] == len(db.RESETTABLE_JOB_STATUSES)  # 6
-    assert body["preserved_count"] == len(db.PROTECTED_JOB_STATUSES)  # 7
+    assert body["profile_outdated_notified"] is True
+    assert "reset_count" not in body
+    assert notified_paths == [fx["db_path"]]
 
-    # Verify resettable jobs are reset to DISCOVERED, cleared, logged, files & queue cleaned
+    # Verify NO jobs were auto-reset
     for status in db.RESETTABLE_JOB_STATUSES:
-        jid = seeded_jobs[status]
-        detail = db.get_job_detail(jid, db_path=fx["db_path"])
-        assert detail is not None
-        assert detail["status"] == "DISCOVERED"
-        assert detail["fit_score"] is None
-        assert detail["fit_reason"] is None
-        assert detail["tailored_pdf_path"] is None
-        assert detail["tailored_tex_path"] is None
-        assert detail["attempt_error"] is None
-        assert detail["events"][-1]["old_status"] == status
-        assert detail["events"][-1]["new_status"] == "DISCOVERED"
-        if status != "FAILED":
-            assert not (fx["tailored_dir"] / f"job_{jid}_{status.lower()}.pdf").exists()
-        assert not (fx["tailored_dir"] / f"job_{jid}_{status.lower()}.tex").exists()
-        assert not (fx["queue_dir"] / f"job_{jid}.txt").exists()
-
-    # Outside-jail file must NEVER be deleted
-    assert outside_file.is_file()
-
-    # Verify protected jobs remain completely untouched
-    for status in db.PROTECTED_JOB_STATUSES:
         jid = seeded_jobs[status]
         detail = db.get_job_detail(jid, db_path=fx["db_path"])
         assert detail is not None
         assert detail["status"] == status
-        assert detail["fit_score"] == 8
-        assert detail["fit_reason"] == f"Reason for {status}"
-        assert detail["tailored_pdf_path"] == f"tailored_resumes/job_{jid}_{status.lower()}.pdf"
-        assert detail["tailored_tex_path"] == f"tailored_resumes/job_{jid}_{status.lower()}.tex"
-        assert (fx["tailored_dir"] / f"job_{jid}_{status.lower()}.pdf").is_file()
+        assert (fx["queue_dir"] / f"job_{jid}.txt").is_file()
         assert (fx["tailored_dir"] / f"job_{jid}_{status.lower()}.tex").is_file()
+    assert outside_file.is_file()
 
-    # Already-DISCOVERED job untouched
-    disc_detail = db.get_job_detail(seeded_jobs["DISCOVERED"], db_path=fx["db_path"])
-    assert disc_detail is not None
-    assert disc_detail["status"] == "DISCOVERED"
-    assert (fx["tailored_dir"] / f"job_{seeded_jobs['DISCOVERED']}_discovered.pdf").is_file()
 
-    # batch_summary.csv refreshed with DISCOVERED statuses for reset jobs
-    assert fx["csv_path"].is_file()
-    with fx["csv_path"].open("r", encoding="utf-8-sig", newline="") as fh:
-        rows = {int(r["DB_ID"]): r for r in csv.DictReader(fh)}
-    for status in db.RESETTABLE_JOB_STATUSES:
-        assert rows[seeded_jobs[status]]["Status"] == "DISCOVERED"
-        assert rows[seeded_jobs[status]]["PDF_Path"] == ""
-    for status in db.PROTECTED_JOB_STATUSES:
-        assert rows[seeded_jobs[status]]["Status"] == status
+def test_resume_bank_restore_defaults_preserves_personal_info_and_entries(tmp_path: Path):
+    fx = _seed_resume_bank_fixture(tmp_path)
+    client = _make_client(fx, tmp_path)
+
+    initial = client.get("/api/resume-bank").json()
+    bank_payload = copy.deepcopy(initial["bank"])
+    bank_payload["header"]["full_name"] = "Custom Name"
+    bank_payload["header"]["contact_items"] = ["custom@example.com", "555-9999"]
+    bank_payload["pinned_sections"] = ["projects", "publications"]
+    bank_payload["section_order"] = ["projects", "skills", "publications", "education", "experience"]
+    bank_payload["selection_limits"]["max_experience_entries"] = 1
+    bank_payload["selection_limits"]["max_publications"] = 5
+
+    r_put = client.put("/api/resume-bank/bank", json=bank_payload)
+    assert r_put.status_code == 200
+
+    r_restore = client.post("/api/resume-bank/restore-defaults")
+    assert r_restore.status_code == 200
+    restored = r_restore.json()
+    assert restored["ok"] is True
+    assert restored["profile_outdated_notified"] is True
+    assert restored["pinned_sections"] == ["experience", "education", "skills"]
+    assert restored["selection_limits"]["max_experience_entries"] == 3
+    assert restored["selection_limits"]["max_publications"] == 3
+    assert restored["bank"]["section_order"] == [
+        "experience",
+        "education",
+        "publications",
+        "skills",
+        "projects",
+    ]
+    # Personal info & entries preserved
+    assert restored["bank"]["header"]["full_name"] == "Custom Name"
+    assert restored["bank"]["header"]["contact_items"] == ["custom@example.com", "555-9999"]
+    assert len(restored["experiences"]) == len(initial["experiences"])
+    assert len(restored["publications"]) == len(initial["publications"])
 
 
 def test_resume_bank_security_guards_and_frontend_assets(tmp_path: Path):

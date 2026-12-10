@@ -15,7 +15,8 @@ import yaml
 
 from resume_agent.core import config_loader
 
-ALLOWED_SECTIONS = ("experience", "education", "skills", "projects")
+ALLOWED_SECTIONS = ("experience", "education", "publications", "skills", "projects")
+DEFAULT_PINNED_SECTIONS = ("experience", "education", "skills")
 DEFAULT_TEMPLATE_PATH = config_loader.TEMPLATES_DIR / "resume_bank" / "template.tex"
 
 _HREF_WITH_URL_RE = re.compile(r"\\href\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}\{")
@@ -90,6 +91,19 @@ class ProjectEntry:
 
 
 @dataclass(frozen=True)
+class PublicationItem:
+    id: str
+    title: str
+    authors: str
+    venue: str
+    url: str = ""
+    format: str = ""
+    notes: str = ""
+    tags: tuple[str, ...] = ()
+    pinned: bool = False
+
+
+@dataclass(frozen=True)
 class SkillCategory:
     id: str
     label: str
@@ -118,8 +132,27 @@ class SelectionLimits:
     max_bullets_per_experience: int = 4
     max_projects: int = 2
     max_bullets_per_project: int = 3
+    max_publications: int = 3
     max_skills_per_category: int = 10
     min_page_fill_ratio: float = 0.9
+
+
+def get_default_header_settings() -> dict[str, Any]:
+    """Returns default non-personal header settings (pinned_sections, selection_limits, section_order)."""
+    limits = SelectionLimits()
+    return {
+        "pinned_sections": list(DEFAULT_PINNED_SECTIONS),
+        "section_order": list(ALLOWED_SECTIONS),
+        "selection_limits": {
+            "max_experience_entries": limits.max_experience_entries,
+            "max_bullets_per_experience": limits.max_bullets_per_experience,
+            "max_projects": limits.max_projects,
+            "max_bullets_per_project": limits.max_bullets_per_project,
+            "max_publications": limits.max_publications,
+            "max_skills_per_category": limits.max_skills_per_category,
+            "min_page_fill_ratio": limits.min_page_fill_ratio,
+        },
+    }
 
 
 @dataclass(frozen=True)
@@ -151,6 +184,8 @@ class ResumeBank:
     skill_categories: tuple[SkillCategory, ...]
     skills: tuple[SkillItem, ...]
     projects: tuple[ProjectEntry, ...]
+    publications: tuple[PublicationItem, ...] = ()
+    pinned_sections: tuple[str, ...] = DEFAULT_PINNED_SECTIONS
 
     def experience_by_id(self) -> dict[str, ExperienceEntry]:
         return {e.id: e for e in self.experiences}
@@ -160,6 +195,9 @@ class ResumeBank:
 
     def project_by_id(self) -> dict[str, ProjectEntry]:
         return {p.id: p for p in self.projects}
+
+    def publication_by_id(self) -> dict[str, PublicationItem]:
+        return {p.id: p for p in self.publications}
 
     def skill_by_id(self) -> dict[str, SkillItem]:
         return {s.id: s for s in self.skills}
@@ -175,11 +213,13 @@ class ResolvedSelection:
     selected_bullets: dict[str, list[str]]
     selected_coursework: dict[str, list[str]]
     selected_skills_by_cat: dict[str, list[str]]
+    publication_ids: list[str] = field(default_factory=list)
     rejected_ids: list[str] = field(default_factory=list)
     optional_bullet_priority: list[tuple[str, str, str]] = field(default_factory=list)
     backup_bullets: list[tuple[str, str, str]] = field(default_factory=list)
     backup_generic_skills: list[str] = field(default_factory=list)
     optional_project_priority: list[str] = field(default_factory=list)
+    optional_publication_priority: list[str] = field(default_factory=list)
     optional_coursework_priority: list[tuple[str, str]] = field(default_factory=list)
     optional_skill_priority: list[str] = field(default_factory=list)
 
@@ -390,6 +430,8 @@ def load_resume_bank(
     exp_raw = _load_yaml_dict(resolved_dir / "experience.yaml", hint)
     edu_raw = _load_yaml_dict(resolved_dir / "education.yaml", hint)
     skills_raw = _load_yaml_dict(resolved_dir / "skills.yaml", hint)
+    pubs_path = resolved_dir / "publications.yaml"
+    pubs_raw = _load_yaml_dict(pubs_path, hint) if pubs_path.is_file() else {"publications": []}
 
     projects_dir = resolved_dir / "projects"
     if not projects_dir.is_dir():
@@ -443,9 +485,25 @@ def load_resume_bank(
     default_titles = {
         "experience": "Experience",
         "education": "Education",
+        "publications": "Publications",
         "skills": "Skills",
         "projects": "Projects",
     }
+    raw_pinned_secs = bank_raw.get("pinned_sections")
+    if raw_pinned_secs is None:
+        pinned_sections = DEFAULT_PINNED_SECTIONS
+    else:
+        pinned_sec_tuple = _require_str_tuple(raw_pinned_secs, "bank.yaml.pinned_sections")
+        seen_pinned: set[str] = set()
+        for sec in pinned_sec_tuple:
+            if sec not in ALLOWED_SECTIONS:
+                raise ResumeBankValidationError(
+                    f"bank.yaml.pinned_sections: unknown section {sec!r} (allowed: {ALLOWED_SECTIONS})."
+                )
+            if sec in seen_pinned:
+                raise ResumeBankValidationError(f"bank.yaml.pinned_sections: duplicate section {sec!r}.")
+            seen_pinned.add(sec)
+        pinned_sections = pinned_sec_tuple
     raw_titles = bank_raw.get("section_titles") or {}
     if not isinstance(raw_titles, dict):
         raise ResumeBankValidationError("bank.yaml.section_titles: expected mapping.")
@@ -477,6 +535,9 @@ def load_resume_bank(
         ),
         max_bullets_per_project=_require_pos_int(
             raw_limits.get("max_bullets_per_project"), "bank.yaml.selection_limits.max_bullets_per_project", 3
+        ),
+        max_publications=_require_nonneg_int(
+            raw_limits.get("max_publications"), "bank.yaml.selection_limits.max_publications", 3
         ),
         max_skills_per_category=_require_pos_int(
             raw_limits.get("max_skills_per_category"), "bank.yaml.selection_limits.max_skills_per_category", 10
@@ -702,6 +763,53 @@ def load_resume_bank(
             )
         )
 
+    # Publications (optional publications.yaml)
+    raw_pubs = pubs_raw.get("publications")
+    if raw_pubs is None:
+        raw_pubs = []
+    if not isinstance(raw_pubs, list):
+        raise ResumeBankValidationError("publications.yaml.publications: expected list.")
+    seen_pub_ids: set[str] = set()
+    publications: list[PublicationItem] = []
+    for idx, item in enumerate(raw_pubs):
+        pub_lbl = f"publications.yaml.publications[{idx}]"
+        if not isinstance(item, dict):
+            raise ResumeBankValidationError(f"{pub_lbl}: expected mapping.")
+        pub_id = _require_str(item.get("id"), f"{pub_lbl}.id").strip()
+        if pub_id in seen_pub_ids:
+            raise ResumeBankValidationError(f"{pub_lbl}.id: duplicate publication ID {pub_id!r}.")
+        seen_pub_ids.add(pub_id)
+        pub_title = _require_str(item.get("title"), f"{pub_lbl}.title").strip()
+        pub_authors = _require_str(item.get("authors"), f"{pub_lbl}.authors").strip()
+        pub_venue = _require_str(item.get("venue"), f"{pub_lbl}.venue").strip()
+        pub_url = _require_opt_str(item.get("url"), f"{pub_lbl}.url").strip()
+        pub_format = _require_opt_str(item.get("format"), f"{pub_lbl}.format").strip()
+        pub_notes = _require_opt_str(item.get("notes"), f"{pub_lbl}.notes").strip()
+        pub_tags = _require_str_tuple(item.get("tags"), f"{pub_lbl}.tags")
+        pub_pinned = _require_bool(item.get("pinned"), f"{pub_lbl}.pinned", default=False)
+        for txt, lbl in (
+            (pub_title, f"{pub_lbl}.title"),
+            (pub_authors, f"{pub_lbl}.authors"),
+            (pub_venue, f"{pub_lbl}.venue"),
+            (pub_format, f"{pub_lbl}.format"),
+            (pub_notes, f"{pub_lbl}.notes"),
+        ):
+            if txt:
+                latex_checks.append((txt, lbl))
+        publications.append(
+            PublicationItem(
+                id=pub_id,
+                title=pub_title,
+                authors=pub_authors,
+                venue=pub_venue,
+                url=pub_url,
+                format=pub_format,
+                notes=pub_notes,
+                tags=pub_tags,
+                pinned=pub_pinned,
+            )
+        )
+
     # Template resolution with fallback to default template.tex
     user_template = resolved_dir / "template.tex"
     template_path = user_template if user_template.is_file() else DEFAULT_TEMPLATE_PATH
@@ -734,6 +842,8 @@ def load_resume_bank(
         skill_categories=tuple(skill_categories),
         skills=tuple(skills),
         projects=tuple(projects),
+        publications=tuple(publications),
+        pinned_sections=pinned_sections,
     )
 
 
@@ -886,6 +996,7 @@ def resolve_selection(bank: ResumeBank, raw_selection: Mapping[str, Any]) -> Res
     exp_map = bank.experience_by_id()
     edu_map = bank.education_by_id()
     proj_map = bank.project_by_id()
+    pub_map = bank.publication_by_id()
     skill_map = bank.skill_by_id()
     valid_bullet_ids = {
         b.id
@@ -908,11 +1019,19 @@ def resolve_selection(bank: ResumeBank, raw_selection: Mapping[str, Any]) -> Res
     req_exp_ids = _filter_valid("experience_ids", exp_map)
     req_edu_ids = _filter_valid("education_ids", edu_map)
     req_proj_ids = _filter_valid("project_ids", proj_map)
+    raw_pub_key = "selected_publication_ids" if "selected_publication_ids" in raw_selection else "publication_ids"
+    req_pub_ids = _filter_valid(raw_pub_key, pub_map)
     req_bullet_ids = _filter_valid("bullet_ids", valid_bullet_ids)
     req_skill_ids = _filter_valid("skill_ids", skill_map)
     req_cw_ids = _filter_valid("coursework_ids", valid_cw_ids)
 
     bullet_rank = {bid: idx for idx, bid in enumerate(req_bullet_ids)}
+
+    exp_pinned_sec = "experience" in bank.pinned_sections
+    edu_pinned_sec = "education" in bank.pinned_sections
+    proj_pinned_sec = "projects" in bank.pinned_sections
+    pub_pinned_sec = "publications" in bank.pinned_sections
+    skills_pinned_sec = "skills" in bank.pinned_sections
 
     # Experience selection (pinned always included, keep YAML display order)
     pinned_exps = [e.id for e in bank.experiences if e.pinned]
@@ -922,17 +1041,17 @@ def resolve_selection(bank: ResumeBank, raw_selection: Mapping[str, Any]) -> Res
         if len(chosen_exp_set) >= max_exps:
             break
         chosen_exp_set.add(eid)
-    if not req_exp_ids:
+    if not req_exp_ids and (exp_pinned_sec or "experience_ids" not in raw_selection):
         for e in bank.experiences:
             if len(chosen_exp_set) >= max_exps:
                 break
             chosen_exp_set.add(e.id)
     selected_exp_ids = [e.id for e in bank.experiences if e.id in chosen_exp_set]
 
-    # Education selection (pinned always included; fallback to pinned or first)
+    # Education selection (pinned always included; fallback to pinned or first when pinned/omitted)
     pinned_edus = [e.id for e in bank.educations if e.pinned]
     chosen_edu_set = set(pinned_edus) | set(req_edu_ids)
-    if not chosen_edu_set and bank.educations:
+    if not chosen_edu_set and bank.educations and (edu_pinned_sec or "education_ids" not in raw_selection):
         chosen_edu_set.add(bank.educations[0].id)
     selected_edu_ids = [e.id for e in bank.educations if e.id in chosen_edu_set]
 
@@ -956,7 +1075,7 @@ def resolve_selection(bank: ResumeBank, raw_selection: Mapping[str, Any]) -> Res
             break
         if pid not in chosen_proj_order:
             chosen_proj_order.append(pid)
-    if not req_proj_ids:
+    if not req_proj_ids and (proj_pinned_sec or "project_ids" not in raw_selection):
         for p in bank.projects:
             if len(chosen_proj_order) >= max_projs:
                 break
@@ -967,6 +1086,28 @@ def resolve_selection(bank: ResumeBank, raw_selection: Mapping[str, Any]) -> Res
     selected_proj_ids = [p.id for p in bank.projects if p.id in chosen_proj_set]
     optional_proj_priority = [
         pid for pid in reversed(chosen_proj_order) if not proj_map[pid].pinned
+    ]
+
+    # Publication selection (pinned always included, plus highest-priority non-pinned up to max_publications)
+    pinned_pubs = [p.id for p in bank.publications if p.pinned]
+    chosen_pub_order: list[str] = list(pinned_pubs)
+    max_pubs = max(len(pinned_pubs), bank.selection_limits.max_publications)
+    for pid in req_pub_ids:
+        if len(chosen_pub_order) >= max_pubs:
+            break
+        if pid not in chosen_pub_order:
+            chosen_pub_order.append(pid)
+    has_pub_key = "selected_publication_ids" in raw_selection or "publication_ids" in raw_selection
+    if not req_pub_ids and (pub_pinned_sec or not has_pub_key):
+        for p in bank.publications:
+            if len(chosen_pub_order) >= max_pubs:
+                break
+            if p.id not in chosen_pub_order:
+                chosen_pub_order.append(p.id)
+    chosen_pub_set = set(chosen_pub_order)
+    selected_pub_ids = [p.id for p in bank.publications if p.id in chosen_pub_set]
+    optional_pub_priority = [
+        pid for pid in reversed(chosen_pub_order) if not pub_map[pid].pinned
     ]
 
     # Bullets per selected experience & project
@@ -1076,10 +1217,15 @@ def resolve_selection(bank: ResumeBank, raw_selection: Mapping[str, Any]) -> Res
         if sk.id in selected_skill_set and not sk.always_include
     ]
 
+    if skills_pinned_sec and ordered_candidates and not any(selected_skills_by_cat.values()):
+        fallback_sk = ordered_candidates[0]
+        selected_skills_by_cat.setdefault(fallback_sk.category, []).append(fallback_sk.id)
+
     return ResolvedSelection(
         experience_ids=selected_exp_ids,
         education_ids=selected_edu_ids,
         project_ids=selected_proj_ids,
+        publication_ids=selected_pub_ids,
         selected_bullets=selected_bullets,
         selected_coursework=selected_coursework,
         selected_skills_by_cat=selected_skills_by_cat,
@@ -1088,6 +1234,7 @@ def resolve_selection(bank: ResumeBank, raw_selection: Mapping[str, Any]) -> Res
         backup_bullets=all_backup_bullets_high,
         backup_generic_skills=backup_generic_skills,
         optional_project_priority=optional_proj_priority,
+        optional_publication_priority=optional_pub_priority,
         optional_coursework_priority=optional_cw_priority,
         optional_skill_priority=optional_skill_priority,
     )
@@ -1100,6 +1247,7 @@ def render_resume_tex(bank: ResumeBank, selection: ResolvedSelection) -> str:
     """
     template_text = bank.template_path.read_text(encoding="utf-8")
     uses_custom_macros = r"\newcommand{\resumeHeader}" in template_text
+    uses_pub_macro = r"\newcommand{\resumePubItem}" in template_text
 
     # Header
     contact_parts = list(bank.header.contact_items)
@@ -1121,6 +1269,7 @@ def render_resume_tex(bank: ResumeBank, selection: ResolvedSelection) -> str:
     exp_map = bank.experience_by_id()
     edu_map = bank.education_by_id()
     proj_map = bank.project_by_id()
+    pub_map = bank.publication_by_id()
     skill_map = bank.skill_by_id()
 
     section_blocks: list[str] = []
@@ -1222,6 +1371,32 @@ def render_resume_tex(bank: ResumeBank, selection: ResolvedSelection) -> str:
                 lines.append(r"\end{itemize}")
             section_blocks.append("\n".join(lines))
 
+        elif sec == "publications":
+            selected_pubs = [pub_map[pid] for pid in selection.publication_ids if pid in pub_map]
+            if not selected_pubs:
+                continue
+            lines = [rf"\header{{{title}}}"]
+            for idx, entry in enumerate(selected_pubs):
+                if idx > 0:
+                    lines.append(r"\vspace{1.0mm}")
+                title_tex = (
+                    rf"\href{{{entry.url}}}{{\textbf{{{entry.title}}}}}"
+                    if entry.url
+                    else rf"\textbf{{{entry.title}}}"
+                )
+                venue_tex = f"{entry.venue} ({entry.format})" if entry.format else entry.venue
+                if uses_pub_macro:
+                    lines.append(
+                        rf"\resumePubItem{{{title_tex}}}{{{entry.authors}}}{{{venue_tex}}}{{{entry.notes}}}"
+                    )
+                else:
+                    lines.append(rf"{title_tex}\\")
+                    lines.append(rf"{entry.authors} \hfill \textit{{{venue_tex}}}\\")
+                    if entry.notes:
+                        lines.append(rf"{entry.notes}\\")
+            lines.append(r"\vspace{1.5mm}")
+            section_blocks.append("\n".join(lines))
+
     sections_tex = "\n\n".join(section_blocks)
     rendered = template_text.replace("%%HEADER%%", header_tex).replace("%%SECTIONS%%", sections_tex)
     return rendered
@@ -1275,6 +1450,20 @@ def bank_to_plain_text(bank: ResumeBank) -> str:
             parts.append(f"{clean_latex_inline(proj.name)}{url_hint}")
             for b in proj.bullets:
                 parts.append(f"- {clean_latex_inline(b.text)}")
+
+    if bank.publications:
+        parts.append("\n=== Publications ===")
+        for pub in bank.publications:
+            url_hint = f" ({pub.url})" if pub.url else ""
+            fmt_hint = f" [{clean_latex_inline(pub.format)}]" if pub.format else ""
+            pub_line = (
+                f"{clean_latex_inline(pub.title)}{url_hint} | "
+                f"{clean_latex_inline(pub.authors)} | "
+                f"{clean_latex_inline(pub.venue)}{fmt_hint}"
+            )
+            if pub.notes:
+                pub_line += f" | {clean_latex_inline(pub.notes)}"
+            parts.append(pub_line)
 
     return "\n".join(parts).strip()
 
@@ -1400,6 +1589,7 @@ def build_all_selection(bank: ResumeBank) -> ResolvedSelection:
         experience_ids=[e.id for e in bank.experiences],
         education_ids=[e.id for e in bank.educations],
         project_ids=[p.id for p in bank.projects],
+        publication_ids=[p.id for p in bank.publications],
         selected_bullets=selected_bullets,
         selected_coursework=selected_coursework,
         selected_skills_by_cat=selected_skills_by_cat,
@@ -1508,6 +1698,8 @@ def _normalize_bank_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
         "section_titles": payload.get("section_titles"),
         "selection_limits": payload.get("selection_limits"),
     }
+    if "pinned_sections" in payload and payload.get("pinned_sections") is not None:
+        out["pinned_sections"] = _clean_opt_str_list(payload.get("pinned_sections"))
     return out
 
 
@@ -1637,6 +1829,31 @@ def _normalize_project_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _normalize_publications_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    raw_pubs = payload.get("publications")
+    if not isinstance(raw_pubs, list):
+        return {"publications": raw_pubs}
+    pubs_out: list[Any] = []
+    for item in raw_pubs:
+        if not isinstance(item, Mapping):
+            pubs_out.append(item)
+            continue
+        pubs_out.append(
+            {
+                "id": item.get("id"),
+                "title": item.get("title"),
+                "authors": item.get("authors"),
+                "venue": item.get("venue"),
+                "url": item.get("url", "") or "",
+                "format": item.get("format", "") or "",
+                "notes": item.get("notes", "") or "",
+                "tags": _clean_opt_str_list(item.get("tags")),
+                "pinned": item.get("pinned", False),
+            }
+        )
+    return {"publications": pubs_out}
+
+
 def sanitize_project_stem(raw_name: str) -> str:
     """Validates and converts a project ID/name into a safe YAML filename stem."""
     if not isinstance(raw_name, str) or not raw_name.strip():
@@ -1744,12 +1961,14 @@ def serialize_bank_to_dict(bank: ResumeBank) -> dict[str, Any]:
                 "links": [{"label": ln.label, "url": ln.url} for ln in bank.header.links],
             },
             "section_order": list(bank.section_order),
+            "pinned_sections": list(bank.pinned_sections),
             "section_titles": dict(bank.section_titles),
             "selection_limits": {
                 "max_experience_entries": bank.selection_limits.max_experience_entries,
                 "max_bullets_per_experience": bank.selection_limits.max_bullets_per_experience,
                 "max_projects": bank.selection_limits.max_projects,
                 "max_bullets_per_project": bank.selection_limits.max_bullets_per_project,
+                "max_publications": bank.selection_limits.max_publications,
                 "max_skills_per_category": bank.selection_limits.max_skills_per_category,
                 "min_page_fill_ratio": bank.selection_limits.min_page_fill_ratio,
             },
@@ -1841,6 +2060,20 @@ def serialize_bank_to_dict(bank: ResumeBank) -> dict[str, Any]:
             }
             for p in bank.projects
         ],
+        "publications": [
+            {
+                "id": p.id,
+                "title": p.title,
+                "authors": p.authors,
+                "venue": p.venue,
+                "url": p.url,
+                "format": p.format,
+                "notes": p.notes,
+                "tags": list(p.tags),
+                "pinned": p.pinned,
+            }
+            for p in bank.publications
+        ],
         "template": {
             "is_custom": is_custom_template,
             "content": template_content,
@@ -1873,6 +2106,13 @@ def save_skills_yaml(bank_dir: Path, payload: Mapping[str, Any]) -> ResumeBank:
     yaml_text = _dump_yaml_str(_normalize_skills_payload(payload))
     _stage_and_validate_bank(bank_dir, overrides={"skills.yaml": yaml_text})
     _atomic_write_text(Path(bank_dir) / "skills.yaml", yaml_text)
+    return load_resume_bank(bank_dir, validate_latex=True)
+
+
+def save_publications_yaml(bank_dir: Path, payload: Mapping[str, Any]) -> ResumeBank:
+    yaml_text = _dump_yaml_str(_normalize_publications_payload(payload))
+    _stage_and_validate_bank(bank_dir, overrides={"publications.yaml": yaml_text})
+    _atomic_write_text(Path(bank_dir) / "publications.yaml", yaml_text)
     return load_resume_bank(bank_dir, validate_latex=True)
 
 
@@ -1951,6 +2191,7 @@ def preview_staged_bank(
     experience_payload: Optional[Sequence[Mapping[str, Any]]] = None,
     education_payload: Optional[Sequence[Mapping[str, Any]]] = None,
     skills_payload: Optional[Mapping[str, Any]] = None,
+    publications_payload: Optional[Sequence[Mapping[str, Any]]] = None,
     project_payload: Optional[Mapping[str, Any]] = None,
     project_target_id: Optional[str] = None,
     template_tex: Optional[str] = None,
@@ -1992,6 +2233,11 @@ def preview_staged_bank(
         if skills_payload is not None:
             (stage_dir / "skills.yaml").write_text(
                 _dump_yaml_str(_normalize_skills_payload(skills_payload)),
+                encoding="utf-8",
+            )
+        if publications_payload is not None:
+            (stage_dir / "publications.yaml").write_text(
+                _dump_yaml_str(_normalize_publications_payload({"publications": list(publications_payload)})),
                 encoding="utf-8",
             )
         if project_payload is not None:

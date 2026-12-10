@@ -104,11 +104,13 @@ def _parse_job_headers(raw_text: str) -> dict[str, Any]:
 def _build_resume_catalog(bank: resume_bank.ResumeBank) -> dict[str, Any]:
     """Builds the compact JSON-serializable resume bank catalog."""
     return {
+        "pinned_sections": list(bank.pinned_sections),
         "selection_limits": {
             "max_experience_entries": bank.selection_limits.max_experience_entries,
             "max_bullets_per_experience": bank.selection_limits.max_bullets_per_experience,
             "max_projects": bank.selection_limits.max_projects,
             "max_bullets_per_project": bank.selection_limits.max_bullets_per_project,
+            "max_publications": bank.selection_limits.max_publications,
             "max_skills_per_category": bank.selection_limits.max_skills_per_category,
         },
         "experiences": [
@@ -164,6 +166,19 @@ def _build_resume_catalog(bank: resume_bank.ResumeBank) -> dict[str, Any]:
                 ],
             }
             for p in bank.projects
+        ],
+        "publications": [
+            {
+                "id": p.id,
+                "title": resume_bank.clean_latex_inline(p.title),
+                "authors": resume_bank.clean_latex_inline(p.authors),
+                "venue": resume_bank.clean_latex_inline(p.venue),
+                "format": resume_bank.clean_latex_inline(p.format),
+                "notes": resume_bank.clean_latex_inline(p.notes),
+                "tags": list(p.tags),
+                "pinned": p.pinned,
+            }
+            for p in bank.publications
         ],
         "skills": [
             {
@@ -227,10 +242,12 @@ def build_selection_prompt(
         '  "experience_ids": [str],\n'
         '  "education_ids": [str],\n'
         '  "project_ids": [str],\n'
+        '  "selected_publication_ids": [str],\n'
         '  "bullet_ids": [str],\n'
         '  "coursework_ids": [str],\n'
         '  "skill_ids": [str]\n'
         "}\n"
+        "Sections in pinned_sections must include >= 1 item when available; unpinned sections may return [] if none fit. "
         'Order each ID list from highest priority to lowest priority. Use "NoID" for job_id if absent.'
     )
 
@@ -270,11 +287,13 @@ def build_batch_selection_prompt(
         '    "experience_ids": [str],\n'
         '    "education_ids": [str],\n'
         '    "project_ids": [str],\n'
+        '    "selected_publication_ids": [str],\n'
         '    "bullet_ids": [str],\n'
         '    "coursework_ids": [str],\n'
         '    "skill_ids": [str]\n'
         "  }\n"
         "]\n"
+        "Sections in pinned_sections must include >= 1 item when available; unpinned sections may return [] if none fit. "
         'Order each ID list from highest priority to lowest priority. Use "NoID" for job_id if absent.'
     )
 
@@ -323,10 +342,18 @@ def _has_usable_selection_ids(bank: resume_bank.ResumeBank, raw_selection: dict[
     valid_ids = (
         set(bank.experience_by_id())
         | set(bank.project_by_id())
+        | set(bank.publication_by_id())
         | set(bank.skill_by_id())
         | {b.id for e in (*bank.experiences, *bank.projects) for b in e.bullets}
     )
-    for key in ("experience_ids", "project_ids", "bullet_ids", "skill_ids"):
+    for key in (
+        "experience_ids",
+        "project_ids",
+        "selected_publication_ids",
+        "publication_ids",
+        "bullet_ids",
+        "skill_ids",
+    ):
         raw_list = raw_selection.get(key)
         if isinstance(raw_list, list):
             for item in raw_list:
@@ -465,12 +492,30 @@ def fit_and_compile_selection(
                 if not res.ok:
                     return tex, res, sel
 
-        # 1d. Drop lowest-priority non-pinned project
+        # 1d. Drop lowest-priority non-pinned project (keep >= 1 if section is pinned)
+        proj_sec_pinned = "projects" in bank.pinned_sections
         for pid in sel.optional_project_priority:
             if res.pages <= 1:
                 break
+            if proj_sec_pinned and len(sel.project_ids) <= 1:
+                break
             if pid in sel.project_ids:
                 sel.project_ids.remove(pid)
+                cand_tex = resume_bank.render_resume_tex(bank, sel)
+                cand_res = compile_fn(cand_tex)
+                tex, res = cand_tex, cand_res
+                if not res.ok:
+                    return tex, res, sel
+
+        # 1e. Drop lowest-priority non-pinned publication (keep >= 1 if section is pinned)
+        pub_sec_pinned = "publications" in bank.pinned_sections
+        for pid in sel.optional_publication_priority:
+            if res.pages <= 1:
+                break
+            if pub_sec_pinned and len(sel.publication_ids) <= 1:
+                break
+            if pid in sel.publication_ids:
+                sel.publication_ids.remove(pid)
                 cand_tex = resume_bank.render_resume_tex(bank, sel)
                 cand_res = compile_fn(cand_tex)
                 tex, res = cand_tex, cand_res
