@@ -75,6 +75,147 @@
   gap: 10px;
 }
 
+.ops-task-split {
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+}
+
+@media (max-width: 780px) {
+  .ops-task-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ops-log-sidebar {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-alt);
+  min-height: 150px;
+  max-height: 260px;
+  overflow: hidden;
+}
+
+.ops-log-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
+.ops-log-history-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.ops-log-empty {
+  padding: 14px 10px;
+  font-size: 12px;
+  text-align: center;
+}
+
+.ops-log-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.12s ease;
+}
+
+.ops-log-item:last-child {
+  border-bottom: none;
+}
+
+.ops-log-item:hover {
+  background: var(--surface-nested);
+}
+
+.ops-log-item.active {
+  background: var(--surface-nested);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.ops-log-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ops-log-item-label-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ops-log-item-label {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ops-log-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 8px;
+  background: var(--text-muted);
+}
+
+.ops-log-dot.running {
+  background: var(--accent);
+}
+
+.ops-log-dot.completed {
+  background: #16a34a;
+}
+
+.ops-log-dot.failed {
+  background: #dc2626;
+}
+
+.ops-log-dot.cancelled {
+  background: #d97706;
+}
+
+.ops-log-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.ops-log-terminal-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
 .ops-task-meta-row {
   display: flex;
   align-items: center;
@@ -93,11 +234,30 @@
   color: var(--text);
   font-size: 12px;
   line-height: 1.45;
-  max-height: 220px;
-  min-height: 76px;
+  height: 220px;
+  min-height: 120px;
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* Button loading spinner */
+.btn-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -2px;
+  animation: ops-btn-spin 0.65s linear infinite;
+}
+
+@keyframes ops-btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* Operations Action Subsections */

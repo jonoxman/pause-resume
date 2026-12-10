@@ -15,6 +15,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 import uuid
 
 from resume_agent.core import ops_utils
+from resume_agent.ops.session_logs import SessionLogStore
 
 
 class TaskAlreadyRunningError(RuntimeError):
@@ -136,14 +137,17 @@ class TaskRunner:
         max_lines: int = 500,
         popen_fn: Callable[..., Any] = subprocess.Popen,
         default_lock_path: Optional[Path | str] = None,
+        session_logs: Optional[SessionLogStore] = None,
     ) -> None:
         if isinstance(max_lines, bool) or int(max_lines) < 1:
             raise ValueError(f"max_lines must be >= 1, got {max_lines!r}.")
         self._max_lines = int(max_lines)
         self._popen_fn = popen_fn
         self._default_lock_path = Path(default_lock_path) if default_lock_path is not None else None
+        self._session_logs = session_logs
         self._lock = threading.Lock()
         self._task_id: Optional[str] = None
+        self._log_id: Optional[str] = None
         self._name: Optional[str] = None
         self._status: str = "idle"
         self._started_at: Optional[str] = None
@@ -160,7 +164,7 @@ class TaskRunner:
 
     def get_status(self) -> dict[str, Any]:
         with self._lock:
-            return {
+            payload: dict[str, Any] = {
                 "running": self._status == "running",
                 "task_id": self._task_id,
                 "name": self._name,
@@ -169,6 +173,9 @@ class TaskRunner:
                 "exit_code": self._exit_code,
                 "lines": list(self._lines),
             }
+            if self._session_logs is not None:
+                payload["log_id"] = self._log_id
+            return payload
 
     def start(
         self,
@@ -178,6 +185,9 @@ class TaskRunner:
         cwd: Optional[Path | str] = None,
         env: Optional[Mapping[str, str]] = None,
         lock_path: Optional[Path | str] = None,
+        label: Optional[str] = None,
+        method: str = "POST",
+        path: str = "",
     ) -> str:
         argv = [str(part) for part in cmd]
         if not argv:
@@ -228,6 +238,17 @@ class TaskRunner:
             self._current_lock_path = (
                 Path(lock_path) if lock_path is not None else self._default_lock_path
             )
+            self._log_id = (
+                self._session_logs.create_entry(
+                    name=str(name),
+                    label=str(label or name),
+                    method=method,
+                    path=path,
+                    status="running",
+                )
+                if self._session_logs is not None
+                else None
+            )
 
             reader = threading.Thread(
                 target=self._read_output,
@@ -254,10 +275,25 @@ class TaskRunner:
                     with self._lock:
                         if self._task_id == task_id:
                             self._lines.append(line)
+                            log_id = self._log_id
+                            session_logs = self._session_logs
+                        else:
+                            log_id = None
+                            session_logs = None
+                    if session_logs is not None and log_id is not None:
+                        session_logs.append_line(log_id, line)
         except Exception as exc:
+            err_line = f"[task_runner] output stream error: {exc}"
             with self._lock:
                 if self._task_id == task_id:
-                    self._lines.append(f"[task_runner] output stream error: {exc}")
+                    self._lines.append(err_line)
+                    log_id = self._log_id
+                    session_logs = self._session_logs
+                else:
+                    log_id = None
+                    session_logs = None
+            if session_logs is not None and log_id is not None:
+                session_logs.append_line(log_id, err_line)
         finally:
             if stream is not None:
                 close_fn = getattr(stream, "close", None)
@@ -298,6 +334,12 @@ class TaskRunner:
             else:
                 self._status = "failed"
             self._proc = None
+            final_status = self._status
+            log_id = self._log_id
+            session_logs = self._session_logs
+
+        if session_logs is not None and log_id is not None:
+            session_logs.finish_entry(log_id, final_status, exit_code=rc)
 
         try:
             from resume_agent.ops import quota_tracker
@@ -341,6 +383,21 @@ class TaskRunner:
                         if isinstance(polled, int) and not isinstance(polled, bool):
                             self._exit_code = polled
                 self._proc = None
+                log_id = self._log_id
+                exit_code = self._exit_code
+                session_logs = self._session_logs
+            else:
+                log_id = None
+                exit_code = None
+                session_logs = None
+
+        if session_logs is not None and log_id is not None:
+            session_logs.finish_entry(
+                log_id,
+                "cancelled",
+                exit_code=exit_code,
+                summary_lines=["[task_runner] Task cancelled by user."],
+            )
 
         return True
 

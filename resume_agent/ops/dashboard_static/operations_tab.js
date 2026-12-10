@@ -3,13 +3,18 @@
 
   const state = {
     pollTimer: null,
+    historyTimer: null,
     pollInFlight: false,
     wasRunning: false,
     lastTaskId: null,
     currentTaskId: null,
+    currentLogId: null,
     currentLineCount: 0,
     clearedTaskId: null,
     clearedLineCount: 0,
+    selectedLogId: null,
+    userSelectedLog: false,
+    historyLogs: [],
     backups: [],
     healthChecks: null,
   };
@@ -38,6 +43,27 @@
   function showToast(msg, kind) {
     if (typeof pr().showToast === "function") {
       pr().showToast(msg, kind);
+    }
+  }
+
+  async function withButtonSpinner(btn, fn) {
+    if (typeof pr().withButtonSpinner === "function") {
+      return pr().withButtonSpinner(btn, fn);
+    }
+    if (!btn) {
+      return fn();
+    }
+    const prevDisabled = Boolean(btn.disabled);
+    btn.disabled = true;
+    const spinner = document.createElement("span");
+    spinner.className = "btn-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    btn.insertBefore(spinner, btn.firstChild);
+    try {
+      return await fn();
+    } finally {
+      spinner.remove();
+      btn.disabled = prevDisabled;
     }
   }
 
@@ -84,43 +110,47 @@
     }
   }
 
-  function renderTaskState(task) {
+  function renderLogTerminal({
+    id,
+    name,
+    status,
+    running,
+    startedAt,
+    finishedAt,
+    exitCode,
+    lines,
+    emptyMessage,
+  }) {
     const badge = el("ops-task-status-badge");
     const nameEl = el("ops-task-name");
     const metaEl = el("ops-task-meta");
     const logsEl = el("ops-task-logs");
-    const stopBtn = el("ops-task-stop-btn");
-    if (!badge || !nameEl || !metaEl || !logsEl || !stopBtn) return;
-
-    const status = String(task?.status || (task?.running ? "running" : "idle"));
-    const running = Boolean(task?.running || status === "running");
+    if (!badge || !nameEl || !metaEl || !logsEl) return;
 
     badge.className = taskStatusBadgeClass(status);
     badge.textContent = status;
-
-    nameEl.textContent = task?.name || (running ? "Running task..." : "No active task");
+    nameEl.textContent = name || (running ? "Running task..." : "No active task");
 
     const metaParts = [];
-    if (task?.task_id) metaParts.push(`ID: ${task.task_id}`);
-    if (task?.started_at) metaParts.push(`Started: ${formatTimestamp(task.started_at)}`);
-    if (task?.exit_code !== null && task?.exit_code !== undefined) {
-      metaParts.push(`Exit: ${task.exit_code}`);
+    if (id) metaParts.push(`ID: ${id}`);
+    if (startedAt) metaParts.push(`Started: ${formatTimestamp(startedAt)}`);
+    if (finishedAt && !running) metaParts.push(`Finished: ${formatTimestamp(finishedAt)}`);
+    if (exitCode !== null && exitCode !== undefined) {
+      metaParts.push(`Exit: ${exitCode}`);
     }
     metaEl.textContent = metaParts.join(" | ");
 
-    stopBtn.disabled = !running;
-
-    const taskId = task?.task_id || null;
-    const lines = Array.isArray(task?.lines) ? task.lines : [];
-    if (taskId !== state.clearedTaskId) {
-      state.clearedTaskId = taskId;
+    const safeLines = Array.isArray(lines) ? lines : [];
+    const viewKey = id || null;
+    if (viewKey !== state.clearedTaskId) {
+      state.clearedTaskId = viewKey;
       state.clearedLineCount = 0;
     }
-    state.currentTaskId = taskId;
-    state.currentLineCount = lines.length;
+    state.currentTaskId = viewKey;
+    state.currentLineCount = safeLines.length;
 
     const visibleLines =
-      state.clearedLineCount > 0 ? lines.slice(state.clearedLineCount) : lines;
+      state.clearedLineCount > 0 ? safeLines.slice(state.clearedLineCount) : safeLines;
 
     const wasNearBottom =
       logsEl.scrollHeight - logsEl.scrollTop - logsEl.clientHeight < 28;
@@ -131,14 +161,174 @@
         state.clearedLineCount > 0
           ? "Logs cleared. Waiting for new output..."
           : "Waiting for output...";
-    } else if (state.clearedLineCount > 0 && lines.length > 0) {
+    } else if (state.clearedLineCount > 0 && safeLines.length > 0) {
       logsEl.textContent = "Logs cleared.";
     } else {
       logsEl.textContent =
-        "No active task. Start an operation below to stream live output.";
+        emptyMessage || "No active task. Start an operation below to stream live output.";
     }
     if (wasNearBottom || running) {
       logsEl.scrollTop = logsEl.scrollHeight;
+    }
+  }
+
+  function renderTaskState(task) {
+    const stopBtn = el("ops-task-stop-btn");
+    const status = String(task?.status || (task?.running ? "running" : "idle"));
+    const running = Boolean(task?.running || status === "running");
+    if (stopBtn) stopBtn.disabled = !running;
+    state.currentLogId = task?.log_id || null;
+
+    if (running && (!state.userSelectedLog || state.selectedLogId === task?.log_id)) {
+      state.selectedLogId = task?.log_id || state.selectedLogId;
+      renderLogTerminal({
+        id: task?.log_id || task?.task_id || null,
+        name: task?.name,
+        status,
+        running: true,
+        startedAt: task?.started_at,
+        finishedAt: null,
+        exitCode: task?.exit_code,
+        lines: task?.lines,
+      });
+      return;
+    }
+
+    if (!state.selectedLogId && !state.historyLogs.length) {
+      renderLogTerminal({
+        id: task?.log_id || task?.task_id || null,
+        name: task?.name,
+        status,
+        running,
+        startedAt: task?.started_at,
+        finishedAt: null,
+        exitCode: task?.exit_code,
+        lines: task?.lines,
+      });
+    }
+  }
+
+  function renderHistoryList() {
+    const listEl = el("ops-log-history-list");
+    const countEl = el("ops-log-history-count");
+    if (countEl) countEl.textContent = String(state.historyLogs.length);
+    if (!listEl) return;
+
+    listEl.innerHTML = "";
+    if (!state.historyLogs.length) {
+      const empty = document.createElement("div");
+      empty.className = "ops-log-empty muted";
+      empty.textContent = "No actions recorded yet.";
+      listEl.appendChild(empty);
+      return;
+    }
+
+    for (const entry of state.historyLogs) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isActive = entry.id === state.selectedLogId;
+      btn.className = `ops-log-item${isActive ? " active" : ""}`;
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", isActive ? "true" : "false");
+      btn.dataset.logId = entry.id;
+
+      const top = document.createElement("div");
+      top.className = "ops-log-item-top";
+
+      const labelWrap = document.createElement("span");
+      labelWrap.className = "ops-log-item-label-wrap";
+
+      const dot = document.createElement("span");
+      const st = String(entry.status || "completed").toLowerCase();
+      dot.className = `ops-log-dot ${st}`;
+      labelWrap.appendChild(dot);
+
+      const label = document.createElement("span");
+      label.className = "ops-log-item-label";
+      label.textContent = entry.label || entry.name || "Action";
+      labelWrap.appendChild(label);
+
+      const badge = document.createElement("span");
+      badge.className = taskStatusBadgeClass(st);
+      badge.textContent = st;
+
+      top.appendChild(labelWrap);
+      top.appendChild(badge);
+
+      const meta = document.createElement("div");
+      meta.className = "ops-log-item-meta mono";
+      const timeSpan = document.createElement("span");
+      timeSpan.textContent = formatTimestamp(entry.started_at);
+      const countSpan = document.createElement("span");
+      countSpan.textContent = `${Number(entry.line_count ?? 0)}L`;
+      meta.appendChild(timeSpan);
+      meta.appendChild(countSpan);
+
+      btn.appendChild(top);
+      btn.appendChild(meta);
+      btn.addEventListener("click", () => {
+        selectHistoryLog(entry.id, true);
+      });
+      listEl.appendChild(btn);
+    }
+  }
+
+  async function selectHistoryLog(logId, fromUser) {
+    if (!logId) return;
+    state.selectedLogId = logId;
+    if (fromUser) {
+      state.userSelectedLog = true;
+    }
+    renderHistoryList();
+    try {
+      const entry = await apiFetch(`/api/ops/tasks/history/${encodeURIComponent(logId)}`);
+      if (state.selectedLogId !== logId) return;
+      const st = String(entry?.status || "completed").toLowerCase();
+      renderLogTerminal({
+        id: entry?.id,
+        name: entry?.label || entry?.name,
+        status: st,
+        running: st === "running",
+        startedAt: entry?.started_at,
+        finishedAt: entry?.finished_at,
+        exitCode: entry?.exit_code,
+        lines: entry?.lines,
+        emptyMessage: "No output lines recorded for this action.",
+      });
+    } catch (_) {
+      // Ignore transient fetch errors when selecting an entry
+    }
+  }
+
+  async function loadTaskHistory() {
+    try {
+      const data = await apiFetch("/api/ops/tasks/history");
+      const logs = Array.isArray(data?.logs) ? data.logs : [];
+      state.historyLogs = logs;
+
+      const hasSelected = logs.some((item) => item.id === state.selectedLogId);
+      if (!hasSelected) {
+        state.userSelectedLog = false;
+        state.selectedLogId = null;
+      }
+
+      if (!state.userSelectedLog && logs.length) {
+        const runningEntry = logs.find((item) => item.status === "running");
+        const targetId = runningEntry ? runningEntry.id : logs[0].id;
+        if (targetId && targetId !== state.selectedLogId) {
+          state.selectedLogId = targetId;
+        }
+      }
+
+      renderHistoryList();
+      if (
+        state.selectedLogId &&
+        !(state.wasRunning && state.selectedLogId === state.currentLogId)
+      ) {
+        await selectHistoryLog(state.selectedLogId, false);
+      }
+    } catch (_) {
+      // Ignore history polling errors
     }
   }
 
@@ -156,13 +346,24 @@
     }, 1200);
   }
 
+  function scheduleHistoryRefresh() {
+    if (state.historyTimer !== null) {
+      window.clearTimeout(state.historyTimer);
+      state.historyTimer = null;
+    }
+    if (!el("tab-operations")?.classList.contains("active")) return;
+    state.historyTimer = window.setTimeout(async () => {
+      await loadTaskHistory();
+      scheduleHistoryRefresh();
+    }, 5000);
+  }
+
   async function refreshAfterTaskCompletion() {
-    const calls = [];
+    const calls = [loadTaskHistory(), loadBackups()];
     if (typeof pr().loadSummary === "function") calls.push(pr().loadSummary());
     if (typeof pr().loadJobs === "function") calls.push(pr().loadJobs());
     if (typeof pr().loadBoards === "function") calls.push(pr().loadBoards());
     if (typeof pr().loadAnalytics === "function") calls.push(pr().loadAnalytics());
-    calls.push(loadBackups());
     await Promise.allSettled(calls);
   }
 
@@ -176,6 +377,7 @@
       if (running) {
         state.wasRunning = true;
         state.lastTaskId = task?.task_id || state.lastTaskId;
+        await loadTaskHistory();
         scheduleNextPoll();
       } else {
         stopPolling();
@@ -186,6 +388,8 @@
           const kind = st === "completed" ? "success" : st === "failed" ? "error" : "info";
           showToast(`${label} ${st}.`, kind);
           await refreshAfterTaskCompletion();
+        } else {
+          await loadTaskHistory();
         }
       }
     } catch (_) {
@@ -200,11 +404,13 @@
     setActionStatus(msg);
     if (res?.task_id) {
       state.wasRunning = true;
+      state.userSelectedLog = false;
       state.lastTaskId = res.task_id;
       showToast(msg, "success");
       await pollCurrentTask();
     } else {
       showToast(msg, "success");
+      await loadTaskHistory();
     }
   }
 
@@ -344,30 +550,30 @@
     );
     if (!confirmed) return;
 
-    if (btn) btn.disabled = true;
-    try {
-      const res = await apiFetch("/api/ops/backups/restore", {
-        method: "POST",
-        body: JSON.stringify({ filename }),
-      });
-      const safety = res?.safety_backup ? ` (safety backup: ${res.safety_backup})` : "";
-      const msg = `Restored ${res?.restored || filename}${safety}.`;
-      const statusEl = el("backup-status-msg");
-      if (statusEl) statusEl.textContent = msg;
-      showToast(msg, "success");
+    await withButtonSpinner(btn, async () => {
+      try {
+        const res = await apiFetch("/api/ops/backups/restore", {
+          method: "POST",
+          body: JSON.stringify({ filename }),
+        });
+        const safety = res?.safety_backup ? ` (safety backup: ${res.safety_backup})` : "";
+        const msg = `Restored ${res?.restored || filename}${safety}.`;
+        const statusEl = el("backup-status-msg");
+        if (statusEl) statusEl.textContent = msg;
+        showToast(msg, "success");
 
-      const refreshes = [loadBackups()];
-      if (typeof pr().loadSummary === "function") refreshes.push(pr().loadSummary());
-      if (typeof pr().loadJobs === "function") refreshes.push(pr().loadJobs());
-      if (typeof pr().loadBoards === "function") refreshes.push(pr().loadBoards());
-      if (typeof pr().loadVault === "function") refreshes.push(pr().loadVault());
-      if (typeof pr().loadAnalytics === "function") refreshes.push(pr().loadAnalytics());
-      await Promise.allSettled(refreshes);
-    } catch (err) {
-      showToast(`Restore failed: ${err.message}`, "error");
-    } finally {
-      if (btn) btn.disabled = false;
-    }
+        const refreshes = [loadBackups(), loadTaskHistory()];
+        if (typeof pr().loadSummary === "function") refreshes.push(pr().loadSummary());
+        if (typeof pr().loadJobs === "function") refreshes.push(pr().loadJobs());
+        if (typeof pr().loadBoards === "function") refreshes.push(pr().loadBoards());
+        if (typeof pr().loadVault === "function") refreshes.push(pr().loadVault());
+        if (typeof pr().loadAnalytics === "function") refreshes.push(pr().loadAnalytics());
+        await Promise.allSettled(refreshes);
+      } catch (err) {
+        showToast(`Restore failed: ${err.message}`, "error");
+        await loadTaskHistory();
+      }
+    });
   }
 
   async function deleteBackup(filename, btn) {
@@ -377,21 +583,21 @@
     );
     if (!confirmed) return;
 
-    if (btn) btn.disabled = true;
-    try {
-      await apiFetch(`/api/ops/backups/${encodeURIComponent(filename)}`, {
-        method: "DELETE",
-      });
-      const msg = `Deleted backup ${filename}.`;
-      const statusEl = el("backup-status-msg");
-      if (statusEl) statusEl.textContent = msg;
-      showToast(msg, "success");
-      await loadBackups();
-    } catch (err) {
-      showToast(`Delete backup failed: ${err.message}`, "error");
-    } finally {
-      if (btn) btn.disabled = false;
-    }
+    await withButtonSpinner(btn, async () => {
+      try {
+        await apiFetch(`/api/ops/backups/${encodeURIComponent(filename)}`, {
+          method: "DELETE",
+        });
+        const msg = `Deleted backup ${filename}.`;
+        const statusEl = el("backup-status-msg");
+        if (statusEl) statusEl.textContent = msg;
+        showToast(msg, "success");
+        await Promise.allSettled([loadBackups(), loadTaskHistory()]);
+      } catch (err) {
+        showToast(`Delete backup failed: ${err.message}`, "error");
+        await loadTaskHistory();
+      }
+    });
   }
 
   function bindDangerZone() {
@@ -402,7 +608,7 @@
       "reset-answer-pool-btn",
     ];
 
-    async function runDangerZoneReset(opts) {
+    async function runDangerZoneReset(opts, triggerBtn) {
       if (!window.confirm(opts.confirmText)) return;
       const buttons = dangerResetIds.map((id) => el(id)).filter(Boolean);
       buttons.forEach((b) => {
@@ -412,42 +618,45 @@
       if (statusEl) {
         statusEl.textContent = opts.pendingText;
       }
-      try {
-        const res = await apiFetch(opts.endpoint, {
-          method: "POST",
-          body: JSON.stringify({ confirm: true }),
-        });
-        const msg = opts.formatResult(res);
-        const errList = Array.isArray(res?.errors) ? res.errors : [];
-        if (statusEl) {
-          statusEl.textContent = errList.length ? `${msg} Errors: ${errList.join("; ")}` : msg;
+      await withButtonSpinner(triggerBtn, async () => {
+        try {
+          const res = await apiFetch(opts.endpoint, {
+            method: "POST",
+            body: JSON.stringify({ confirm: true }),
+          });
+          const msg = opts.formatResult(res);
+          const errList = Array.isArray(res?.errors) ? res.errors : [];
+          if (statusEl) {
+            statusEl.textContent = errList.length ? `${msg} Errors: ${errList.join("; ")}` : msg;
+          }
+          showToast(msg, errList.length ? "error" : "success");
+          if (opts.clearSelection && typeof pr().clearJobSelection === "function") {
+            pr().clearJobSelection();
+          }
+          const refreshes = [loadBackups(), loadTaskHistory()];
+          if (typeof pr().loadSummary === "function") refreshes.push(pr().loadSummary());
+          if (typeof pr().loadJobs === "function") refreshes.push(pr().loadJobs());
+          if (typeof pr().loadBoards === "function") refreshes.push(pr().loadBoards());
+          if (typeof pr().loadVault === "function") refreshes.push(pr().loadVault());
+          if (typeof pr().loadAnalytics === "function") refreshes.push(pr().loadAnalytics());
+          if (opts.refreshMeta) {
+            if (typeof pr().loadFiltersMeta === "function") refreshes.push(pr().loadFiltersMeta());
+            if (typeof pr().loadHome === "function") refreshes.push(pr().loadHome());
+          }
+          await Promise.allSettled(refreshes);
+        } catch (err) {
+          const errMsg = `${opts.label} failed: ${err.message}`;
+          if (statusEl) {
+            statusEl.textContent = errMsg;
+          }
+          showToast(errMsg, "error");
+          await loadTaskHistory();
+        } finally {
+          buttons.forEach((b) => {
+            b.disabled = false;
+          });
         }
-        showToast(msg, errList.length ? "error" : "success");
-        if (opts.clearSelection && typeof pr().clearJobSelection === "function") {
-          pr().clearJobSelection();
-        }
-        const refreshes = [loadBackups()];
-        if (typeof pr().loadSummary === "function") refreshes.push(pr().loadSummary());
-        if (typeof pr().loadJobs === "function") refreshes.push(pr().loadJobs());
-        if (typeof pr().loadBoards === "function") refreshes.push(pr().loadBoards());
-        if (typeof pr().loadVault === "function") refreshes.push(pr().loadVault());
-        if (typeof pr().loadAnalytics === "function") refreshes.push(pr().loadAnalytics());
-        if (opts.refreshMeta) {
-          if (typeof pr().loadFiltersMeta === "function") refreshes.push(pr().loadFiltersMeta());
-          if (typeof pr().loadHome === "function") refreshes.push(pr().loadHome());
-        }
-        await Promise.allSettled(refreshes);
-      } catch (err) {
-        const errMsg = `${opts.label} failed: ${err.message}`;
-        if (statusEl) {
-          statusEl.textContent = errMsg;
-        }
-        showToast(errMsg, "error");
-      } finally {
-        buttons.forEach((b) => {
-          b.disabled = false;
-        });
-      }
+      });
     }
 
     const dangerConfigs = [
@@ -511,7 +720,7 @@
     for (const cfg of dangerConfigs) {
       const btn = el(cfg.id);
       if (btn) {
-        btn.addEventListener("click", () => runDangerZoneReset(cfg));
+        btn.addEventListener("click", () => runDangerZoneReset(cfg, btn));
       }
     }
   }
@@ -519,60 +728,57 @@
   function bindOperationsEvents() {
     const runDailyBtn = el("run-daily-btn");
     if (runDailyBtn) {
-      runDailyBtn.addEventListener("click", async () => {
-        runDailyBtn.disabled = true;
-        try {
-          const res = await apiFetch("/api/ops/run-pipeline", {
-            method: "POST",
-            body: JSON.stringify({ dry_run: isDryRun() }),
-          });
-          await handleTaskLaunchResponse(res, "Daily pipeline");
-        } catch (err) {
-          showToast(`Run pipeline failed: ${err.message}`, "error");
-        } finally {
-          runDailyBtn.disabled = false;
-        }
-      });
+      runDailyBtn.addEventListener("click", () =>
+        withButtonSpinner(runDailyBtn, async () => {
+          try {
+            const res = await apiFetch("/api/ops/run-pipeline", {
+              method: "POST",
+              body: JSON.stringify({ dry_run: isDryRun() }),
+            });
+            await handleTaskLaunchResponse(res, "Daily pipeline");
+          } catch (err) {
+            showToast(`Run pipeline failed: ${err.message}`, "error");
+          }
+        })
+      );
     }
 
     const discoverBtn = el("ops-discover-btn");
     if (discoverBtn) {
-      discoverBtn.addEventListener("click", async () => {
-        const sourceMode = el("ops-discover-source")?.value || "all";
-        discoverBtn.disabled = true;
-        try {
-          const res = await apiFetch("/api/ops/discover", {
-            method: "POST",
-            body: JSON.stringify({
-              source_mode: sourceMode,
-              dry_run: isDryRun(),
-            }),
-          });
-          await handleTaskLaunchResponse(res, `Discovery (${sourceMode})`);
-        } catch (err) {
-          showToast(`Discovery failed: ${err.message}`, "error");
-        } finally {
-          discoverBtn.disabled = false;
-        }
-      });
+      discoverBtn.addEventListener("click", () =>
+        withButtonSpinner(discoverBtn, async () => {
+          const sourceMode = el("ops-discover-source")?.value || "all";
+          try {
+            const res = await apiFetch("/api/ops/discover", {
+              method: "POST",
+              body: JSON.stringify({
+                source_mode: sourceMode,
+                dry_run: isDryRun(),
+              }),
+            });
+            await handleTaskLaunchResponse(res, `Discovery (${sourceMode})`);
+          } catch (err) {
+            showToast(`Discovery failed: ${err.message}`, "error");
+          }
+        })
+      );
     }
 
     async function launchBatchTailor(maxJobs, triggerBtn) {
-      if (triggerBtn) triggerBtn.disabled = true;
-      try {
-        const res = await apiFetch("/api/ops/run-agent", {
-          method: "POST",
-          body: JSON.stringify({
-            max_jobs: maxJobs,
-            dry_run: isDryRun(),
-          }),
-        });
-        await handleTaskLaunchResponse(res, `Batch tailor (${maxJobs})`);
-      } catch (err) {
-        showToast(`Batch tailoring failed: ${err.message}`, "error");
-      } finally {
-        if (triggerBtn) triggerBtn.disabled = false;
-      }
+      await withButtonSpinner(triggerBtn, async () => {
+        try {
+          const res = await apiFetch("/api/ops/run-agent", {
+            method: "POST",
+            body: JSON.stringify({
+              max_jobs: maxJobs,
+              dry_run: isDryRun(),
+            }),
+          });
+          await handleTaskLaunchResponse(res, `Batch tailor (${maxJobs})`);
+        } catch (err) {
+          showToast(`Batch tailoring failed: ${err.message}`, "error");
+        }
+      });
     }
 
     document.querySelectorAll("#ops-tailor-presets [data-tailor-max]").forEach((btn) => {
@@ -598,59 +804,57 @@
 
     const batchApplyBtn = el("ops-batch-apply-btn");
     if (batchApplyBtn) {
-      batchApplyBtn.addEventListener("click", async () => {
-        const limitVal = Number.parseInt(el("ops-batch-apply-limit")?.value || "5", 10);
-        const tabsVal = Number.parseInt(el("ops-batch-apply-tabs")?.value || "3", 10);
-        if (!Number.isFinite(limitVal) || limitVal < 1) {
-          showToast("Job limit must be at least 1.", "error");
-          return;
-        }
-        if (!Number.isFinite(tabsVal) || tabsVal < 1) {
-          showToast("Parallel tabs must be at least 1.", "error");
-          return;
-        }
-        batchApplyBtn.disabled = true;
-        try {
-          const res = await apiFetch("/api/ops/batch-apply", {
-            method: "POST",
-            body: JSON.stringify({
-              limit: limitVal,
-              parallel_tabs: tabsVal,
-              dry_run: isDryRun(),
-            }),
-          });
-          await handleTaskLaunchResponse(res, "Batch apply");
-        } catch (err) {
-          showToast(`Batch apply failed: ${err.message}`, "error");
-        } finally {
-          batchApplyBtn.disabled = false;
-        }
-      });
+      batchApplyBtn.addEventListener("click", () =>
+        withButtonSpinner(batchApplyBtn, async () => {
+          const limitVal = Number.parseInt(el("ops-batch-apply-limit")?.value || "5", 10);
+          const tabsVal = Number.parseInt(el("ops-batch-apply-tabs")?.value || "3", 10);
+          if (!Number.isFinite(limitVal) || limitVal < 1) {
+            showToast("Job limit must be at least 1.", "error");
+            return;
+          }
+          if (!Number.isFinite(tabsVal) || tabsVal < 1) {
+            showToast("Parallel tabs must be at least 1.", "error");
+            return;
+          }
+          try {
+            const res = await apiFetch("/api/ops/batch-apply", {
+              method: "POST",
+              body: JSON.stringify({
+                limit: limitVal,
+                parallel_tabs: tabsVal,
+                dry_run: isDryRun(),
+              }),
+            });
+            await handleTaskLaunchResponse(res, "Batch apply");
+          } catch (err) {
+            showToast(`Batch apply failed: ${err.message}`, "error");
+          }
+        })
+      );
     }
 
     async function launchMaintenance(taskName, btn) {
-      if (btn) btn.disabled = true;
-      try {
-        const res = await apiFetch("/api/ops/maintenance", {
-          method: "POST",
-          body: JSON.stringify({
-            task: taskName,
-            dry_run: isDryRun(),
-          }),
-        });
-        if (res && "task_id" in res) {
-          await handleTaskLaunchResponse(res, `Maintenance (${taskName})`);
-        } else {
-          const msg = `Maintenance complete: checked ${res?.links_checked ?? 0} links (${res?.links_closed ?? 0} closed), ghosted ${res?.ghosted_count ?? 0}.`;
-          setActionStatus(msg);
-          showToast(msg, "success");
-          await refreshAfterTaskCompletion();
+      await withButtonSpinner(btn, async () => {
+        try {
+          const res = await apiFetch("/api/ops/maintenance", {
+            method: "POST",
+            body: JSON.stringify({
+              task: taskName,
+              dry_run: isDryRun(),
+            }),
+          });
+          if (res && "task_id" in res) {
+            await handleTaskLaunchResponse(res, `Maintenance (${taskName})`);
+          } else {
+            const msg = `Maintenance complete: checked ${res?.links_checked ?? 0} links (${res?.links_closed ?? 0} closed), ghosted ${res?.ghosted_count ?? 0}.`;
+            setActionStatus(msg);
+            showToast(msg, "success");
+            await refreshAfterTaskCompletion();
+          }
+        } catch (err) {
+          showToast(`Maintenance failed: ${err.message}`, "error");
         }
-      } catch (err) {
-        showToast(`Maintenance failed: ${err.message}`, "error");
-      } finally {
-        if (btn) btn.disabled = false;
-      }
+      });
     }
 
     const maintAllBtn = el("run-maintenance-btn");
@@ -681,68 +885,69 @@
     const stopBtn = el("ops-task-stop-btn");
     if (stopBtn) {
       stopBtn.addEventListener("click", async () => {
-        stopBtn.disabled = true;
-        try {
-          const res = await apiFetch("/api/ops/tasks/cancel", { method: "POST" });
-          showToast(res?.message || "Task cancellation requested.", "info");
-          await pollCurrentTask();
-        } catch (err) {
-          showToast(`Stop task failed: ${err.message}`, "error");
-        }
+        await withButtonSpinner(stopBtn, async () => {
+          try {
+            const res = await apiFetch("/api/ops/tasks/cancel", { method: "POST" });
+            showToast(res?.message || "Task cancellation requested.", "info");
+            await pollCurrentTask();
+          } catch (err) {
+            showToast(`Stop task failed: ${err.message}`, "error");
+          }
+        });
+        stopBtn.disabled = !state.wasRunning;
       });
     }
 
     const healthBtn = el("ops-health-check-btn");
     if (healthBtn) {
-      healthBtn.addEventListener("click", async () => {
-        healthBtn.disabled = true;
-        const prev = healthBtn.textContent;
-        healthBtn.textContent = "Checking...";
-        try {
-          const res = await apiFetch("/api/ops/health-check");
-          state.healthChecks = res;
-          renderHealthChecks(res);
-          showToast(
-            res?.ok ? "Setup health check passed." : "Setup health check found warnings or errors.",
-            res?.ok ? "success" : "info"
-          );
-        } catch (err) {
-          showToast(`Health check failed: ${err.message}`, "error");
-        } finally {
-          healthBtn.disabled = false;
-          healthBtn.textContent = prev;
-        }
-      });
+      healthBtn.addEventListener("click", () =>
+        withButtonSpinner(healthBtn, async () => {
+          try {
+            const res = await apiFetch("/api/ops/health-check");
+            state.healthChecks = res;
+            renderHealthChecks(res);
+            showToast(
+              res?.ok ? "Setup health check passed." : "Setup health check found warnings or errors.",
+              res?.ok ? "success" : "info"
+            );
+          } catch (err) {
+            showToast(`Health check failed: ${err.message}`, "error");
+          }
+        })
+      );
     }
 
     const backupBtn = el("run-backup-btn");
     if (backupBtn) {
-      backupBtn.addEventListener("click", async () => {
-        backupBtn.disabled = true;
-        try {
-          const res = await apiFetch("/api/ops/backup", { method: "POST" });
-          const msg = `Last backup: ${res.filename} at ${formatTimestamp(res.timestamp)}`;
-          const statusEl = el("backup-status-msg");
-          if (statusEl) statusEl.textContent = msg;
-          showToast(`Backup created: ${res.filename}`, "success");
-          await loadBackups();
-        } catch (err) {
-          showToast(`Backup failed: ${err.message}`, "error");
-        } finally {
-          backupBtn.disabled = false;
-        }
-      });
+      backupBtn.addEventListener("click", () =>
+        withButtonSpinner(backupBtn, async () => {
+          try {
+            const res = await apiFetch("/api/ops/backup", { method: "POST" });
+            const msg = `Last backup: ${res.filename} at ${formatTimestamp(res.timestamp)}`;
+            const statusEl = el("backup-status-msg");
+            if (statusEl) statusEl.textContent = msg;
+            showToast(`Backup created: ${res.filename}`, "success");
+            await Promise.allSettled([loadBackups(), loadTaskHistory()]);
+          } catch (err) {
+            showToast(`Backup failed: ${err.message}`, "error");
+            await loadTaskHistory();
+          }
+        })
+      );
     }
 
     const refreshBackupsBtn = el("ops-backups-refresh-btn");
     if (refreshBackupsBtn) {
-      refreshBackupsBtn.addEventListener("click", () => loadBackups());
+      refreshBackupsBtn.addEventListener("click", () =>
+        withButtonSpinner(refreshBackupsBtn, () => loadBackups())
+      );
     }
   }
 
   function refreshOperationsTab() {
     pollCurrentTask();
     loadBackups();
+    scheduleHistoryRefresh();
   }
 
   function init() {

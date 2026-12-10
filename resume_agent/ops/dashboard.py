@@ -7,6 +7,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 import webbrowser
 from pathlib import Path
 from typing import Any, Optional, Sequence
@@ -27,6 +28,7 @@ from resume_agent.ops import reset_data
 from resume_agent.ops import routes_jobs_sources
 from resume_agent.ops import routes_notifications_quota
 from resume_agent.ops import routes_ops
+from resume_agent.ops import session_logs as ops_session_logs
 from resume_agent.ops import task_runner as ops_task_runner
 from resume_agent.tailoring import build_resume
 
@@ -488,6 +490,7 @@ def create_app(
     popen_fn: Any = subprocess.Popen,
     task_runner: Optional[ops_task_runner.TaskRunner] = None,
     scheduler_runner: Any = None,
+    session_logs: Optional[ops_session_logs.SessionLogStore] = None,
 ) -> FastAPI:
     """Creates the FastAPI dashboard application bound to isolated paths/dependencies."""
     resolved_db = Path(db_path)
@@ -580,8 +583,17 @@ def create_app(
     )
 
     app = FastAPI(title="Resume & Apply Review Dashboard")
-    active_task_runner = task_runner if task_runner is not None else ops_task_runner.TaskRunner()
+    active_session_logs = (
+        session_logs if session_logs is not None else ops_session_logs.SessionLogStore()
+    )
+    if task_runner is not None:
+        active_task_runner = task_runner
+        if getattr(active_task_runner, "_session_logs", None) is None:
+            active_task_runner._session_logs = active_session_logs
+    else:
+        active_task_runner = ops_task_runner.TaskRunner(session_logs=active_session_logs)
     app.state.task_runner = active_task_runner
+    app.state.session_logs = active_session_logs
 
     app.include_router(
         routes_ops.create_ops_router(
@@ -605,6 +617,7 @@ def create_app(
             resolved_backup_dir_override=resolved_backup_dir_override,
             load_live_settings_fn=_load_live_settings,
             scheduler_runner=scheduler_runner,
+            session_logs=active_session_logs,
         )
     )
     app.include_router(
@@ -618,6 +631,126 @@ def create_app(
             load_live_settings_fn=_load_live_settings,
         )
     )
+
+    _SESSION_LOG_EXCLUDED_PATHS = frozenset(
+        {
+            "/api/ops/tasks/cancel",
+            "/api/ops/quota/refresh",
+            "/api/resume-bank/preview",
+            "/api/ops/run-agent",
+            "/api/ops/discover",
+            "/api/ops/run-pipeline",
+            "/api/ops/batch-apply",
+        }
+    )
+
+    @app.middleware("http")
+    async def session_action_logger(request: Request, call_next):
+        method = request.method.upper()
+        if method not in _STATE_MUTATING_METHODS:
+            return await call_next(request)
+
+        path = (request.url.path or "/").rstrip("/") or "/"
+        if path in _SESSION_LOG_EXCLUDED_PATHS:
+            return await call_next(request)
+
+        req_data: Optional[dict[str, Any]] = None
+        raw_body = b""
+        content_type = (request.headers.get("content-type") or "").lower()
+        if "application/json" in content_type or path == "/api/ops/maintenance":
+            try:
+                raw_body = await request.body()
+                if raw_body.strip():
+                    parsed = json.loads(raw_body.decode("utf-8"))
+                    if isinstance(parsed, dict):
+                        req_data = parsed
+            except Exception:
+                req_data = None
+
+        if path == "/api/ops/maintenance" and raw_body.strip():
+            return await call_next(request)
+
+        action_name, label = ops_session_logs.describe_mutating_action(
+            method, path, req_data=req_data
+        )
+        req_lines = [f"Request: {method} {path}"]
+        if req_data:
+            preview_keys = [
+                k
+                for k in ("status", "action", "filename", "company", "title", "url", "tag", "time")
+                if k in req_data and req_data[k] is not None
+            ]
+            if preview_keys:
+                summary = ", ".join(f"{k}={req_data[k]!r}" for k in preview_keys[:5])
+                req_lines.append(f"Payload: {summary}")
+
+        entry_id = active_session_logs.create_entry(
+            name=action_name,
+            label=label,
+            method=method,
+            path=path,
+            status="running",
+            lines=req_lines,
+        )
+        t0 = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            duration_ms = int(round((time.perf_counter() - t0) * 1000))
+            active_session_logs.finish_entry(
+                entry_id,
+                "failed",
+                exit_code=1,
+                summary_lines=[f"Error ({duration_ms} ms): {exc}"],
+            )
+            raise
+
+        duration_ms = int(round((time.perf_counter() - t0) * 1000))
+        resp_summary_lines = [f"Response: HTTP {response.status_code} ({duration_ms} ms)"]
+        resp_ctype = (response.headers.get("content-type") or "").lower()
+        if "application/json" in resp_ctype:
+            body_chunks: list[bytes] = []
+            async for chunk in response.body_iterator:
+                body_chunks.append(chunk)
+            resp_bytes = b"".join(body_chunks)
+            try:
+                resp_json = json.loads(resp_bytes.decode("utf-8"))
+                if isinstance(resp_json, dict):
+                    detail_parts = []
+                    for key in (
+                        "message",
+                        "detail",
+                        "status",
+                        "filename",
+                        "restored",
+                        "deleted_count",
+                        "updated",
+                        "ok",
+                    ):
+                        if key in resp_json and resp_json[key] is not None:
+                            detail_parts.append(f"{key}={resp_json[key]!r}")
+                    if detail_parts:
+                        resp_summary_lines.append(f"Result: {', '.join(detail_parts[:5])}")
+            except Exception:
+                pass
+            resp_headers = {
+                k: v for k, v in response.headers.items() if k.lower() != "content-length"
+            }
+            response = Response(
+                content=resp_bytes,
+                status_code=response.status_code,
+                headers=resp_headers,
+                media_type=response.media_type,
+            )
+
+        final_status = "completed" if 200 <= response.status_code < 400 else "failed"
+        active_session_logs.finish_entry(
+            entry_id,
+            final_status,
+            exit_code=0 if final_status == "completed" else 1,
+            summary_lines=resp_summary_lines,
+        )
+        return response
 
     @app.middleware("http")
     async def localhost_csrf_guard(request: Request, call_next):

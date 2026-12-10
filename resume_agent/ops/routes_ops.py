@@ -16,6 +16,7 @@ from resume_agent import PROJECT_ROOT
 from resume_agent.core import db, ops_utils
 from resume_agent.discovery import prefilter, prep_queue
 from resume_agent.ops import daily_pipeline, init_workspace, setup_scheduler
+from resume_agent.ops.session_logs import SessionLogStore
 from resume_agent.ops.task_runner import TaskAlreadyRunningError, TaskRunner
 
 _ALLOWED_SOURCE_MODES = frozenset({"all", "ats", "jobspy", "feeds", "aggregators"})
@@ -147,9 +148,11 @@ def create_ops_router(
     resolved_backup_dir_override: Optional[Path],
     load_live_settings_fn: Callable[[], dict[str, Any]],
     scheduler_runner: Optional[Callable[..., Any]] = None,
+    session_logs: Optional[SessionLogStore] = None,
 ) -> APIRouter:
     """Builds the Operations APIRouter wired to the dashboard's isolated paths and TaskRunner."""
     router = APIRouter(tags=["operations"])
+    active_session_logs = session_logs if session_logs is not None else SessionLogStore()
 
     def _get_lock_path() -> Path:
         live_cfg = load_live_settings_fn()
@@ -183,7 +186,14 @@ def create_ops_router(
             lock.release()
         return lock_path
 
-    def _start_task(name: str, cmd: list[str], *, lock_path: Path) -> str:
+    def _start_task(
+        name: str,
+        cmd: list[str],
+        *,
+        lock_path: Path,
+        label: Optional[str] = None,
+        path: str = "",
+    ) -> str:
         env_overrides: dict[str, str] = {}
         if user_dir != (PROJECT_ROOT / "user_data"):
             env_overrides["RESUME_AGENT_USER_DIR"] = str(user_dir)
@@ -194,6 +204,9 @@ def create_ops_router(
                 cwd=project_root,
                 env=env_overrides or None,
                 lock_path=lock_path,
+                label=label or name,
+                method="POST",
+                path=path,
             )
         except TaskAlreadyRunningError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -307,7 +320,14 @@ def create_ops_router(
         if pipe_cfg.get("tailor_fallback_model"):
             cmd.extend(["--tailor-fallback-model", str(pipe_cfg["tailor_fallback_model"])])
 
-        task_id = _start_task("run-agent", cmd, lock_path=lock_path)
+        cap_label = str(cap) if cap is not None else "All"
+        task_id = _start_task(
+            "run-agent",
+            cmd,
+            lock_path=lock_path,
+            label=f"Batch Tailor ({cap_label})",
+            path="/api/ops/run-agent",
+        )
         return {
             "ok": True,
             "task_id": task_id,
@@ -349,8 +369,14 @@ def create_ops_router(
             cmd.append("--dry-run")
         _append_pipeline_path_args(cmd)
 
-        task_id = _start_task(f"discover:{mode}", cmd, lock_path=lock_path)
         suffix = " (dry run)" if req.dry_run else ""
+        task_id = _start_task(
+            f"discover:{mode}",
+            cmd,
+            lock_path=lock_path,
+            label=f"Discover ({mode}){suffix}",
+            path="/api/ops/discover",
+        )
         return {
             "ok": True,
             "task_id": task_id,
@@ -375,8 +401,14 @@ def create_ops_router(
             cmd.append("--dry-run")
         _append_pipeline_path_args(cmd)
 
-        task_id = _start_task("run-pipeline", cmd, lock_path=lock_path)
         suffix = " (dry run)" if dry_run else ""
+        task_id = _start_task(
+            "run-pipeline",
+            cmd,
+            lock_path=lock_path,
+            label=f"Daily Pipeline{suffix}",
+            path="/api/ops/run-pipeline",
+        )
         return {
             "ok": True,
             "task_id": task_id,
@@ -438,8 +470,14 @@ def create_ops_router(
         elif apply_config_path is not None:
             cmd.extend(["--apply-config-path", str(resolved_apply_cfg)])
 
-        task_id = _start_task(f"maintenance:{task_key}", cmd, lock_path=lock_path)
         suffix = " (dry run)" if body.dry_run else ""
+        task_id = _start_task(
+            f"maintenance:{task_key}",
+            cmd,
+            lock_path=lock_path,
+            label=f"Maintenance ({task_key}){suffix}",
+            path="/api/ops/maintenance",
+        )
         return {
             "ok": True,
             "task_id": task_id,
@@ -475,8 +513,14 @@ def create_ops_router(
         elif apply_config_path is not None:
             cmd.extend(["--apply-config-path", str(resolved_apply_cfg)])
 
-        task_id = _start_task("batch-apply", cmd, lock_path=lock_path)
         suffix = " (dry run)" if req.dry_run else ""
+        task_id = _start_task(
+            "batch-apply",
+            cmd,
+            lock_path=lock_path,
+            label=f"Batch Apply ({req.limit}){suffix}",
+            path="/api/ops/batch-apply",
+        )
         return {
             "ok": True,
             "task_id": task_id,
@@ -485,7 +529,10 @@ def create_ops_router(
 
     @router.get("/api/ops/tasks/current")
     def get_current_task_endpoint() -> dict[str, Any]:
-        return task_runner.get_status()
+        status = task_runner.get_status()
+        if "log_id" not in status:
+            status["log_id"] = getattr(task_runner, "_log_id", None)
+        return status
 
     @router.post("/api/ops/tasks/cancel")
     def cancel_current_task_endpoint() -> dict[str, Any]:
@@ -495,6 +542,17 @@ def create_ops_router(
             "cancelled": cancelled,
             "message": "Active task cancelled." if cancelled else "No active task running.",
         }
+
+    @router.get("/api/ops/tasks/history")
+    def list_task_history_endpoint() -> dict[str, Any]:
+        return {"logs": active_session_logs.list_entries()}
+
+    @router.get("/api/ops/tasks/history/{log_id}")
+    def get_task_history_entry_endpoint(log_id: str) -> dict[str, Any]:
+        entry = active_session_logs.get_entry(log_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail=f"Session log '{log_id}' not found.")
+        return entry
 
     @router.get("/api/ops/backups")
     def list_backups_endpoint() -> dict[str, Any]:
