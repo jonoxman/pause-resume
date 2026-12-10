@@ -299,6 +299,13 @@ class TaskRunner:
                 self._status = "failed"
             self._proc = None
 
+        try:
+            from resume_agent.ops import quota_tracker
+
+            quota_tracker.refresh_quota_async()
+        except Exception:
+            pass
+
     def cancel(self, *, timeout_sec: float = 5.0) -> bool:
         with self._lock:
             if self._status != "running" or self._proc is None:

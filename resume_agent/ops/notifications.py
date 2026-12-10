@@ -1,0 +1,320 @@
+"""Persistent SQLite-backed dashboard notifications."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import sqlite3
+from typing import Any, Optional
+
+from resume_agent import PROJECT_ROOT
+from resume_agent.core import db
+
+PROFILE_OUTDATED_KEY = "profile_outdated"
+CUSTOM_AI_INSTRUCTIONS_KEY = "custom_ai_instructions"
+_CUSTOM_PROMPT_RENOTIFY_DAYS = 30
+_ALLOWLISTED_PROMPT_KEYS = (
+    "fit_scoring",
+    "resume_tailoring",
+    "answer_drafting",
+    "cover_letter",
+)
+
+_CREATE_NOTIFICATIONS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS notifications (
+    key TEXT PRIMARY KEY,
+    urgency TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    target_tab TEXT NOT NULL,
+    target_subtab TEXT,
+    dismissible INTEGER NOT NULL DEFAULT 1,
+    active INTEGER NOT NULL DEFAULT 1,
+    dismissed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
+
+def _ensure_table(conn: sqlite3.Connection) -> None:
+    conn.execute(_CREATE_NOTIFICATIONS_TABLE_SQL)
+
+
+def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "key": str(row["key"]),
+        "urgency": str(row["urgency"]),
+        "title": str(row["title"]),
+        "message": str(row["message"]),
+        "target_tab": str(row["target_tab"]),
+        "target_subtab": row["target_subtab"],
+        "dismissible": bool(row["dismissible"]),
+        "active": bool(row["active"]),
+        "dismissed_at": row["dismissed_at"],
+        "created_at": str(row["created_at"]),
+        "updated_at": str(row["updated_at"]),
+    }
+
+
+def _parse_iso_utc(raw: Optional[str]) -> Optional[datetime]:
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _upsert_notification(
+    conn: sqlite3.Connection,
+    *,
+    key: str,
+    urgency: str,
+    title: str,
+    message: str,
+    target_tab: str,
+    target_subtab: Optional[str],
+    dismissible: int,
+    active: int,
+    dismissed_at: Optional[str],
+    now_iso: str,
+) -> dict[str, Any]:
+    _ensure_table(conn)
+    conn.execute(
+        """
+        INSERT INTO notifications (
+            key, urgency, title, message, target_tab, target_subtab,
+            dismissible, active, dismissed_at, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET
+            urgency = excluded.urgency,
+            title = excluded.title,
+            message = excluded.message,
+            target_tab = excluded.target_tab,
+            target_subtab = excluded.target_subtab,
+            dismissible = excluded.dismissible,
+            active = excluded.active,
+            dismissed_at = excluded.dismissed_at,
+            updated_at = excluded.updated_at
+        """,
+        (
+            key,
+            urgency,
+            title,
+            message,
+            target_tab,
+            target_subtab,
+            int(dismissible),
+            int(active),
+            dismissed_at,
+            now_iso,
+            now_iso,
+        ),
+    )
+    row = conn.execute("SELECT * FROM notifications WHERE key = ?", (key,)).fetchone()
+    assert row is not None
+    return _row_to_dict(row)
+
+
+def raise_profile_outdated_notification(
+    db_path: Path | str = db.DEFAULT_DB_PATH,
+) -> dict[str, Any]:
+    """Activates the persistent red notification when the user's profile or resume bank changes."""
+    now_iso = db.utc_now_iso()
+
+    def _op(conn: sqlite3.Connection) -> dict[str, Any]:
+        return _upsert_notification(
+            conn,
+            key=PROFILE_OUTDATED_KEY,
+            urgency="red",
+            title="Profile Updated",
+            message=(
+                "Your profile changed. Current filtering and tailored resumes may be outdated - "
+                "run Refilter in Jobs to update."
+            ),
+            target_tab="jobs",
+            target_subtab=None,
+            dismissible=0,
+            active=1,
+            dismissed_at=None,
+            now_iso=now_iso,
+        )
+
+    return db._run_write_transaction(db_path, _op)
+
+
+def clear_notification(
+    db_path: Path | str = db.DEFAULT_DB_PATH,
+    key: str = "",
+) -> bool:
+    """Marks a notification inactive without recording a manual dismissal."""
+    clean_key = (key or "").strip()
+    if not clean_key:
+        return False
+    now_iso = db.utc_now_iso()
+
+    def _op(conn: sqlite3.Connection) -> bool:
+        _ensure_table(conn)
+        cur = conn.execute(
+            "UPDATE notifications SET active = 0, updated_at = ? WHERE key = ?",
+            (now_iso, clean_key),
+        )
+        return cur.rowcount > 0
+
+    return db._run_write_transaction(db_path, _op)
+
+
+def _has_custom_prompt_overrides(prompts_dir: Path) -> bool:
+    if not prompts_dir.is_dir():
+        return False
+    for key in _ALLOWLISTED_PROMPT_KEYS:
+        override_path = prompts_dir / f"{key}.txt"
+        if not override_path.is_file():
+            continue
+        try:
+            if override_path.read_text(encoding="utf-8").strip():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def sync_custom_ai_instructions_notification(
+    db_path: Path | str = db.DEFAULT_DB_PATH,
+    prompts_dir: Optional[Path | str] = None,
+) -> bool:
+    """
+    Syncs the 'custom_ai_instructions' yellow notification with data/prompts/ overrides.
+    Respects a 30-day snooze after manual dismissal. Returns True if active.
+    """
+    resolved_prompts_dir = (
+        Path(prompts_dir) if prompts_dir is not None else (PROJECT_ROOT / "data" / "prompts")
+    )
+    has_overrides = _has_custom_prompt_overrides(resolved_prompts_dir)
+    now_dt = datetime.now(timezone.utc).replace(microsecond=0)
+    now_iso = now_dt.isoformat()
+
+    def _op(conn: sqlite3.Connection) -> bool:
+        _ensure_table(conn)
+        existing = conn.execute(
+            "SELECT * FROM notifications WHERE key = ?",
+            (CUSTOM_AI_INSTRUCTIONS_KEY,),
+        ).fetchone()
+
+        if not has_overrides:
+            if existing is not None and int(existing["active"]) != 0:
+                conn.execute(
+                    "UPDATE notifications SET active = 0, updated_at = ? WHERE key = ?",
+                    (now_iso, CUSTOM_AI_INSTRUCTIONS_KEY),
+                )
+            return False
+
+        if existing is not None:
+            dismissed_dt = _parse_iso_utc(existing["dismissed_at"])
+            if (
+                dismissed_dt is not None
+                and (now_dt - dismissed_dt) < timedelta(days=_CUSTOM_PROMPT_RENOTIFY_DAYS)
+            ):
+                if int(existing["active"]) != 0:
+                    conn.execute(
+                        "UPDATE notifications SET active = 0, updated_at = ? WHERE key = ?",
+                        (now_iso, CUSTOM_AI_INSTRUCTIONS_KEY),
+                    )
+                return False
+
+        _upsert_notification(
+            conn,
+            key=CUSTOM_AI_INSTRUCTIONS_KEY,
+            urgency="yellow",
+            title="Custom AI Instructions Active",
+            message=(
+                "You have modified AI instructions from their defaults. "
+                "Review Settings -> AI Instructions if needed."
+            ),
+            target_tab="settings",
+            target_subtab="ai-prompts",
+            dismissible=1,
+            active=1,
+            dismissed_at=None,
+            now_iso=now_iso,
+        )
+        return True
+
+    return db._run_write_transaction(db_path, _op)
+
+
+def get_active_notifications(
+    db_path: Path | str = db.DEFAULT_DB_PATH,
+    prompts_dir: Optional[Path | str] = None,
+) -> list[dict[str, Any]]:
+    """Syncs dynamic notifications and returns active rows ordered by urgency then updated_at DESC."""
+    sync_custom_ai_instructions_notification(db_path, prompts_dir=prompts_dir)
+    conn = db.get_connection(db_path)
+    try:
+        _ensure_table(conn)
+        rows = conn.execute(
+            """
+            SELECT * FROM notifications
+            WHERE active = 1
+            ORDER BY
+                CASE urgency
+                    WHEN 'red' THEN 0
+                    WHEN 'yellow' THEN 1
+                    ELSE 2
+                END ASC,
+                updated_at DESC
+            """
+        ).fetchall()
+        return [_row_to_dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def dismiss_notification(
+    db_path: Path | str = db.DEFAULT_DB_PATH,
+    key: str = "",
+) -> dict[str, Any]:
+    """Dismisses a dismissible notification; raises KeyError if missing or ValueError if non-dismissible."""
+    clean_key = (key or "").strip()
+    if not clean_key:
+        raise KeyError("Notification key must not be empty.")
+    now_iso = db.utc_now_iso()
+
+    def _op(conn: sqlite3.Connection) -> dict[str, Any]:
+        _ensure_table(conn)
+        row = conn.execute(
+            "SELECT * FROM notifications WHERE key = ?",
+            (clean_key,),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"Notification '{clean_key}' not found.")
+        if int(row["dismissible"]) == 0:
+            raise ValueError(
+                "This notification cannot be dismissed manually; resolve the underlying issue instead."
+            )
+        conn.execute(
+            """
+            UPDATE notifications
+            SET active = 0, dismissed_at = ?, updated_at = ?
+            WHERE key = ?
+            """,
+            (now_iso, now_iso, clean_key),
+        )
+        updated = conn.execute(
+            "SELECT * FROM notifications WHERE key = ?",
+            (clean_key,),
+        ).fetchone()
+        assert updated is not None
+        return _row_to_dict(updated)
+
+    return db._run_write_transaction(db_path, _op)
