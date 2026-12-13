@@ -1111,12 +1111,23 @@
             <button type="button" id="ops-task-stop-btn" class="btn btn-danger btn-sm" disabled>Stop</button>
           </div>
         </div>
-        <div class="ops-task-body">
-          <div class="ops-task-meta-row">
-            <strong id="ops-task-name">No active task</strong>
-            <span id="ops-task-meta" class="muted mono"></span>
+        <div class="ops-task-body ops-task-split">
+          <aside class="ops-log-sidebar">
+            <div class="ops-log-sidebar-head">
+              <span class="ops-log-sidebar-title">Session Action Logs</span>
+              <span id="ops-log-history-count" class="muted mono">0</span>
+            </div>
+            <div id="ops-log-history-list" class="ops-log-history-list" role="listbox" aria-label="Session Action Logs">
+              <div class="ops-log-empty muted">No actions recorded yet.</div>
+            </div>
+          </aside>
+          <div class="ops-log-terminal-pane">
+            <div class="ops-task-meta-row">
+              <strong id="ops-task-name">No active task</strong>
+              <span id="ops-task-meta" class="muted mono"></span>
+            </div>
+            <pre id="ops-task-logs" class="ops-task-logs mono">No active task. Start an operation below to stream live output.</pre>
           </div>
-          <pre id="ops-task-logs" class="ops-task-logs mono">No active task. Start an operation below to stream live output.</pre>
         </div>
       </div>
 
