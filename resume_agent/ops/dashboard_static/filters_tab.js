@@ -441,6 +441,10 @@
         )
       )
     );
+    const saveBtnEl = toolbar.querySelector(".btn-primary");
+    if (saveBtnEl && state.saving && typeof PR.setButtonLoading === "function") {
+      PR.setButtonLoading(saveBtnEl, true, "Saving...");
+    }
 
     if (state.loading && !state.loaded) {
       container.appendChild(

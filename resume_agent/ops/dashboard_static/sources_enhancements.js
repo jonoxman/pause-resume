@@ -17,6 +17,18 @@
     }
   }
 
+  async function withBtnSpinner(btn, asyncFn, label) {
+    if (typeof pr().withButtonSpinner === "function") {
+      return await pr().withButtonSpinner(btn, asyncFn, label);
+    }
+    if (btn) btn.disabled = true;
+    try {
+      return await asyncFn();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   async function apiFetch(url, opts) {
     if (typeof pr().apiFetch === "function") {
       return pr().apiFetch(url, opts);
@@ -77,32 +89,28 @@
     if (saveBtn) {
       saveBtn.addEventListener("click", async () => {
         const content = ta ? ta.value : "";
-        saveBtn.disabled = true;
-        const prevText = saveBtn.textContent;
-        saveBtn.textContent = "Saving...";
-        try {
-          const res = await apiFetch("/api/sources/manual-jobs", {
-            method: "PUT",
-            body: JSON.stringify({ content }),
-          });
-          const count =
-            typeof res?.line_count === "number"
-              ? res.line_count
-              : countNonEmptyLinks(content);
-          updateManualLinksCount(count);
-          if (statusEl) {
-            statusEl.textContent = `Saved ${count} ${count === 1 ? "link" : "links"} to jobs.txt.`;
+        await withBtnSpinner(saveBtn, async () => {
+          try {
+            const res = await apiFetch("/api/sources/manual-jobs", {
+              method: "PUT",
+              body: JSON.stringify({ content }),
+            });
+            const count =
+              typeof res?.line_count === "number"
+                ? res.line_count
+                : countNonEmptyLinks(content);
+            updateManualLinksCount(count);
+            if (statusEl) {
+              statusEl.textContent = `Saved ${count} ${count === 1 ? "link" : "links"} to jobs.txt.`;
+            }
+            showToast("Manual job links saved.", "success");
+          } catch (err) {
+            if (statusEl) {
+              statusEl.textContent = `Save failed: ${err.message}`;
+            }
+            showToast(`Failed to save links: ${err.message}`, "error");
           }
-          showToast("Manual job links saved.", "success");
-        } catch (err) {
-          if (statusEl) {
-            statusEl.textContent = `Save failed: ${err.message}`;
-          }
-          showToast(`Failed to save links: ${err.message}`, "error");
-        } finally {
-          saveBtn.disabled = false;
-          saveBtn.textContent = prevText;
-        }
+        }, "Saving...");
       });
     }
 
@@ -121,36 +129,32 @@
 
     if (importBtn) {
       importBtn.addEventListener("click", async () => {
-        importBtn.disabled = true;
-        const prevText = importBtn.textContent;
-        importBtn.textContent = "Importing...";
-        try {
-          const res = await apiFetch("/api/sources/manual-jobs/import", {
-            method: "POST",
-          });
-          const imported = res?.imported ?? 0;
-          const skipped = res?.skipped ?? 0;
-          const errors = Array.isArray(res?.errors) ? res.errors : [];
-          let msg = `Imported: ${imported}, Skipped: ${skipped}`;
-          if (errors.length) {
-            msg += `, Errors: ${errors.length}`;
+        await withBtnSpinner(importBtn, async () => {
+          try {
+            const res = await apiFetch("/api/sources/manual-jobs/import", {
+              method: "POST",
+            });
+            const imported = res?.imported ?? 0;
+            const skipped = res?.skipped ?? 0;
+            const errors = Array.isArray(res?.errors) ? res.errors : [];
+            let msg = `Imported: ${imported}, Skipped: ${skipped}`;
+            if (errors.length) {
+              msg += `, Errors: ${errors.length}`;
+            }
+            if (statusEl) {
+              statusEl.textContent = errors.length
+                ? `${msg}\n${errors.slice(0, 5).join("\n")}`
+                : msg;
+            }
+            showToast(msg, errors.length && imported === 0 ? "error" : "success");
+            await Promise.all([pr().loadJobs?.(), pr().loadSummary?.()]);
+          } catch (err) {
+            if (statusEl) {
+              statusEl.textContent = `Import failed: ${err.message}`;
+            }
+            showToast(`Import links failed: ${err.message}`, "error");
           }
-          if (statusEl) {
-            statusEl.textContent = errors.length
-              ? `${msg}\n${errors.slice(0, 5).join("\n")}`
-              : msg;
-          }
-          showToast(msg, errors.length && imported === 0 ? "error" : "success");
-          await Promise.all([pr().loadJobs?.(), pr().loadSummary?.()]);
-        } catch (err) {
-          if (statusEl) {
-            statusEl.textContent = `Import failed: ${err.message}`;
-          }
-          showToast(`Import links failed: ${err.message}`, "error");
-        } finally {
-          importBtn.disabled = false;
-          importBtn.textContent = prevText;
-        }
+        }, "Importing...");
       });
     }
   }
@@ -168,40 +172,36 @@
         return;
       }
 
-      btn.disabled = true;
-      const prevText = btn.textContent;
-      btn.textContent = "Importing...";
-      try {
-        const res = await apiFetch("/api/sources/boards/bulk", {
-          method: "POST",
-          body: JSON.stringify({ text }),
-        });
-        const added = res?.added ?? 0;
-        const skipped = res?.skipped ?? 0;
-        const errors = Array.isArray(res?.errors) ? res.errors : [];
-        let msg = `Added: ${added}, Skipped: ${skipped}`;
-        if (errors.length) {
-          msg += `, Errors: ${errors.length}`;
+      await withBtnSpinner(btn, async () => {
+        try {
+          const res = await apiFetch("/api/sources/boards/bulk", {
+            method: "POST",
+            body: JSON.stringify({ text }),
+          });
+          const added = res?.added ?? 0;
+          const skipped = res?.skipped ?? 0;
+          const errors = Array.isArray(res?.errors) ? res.errors : [];
+          let msg = `Added: ${added}, Skipped: ${skipped}`;
+          if (errors.length) {
+            msg += `, Errors: ${errors.length}`;
+          }
+          if (statusEl) {
+            statusEl.textContent = errors.length
+              ? `${msg}\n${errors.slice(0, 5).join("\n")}`
+              : msg;
+          }
+          if (ta && errors.length === 0) {
+            ta.value = "";
+          }
+          showToast(msg, errors.length && added === 0 ? "error" : "success");
+          await Promise.all([pr().loadBoards?.(), pr().loadSummary?.()]);
+        } catch (err) {
+          if (statusEl) {
+            statusEl.textContent = `Bulk import failed: ${err.message}`;
+          }
+          showToast(`Bulk import failed: ${err.message}`, "error");
         }
-        if (statusEl) {
-          statusEl.textContent = errors.length
-            ? `${msg}\n${errors.slice(0, 5).join("\n")}`
-            : msg;
-        }
-        if (ta && errors.length === 0) {
-          ta.value = "";
-        }
-        showToast(msg, errors.length && added === 0 ? "error" : "success");
-        await Promise.all([pr().loadBoards?.(), pr().loadSummary?.()]);
-      } catch (err) {
-        if (statusEl) {
-          statusEl.textContent = `Bulk import failed: ${err.message}`;
-        }
-        showToast(`Bulk import failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = prevText;
-      }
+      }, "Importing...");
     });
   }
 

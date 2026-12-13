@@ -213,11 +213,15 @@
   }
 
   function renderSaveButton() {
-    const { el } = getShell();
+    const { el, setButtonLoading } = getShell();
     const btn = el("ap-save-btn");
     if (!btn) return;
-    btn.disabled = state.saving;
-    btn.textContent = state.saving ? "Saving..." : "Save";
+    if (typeof setButtonLoading === "function") {
+      setButtonLoading(btn, Boolean(state.saving), state.saving ? "Saving..." : undefined);
+    } else {
+      btn.disabled = state.saving;
+      btn.textContent = state.saving ? "Saving..." : "Save";
+    }
   }
 
   function syncFromDom() {

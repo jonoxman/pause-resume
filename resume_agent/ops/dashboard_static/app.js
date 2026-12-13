@@ -5,6 +5,9 @@
     selectedJobId: null,
     selectedJobDetail: null,
     jobs: [],
+    jobsPage: 1,
+    jobsPageSize: 50,
+    jobsTotal: 0,
     boards: [],
     runs: [],
     analytics: null,
@@ -23,6 +26,18 @@
 
   function el(id) {
     return document.getElementById(id);
+  }
+
+  async function runWithBtnSpinner(btn, asyncFn, loadingLabel) {
+    if (window.PauseResume && typeof window.PauseResume.withButtonSpinner === "function") {
+      return await window.PauseResume.withButtonSpinner(btn, asyncFn, loadingLabel);
+    }
+    if (btn) btn.disabled = true;
+    try {
+      return await asyncFn();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   function safeHttpUrl(raw) {
@@ -317,6 +332,9 @@
     const login = el("filter-login").value.trim();
     const q = el("filter-search").value.trim();
     const sort = el("filter-sort").value.trim() || "fit_desc";
+    const pageSize = Math.max(1, Number(state.jobsPageSize) || 50);
+    const page = Math.max(1, Number(state.jobsPage) || 1);
+    const offset = (page - 1) * pageSize;
 
     if (status) params.set("status", status);
     if (ats) params.set("ats_type", ats);
@@ -324,16 +342,120 @@
     if (login) params.set("requires_login", login);
     if (q) params.set("q", q);
     params.set("sort", sort);
-    params.set("limit", "200");
+    params.set("limit", String(pageSize));
+    params.set("offset", String(offset));
     return params.toString();
   }
 
-  async function loadJobs() {
+  function buildPaginationPages(current, totalPages) {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    const pages = [1];
+    const start = Math.max(2, current - 1);
+    const end = Math.min(totalPages - 1, current + 1);
+    if (start > 2) pages.push("...");
+    for (let p = start; p <= end; p += 1) {
+      pages.push(p);
+    }
+    if (end < totalPages - 1) pages.push("...");
+    pages.push(totalPages);
+    return pages;
+  }
+
+  function renderJobsPagination() {
+    const container = el("jobs-pagination");
+    if (!container) return;
+    container.innerHTML = "";
+
+    const total = Math.max(0, Number(state.jobsTotal) || 0);
+    const pageSize = Math.max(1, Number(state.jobsPageSize) || 50);
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const current = Math.min(Math.max(1, Number(state.jobsPage) || 1), totalPages);
+
+    const info = document.createElement("span");
+    info.className = "jobs-pagination-info";
+    if (total === 0) {
+      info.textContent = "0 jobs";
+    } else {
+      const start = (current - 1) * pageSize + 1;
+      const end = Math.min(total, start + Math.max(0, state.jobs.length - 1));
+      info.textContent = `Showing ${start}\u2013${end} of ${total}`;
+    }
+    container.appendChild(info);
+
+    const controls = document.createElement("div");
+    controls.className = "jobs-pagination-controls";
+
+    const goToPage = (targetPage) => {
+      if (targetPage === state.jobsPage || targetPage < 1 || targetPage > totalPages) return;
+      state.jobsPage = targetPage;
+      loadJobs()
+        .then(() => {
+          const wrap = el("jobs-table-wrap");
+          if (wrap) wrap.scrollTop = 0;
+        })
+        .catch((e) => showToast(e.message, "error"));
+    };
+
+    const prevBtn = document.createElement("button");
+    prevBtn.type = "button";
+    prevBtn.className = "jobs-page-btn";
+    prevBtn.textContent = "Previous";
+    prevBtn.disabled = total === 0 || current <= 1;
+    prevBtn.addEventListener("click", () => goToPage(current - 1));
+    controls.appendChild(prevBtn);
+
+    if (total > 0) {
+      for (const item of buildPaginationPages(current, totalPages)) {
+        if (item === "...") {
+          const ell = document.createElement("span");
+          ell.className = "jobs-pagination-ellipsis";
+          ell.textContent = "\u2026";
+          controls.appendChild(ell);
+        } else {
+          const pBtn = document.createElement("button");
+          pBtn.type = "button";
+          pBtn.className = `jobs-page-btn${item === current ? " active" : ""}`;
+          pBtn.textContent = String(item);
+          if (item === current) {
+            pBtn.setAttribute("aria-current", "page");
+          }
+          pBtn.addEventListener("click", () => goToPage(item));
+          controls.appendChild(pBtn);
+        }
+      }
+    }
+
+    const nextBtn = document.createElement("button");
+    nextBtn.type = "button";
+    nextBtn.className = "jobs-page-btn";
+    nextBtn.textContent = "Next";
+    nextBtn.disabled = total === 0 || current >= totalPages;
+    nextBtn.addEventListener("click", () => goToPage(current + 1));
+    controls.appendChild(nextBtn);
+
+    container.appendChild(controls);
+  }
+
+  async function loadJobs(opts) {
+    if (opts && opts.resetPage) {
+      state.jobsPage = 1;
+    }
     const qs = buildJobsQueryString();
-    const data = await apiFetch(`/api/jobs?${qs}`);
+    let data = await apiFetch(`/api/jobs?${qs}`);
+    const total = Number(data.total ?? (data.items ? data.items.length : 0));
+    const pageSize = Math.max(1, Number(state.jobsPageSize) || 50);
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    if (state.jobsPage > totalPages) {
+      state.jobsPage = totalPages;
+      data = await apiFetch(`/api/jobs?${buildJobsQueryString()}`);
+    }
     state.jobs = data.items || [];
-    el("jobs-count-label").textContent = `${data.total ?? state.jobs.length} matching`;
+    state.jobsTotal = Number(data.total ?? state.jobs.length);
+    el("jobs-count-label").textContent = `${state.jobsTotal} matching`;
     renderJobsTable();
+    renderJobsPagination();
   }
 
   function formatJobPay(job, convertToAnnual) {
@@ -770,19 +892,18 @@
       btn.className = "btn btn-secondary btn-sm";
       btn.textContent = b.enabled ? "Disable" : "Enable";
       btn.addEventListener("click", async () => {
-        btn.disabled = true;
-        try {
-          await apiFetch(`/api/boards/${b.id}/toggle`, {
-            method: "POST",
-            body: JSON.stringify({ enabled: !b.enabled }),
-          });
-          showToast(`Board ${b.company || b.slug} ${!b.enabled ? "enabled" : "disabled"}.`, "success");
-          await Promise.all([loadBoards(), loadSummary()]);
-        } catch (err) {
-          showToast(`Board toggle failed: ${err.message}`, "error");
-        } finally {
-          btn.disabled = false;
-        }
+        await runWithBtnSpinner(btn, async () => {
+          try {
+            await apiFetch(`/api/boards/${b.id}/toggle`, {
+              method: "POST",
+              body: JSON.stringify({ enabled: !b.enabled }),
+            });
+            showToast(`Board ${b.company || b.slug} ${!b.enabled ? "enabled" : "disabled"}.`, "success");
+            await Promise.all([loadBoards(), loadSummary()]);
+          } catch (err) {
+            showToast(`Board toggle failed: ${err.message}`, "error");
+          }
+        });
       });
       tdAct.appendChild(btn);
       tr.appendChild(tdAct);
@@ -1092,25 +1213,24 @@
       saveBtn.className = "btn btn-secondary btn-sm";
       saveBtn.textContent = "Save";
       saveBtn.addEventListener("click", async () => {
-        saveBtn.disabled = true;
-        try {
-          await apiFetch(`/api/answer-pool/${ans.id}`, {
-            method: "PUT",
-            body: JSON.stringify({
-              question_text: qInput.value,
-              answer_text: aTextarea.value,
-            }),
-          });
-          showToast(
-            isAuto ? "Saved answer and marked as Human." : "Answer Pool entry updated.",
-            "success"
-          );
-          await Promise.all([loadVault(), loadSummary()]);
-        } catch (err) {
-          showToast(`Failed to update Answer Pool entry: ${err.message}`, "error");
-        } finally {
-          saveBtn.disabled = false;
-        }
+        await runWithBtnSpinner(saveBtn, async () => {
+          try {
+            await apiFetch(`/api/answer-pool/${ans.id}`, {
+              method: "PUT",
+              body: JSON.stringify({
+                question_text: qInput.value,
+                answer_text: aTextarea.value,
+              }),
+            });
+            showToast(
+              isAuto ? "Saved answer and marked as Human." : "Answer Pool entry updated.",
+              "success"
+            );
+            await Promise.all([loadVault(), loadSummary()]);
+          } catch (err) {
+            showToast(`Failed to update Answer Pool entry: ${err.message}`, "error");
+          }
+        }, "Saving...");
       });
       btns.appendChild(saveBtn);
 
@@ -1119,16 +1239,15 @@
       delBtn.className = "btn btn-danger btn-sm";
       delBtn.textContent = "Delete";
       delBtn.addEventListener("click", async () => {
-        delBtn.disabled = true;
-        try {
-          await apiFetch(`/api/answer-pool/${ans.id}`, { method: "DELETE" });
-          showToast("Answer deleted from pool.", "success");
-          await Promise.all([loadVault(), loadSummary()]);
-        } catch (err) {
-          showToast(`Delete failed: ${err.message}`, "error");
-        } finally {
-          delBtn.disabled = false;
-        }
+        await runWithBtnSpinner(delBtn, async () => {
+          try {
+            await apiFetch(`/api/answer-pool/${ans.id}`, { method: "DELETE" });
+            showToast("Answer deleted from pool.", "success");
+            await Promise.all([loadVault(), loadSummary()]);
+          } catch (err) {
+            showToast(`Delete failed: ${err.message}`, "error");
+          }
+        }, "Deleting...");
       });
       btns.appendChild(delBtn);
 
@@ -1604,10 +1723,8 @@
     window.dispatchEvent(new CustomEvent("pause-resume:rb-subtab", { detail: { subtab } }));
   }
 
-  function showRbResetFeedback(actionLabel, data) {
-    const resetCount = Number(data?.reset_count ?? 0);
-    const preservedCount = Number(data?.preserved_count ?? 0);
-    const msg = `${actionLabel} Reset ${resetCount} unsubmitted job(s) to DISCOVERED (${preservedCount} protected job(s) preserved).`;
+  function showRbResetFeedback(actionLabel, _data) {
+    const msg = `${actionLabel} Profile saved. Run Filter in Jobs to refresh job scores and resumes.`;
     const banner = el("rb-status-banner");
     const bannerText = el("rb-status-banner-text");
     if (bannerText) {
@@ -2495,42 +2612,41 @@
     saveBtn.className = "btn btn-primary btn-sm";
     saveBtn.textContent = isNew ? "Create Project File" : "Save Project";
     saveBtn.addEventListener("click", async () => {
-      saveBtn.disabled = true;
-      try {
-        const bodyPayload = {
-          id: proj.id,
-          name: proj.name,
-          url: proj.url || null,
-          dates: proj.dates || null,
-          pinned: Boolean(proj.pinned),
-          tags: proj.tags || [],
-          skills: proj.skills || [],
-          bullets: proj.bullets || [],
-        };
-        let res;
-        if (isNew) {
-          res = await apiFetch("/api/resume-bank/projects", {
-            method: "POST",
-            body: JSON.stringify(bodyPayload),
-          });
-        } else {
-          const targetId = encodeURIComponent(proj._savedId || proj.id);
-          res = await apiFetch(`/api/resume-bank/projects/${targetId}`, {
-            method: "PUT",
-            body: JSON.stringify(bodyPayload),
-          });
+      await runWithBtnSpinner(saveBtn, async () => {
+        try {
+          const bodyPayload = {
+            id: proj.id,
+            name: proj.name,
+            url: proj.url || null,
+            dates: proj.dates || null,
+            pinned: Boolean(proj.pinned),
+            tags: proj.tags || [],
+            skills: proj.skills || [],
+            bullets: proj.bullets || [],
+          };
+          let res;
+          if (isNew) {
+            res = await apiFetch("/api/resume-bank/projects", {
+              method: "POST",
+              body: JSON.stringify(bodyPayload),
+            });
+          } else {
+            const targetId = encodeURIComponent(proj._savedId || proj.id);
+            res = await apiFetch(`/api/resume-bank/projects/${targetId}`, {
+              method: "PUT",
+              body: JSON.stringify(bodyPayload),
+            });
+          }
+          applyLoadedResumeBank(res);
+          const newIdx = (state.resumeBank.projects || []).findIndex((p) => p.id === proj.id);
+          if (newIdx >= 0) state.rbSelectedProjectIdx = newIdx;
+          renderRbProjectsSection();
+          showRbResetFeedback(`Saved project '${proj.name}'.`, res);
+          await afterResumeBankMutation();
+        } catch (err) {
+          showToast(`Save project failed: ${err.message}`, "error");
         }
-        applyLoadedResumeBank(res);
-        const newIdx = (state.resumeBank.projects || []).findIndex((p) => p.id === proj.id);
-        if (newIdx >= 0) state.rbSelectedProjectIdx = newIdx;
-        renderRbProjectsSection();
-        showRbResetFeedback(`Saved project '${proj.name}'.`, res);
-        await afterResumeBankMutation();
-      } catch (err) {
-        showToast(`Save project failed: ${err.message}`, "error");
-      } finally {
-        saveBtn.disabled = false;
-      }
+      }, "Saving...");
     });
     actions.appendChild(saveBtn);
 
@@ -2540,27 +2656,26 @@
     previewProjBtn.className = "btn btn-secondary btn-sm";
     previewProjBtn.textContent = "Preview";
     previewProjBtn.addEventListener("click", async () => {
-      previewProjBtn.disabled = true;
-      try {
-        await fetchResumeBankPreview({
-          project: {
-            id: proj.id,
-            name: proj.name,
-            url: proj.url || null,
-            dates: proj.dates || null,
-            pinned: Boolean(proj.pinned),
-            tags: proj.tags || [],
-            skills: proj.skills || [],
-            bullets: proj.bullets || [],
-          },
-          project_target_id: isNew ? null : (proj._savedId || proj.id),
-        });
-        showToast("Compiled unsaved project preview.", "success");
-      } catch (err) {
-        showToast(`Project preview failed: ${err.message}`, "error");
-      } finally {
-        previewProjBtn.disabled = false;
-      }
+      await runWithBtnSpinner(previewProjBtn, async () => {
+        try {
+          await fetchResumeBankPreview({
+            project: {
+              id: proj.id,
+              name: proj.name,
+              url: proj.url || null,
+              dates: proj.dates || null,
+              pinned: Boolean(proj.pinned),
+              tags: proj.tags || [],
+              skills: proj.skills || [],
+              bullets: proj.bullets || [],
+            },
+            project_target_id: isNew ? null : (proj._savedId || proj.id),
+          });
+          showToast("Compiled unsaved project preview.", "success");
+        } catch (err) {
+          showToast(`Project preview failed: ${err.message}`, "error");
+        }
+      }, "Compiling...");
     });
     actions.appendChild(previewProjBtn);
 
@@ -2577,22 +2692,21 @@
         showToast("Discarded unsaved project draft.", "info");
         return;
       }
-      delBtn.disabled = true;
-      try {
-        const targetId = encodeURIComponent(proj._savedId || proj.id);
-        const res = await apiFetch(`/api/resume-bank/projects/${targetId}`, {
-          method: "DELETE",
-        });
-        applyLoadedResumeBank(res);
-        state.rbSelectedProjectIdx = Math.max(0, state.rbSelectedProjectIdx - 1);
-        renderRbProjectsSection();
-        showRbResetFeedback(`Deleted project '${proj.id}'.`, res);
-        await afterResumeBankMutation();
-      } catch (err) {
-        showToast(`Delete project failed: ${err.message}`, "error");
-      } finally {
-        delBtn.disabled = false;
-      }
+      await runWithBtnSpinner(delBtn, async () => {
+        try {
+          const targetId = encodeURIComponent(proj._savedId || proj.id);
+          const res = await apiFetch(`/api/resume-bank/projects/${targetId}`, {
+            method: "DELETE",
+          });
+          applyLoadedResumeBank(res);
+          state.rbSelectedProjectIdx = Math.max(0, state.rbSelectedProjectIdx - 1);
+          renderRbProjectsSection();
+          showRbResetFeedback(`Deleted project '${proj.id}'.`, res);
+          await afterResumeBankMutation();
+        } catch (err) {
+          showToast(`Delete project failed: ${err.message}`, "error");
+        }
+      }, "Deleting...");
     });
     actions.appendChild(delBtn);
 
@@ -2899,7 +3013,7 @@
       card.addEventListener("click", () => {
         activateTab("jobs");
         el("filter-status").value = card.dataset.filterStatus || "";
-        loadJobs().catch((e) => showToast(e.message, "error"));
+        loadJobs({ resetPage: true }).catch((e) => showToast(e.message, "error"));
       });
     });
 
@@ -2916,15 +3030,28 @@
 
     ["filter-status", "filter-ats", "filter-min-fit", "filter-login", "filter-sort"].forEach((id) => {
       el(id).addEventListener("change", () => {
-        loadJobs().catch((e) => showToast(e.message, "error"));
+        loadJobs({ resetPage: true }).catch((e) => showToast(e.message, "error"));
       });
     });
+
+    const pageSizeEl = el("jobs-page-size");
+    if (pageSizeEl) {
+      const initialSize = Number(pageSizeEl.value);
+      if (Number.isFinite(initialSize) && initialSize > 0) {
+        state.jobsPageSize = initialSize;
+      }
+      pageSizeEl.addEventListener("change", () => {
+        const nextSize = Number(pageSizeEl.value);
+        state.jobsPageSize = Number.isFinite(nextSize) && nextSize > 0 ? nextSize : 50;
+        loadJobs({ resetPage: true }).catch((e) => showToast(e.message, "error"));
+      });
+    }
 
     let searchTimer = null;
     el("filter-search").addEventListener("input", () => {
       window.clearTimeout(searchTimer);
       searchTimer = window.setTimeout(() => {
-        loadJobs().catch((e) => showToast(e.message, "error"));
+        loadJobs({ resetPage: true }).catch((e) => showToast(e.message, "error"));
       }, 220);
     });
 
@@ -2935,7 +3062,7 @@
       el("filter-login").value = "";
       el("filter-search").value = "";
       el("filter-sort").value = "fit_desc";
-      loadJobs().catch((e) => showToast(e.message, "error"));
+      loadJobs({ resetPage: true }).catch((e) => showToast(e.message, "error"));
     });
 
     document.querySelectorAll("#jobs-table th.sortable").forEach((th) => {
@@ -2944,7 +3071,7 @@
         const desc = th.dataset.sortDesc;
         const asc = th.dataset.sortAsc;
         el("filter-sort").value = current === desc ? asc : desc;
-        loadJobs().catch((e) => showToast(e.message, "error"));
+        loadJobs({ resetPage: true }).catch((e) => showToast(e.message, "error"));
       });
     });
 
@@ -2970,22 +3097,18 @@
     const refilterBtn = el("refilter-jobs-btn");
     if (refilterBtn) {
       refilterBtn.addEventListener("click", async () => {
-        refilterBtn.disabled = true;
-        const prevText = refilterBtn.textContent;
-        refilterBtn.textContent = "Refiltering...";
-        try {
-          const res = await apiFetch("/api/jobs/refilter", { method: "POST" });
-          const passed = res?.passed ?? 0;
-          const rejected = res?.rejected ?? 0;
-          showToast(`Refilter complete: ${passed} passed, ${rejected} rejected.`, "success");
-          await Promise.all([loadSummary(), loadJobs()]);
-          window.dispatchEvent(new CustomEvent("pr:refilter-done"));
-        } catch (err) {
-          showToast(`Refilter failed: ${err.message}`, "error");
-        } finally {
-          refilterBtn.disabled = false;
-          refilterBtn.textContent = prevText;
-        }
+        await runWithBtnSpinner(refilterBtn, async () => {
+          try {
+            const res = await apiFetch("/api/jobs/refilter", { method: "POST" });
+            const passed = res?.passed ?? 0;
+            const rejected = res?.rejected ?? 0;
+            showToast(`Refilter complete: ${passed} passed, ${rejected} rejected.`, "success");
+            await Promise.all([loadSummary(), loadJobs()]);
+            window.dispatchEvent(new CustomEvent("pr:refilter-done"));
+          } catch (err) {
+            showToast(`Refilter failed: ${err.message}`, "error");
+          }
+        }, "Refiltering...");
       });
     }
 
@@ -3011,40 +3134,35 @@
           confirmSubmitted = true;
         }
 
-        tailorPdfBtn.disabled = true;
-        const prevText = tailorPdfBtn.textContent;
-        tailorPdfBtn.textContent = "Generating...";
-        try {
+        await runWithBtnSpinner(tailorPdfBtn, async () => {
           try {
-            await apiFetch(`/api/jobs/${job.id}/tailor`, {
-              method: "POST",
-              body: JSON.stringify({ confirm_submitted: confirmSubmitted }),
-            });
-          } catch (err) {
-            if (err && err.status === 409 && !confirmSubmitted) {
-              const ok = window.confirm(
-                "This job is already marked as submitted (" + job.status + "). Regenerate anyway and reset status to TAILORED?"
-              );
-              if (!ok) return;
+            try {
               await apiFetch(`/api/jobs/${job.id}/tailor`, {
                 method: "POST",
-                body: JSON.stringify({ confirm_submitted: true }),
+                body: JSON.stringify({ confirm_submitted: confirmSubmitted }),
               });
-            } else {
-              throw err;
+            } catch (err) {
+              if (err && err.status === 409 && !confirmSubmitted) {
+                const ok = window.confirm(
+                  "This job is already marked as submitted (" + job.status + "). Regenerate anyway and reset status to TAILORED?"
+                );
+                if (!ok) return;
+                await apiFetch(`/api/jobs/${job.id}/tailor`, {
+                  method: "POST",
+                  body: JSON.stringify({ confirm_submitted: true }),
+                });
+              } else {
+                throw err;
+              }
             }
+            showToast(`Tailored PDF generated for job #${job.id}.`, "success");
+            await Promise.all([selectJob(job.id), loadJobs(), loadSummary()]);
+          } catch (err) {
+            showToast(`Generate PDF failed: ${err.message}`, "error");
           }
-          showToast(`Tailored PDF generated for job #${job.id}.`, "success");
-          await Promise.all([selectJob(job.id), loadJobs(), loadSummary()]);
-        } catch (err) {
-          showToast(`Generate PDF failed: ${err.message}`, "error");
-        } finally {
-          tailorPdfBtn.disabled = false;
-          if (state.selectedJobDetail && state.selectedJobDetail.id === job.id) {
-            tailorPdfBtn.textContent = state.selectedJobDetail.has_pdf ? "Regenerate" : "Generate";
-          } else {
-            tailorPdfBtn.textContent = prevText;
-          }
+        }, "Generating...");
+        if (state.selectedJobDetail && state.selectedJobDetail.id === job.id) {
+          tailorPdfBtn.textContent = state.selectedJobDetail.has_pdf ? "Regenerate" : "Generate";
         }
       });
     }
@@ -3054,42 +3172,40 @@
         if (!state.selectedJobId) return;
         const nextStatus = btn.dataset.statusAction;
         const note = el("status-note-input").value.trim() || null;
-        btn.disabled = true;
-        try {
-          const updated = await apiFetch(`/api/jobs/${state.selectedJobId}/status`, {
-            method: "POST",
-            body: JSON.stringify({ status: nextStatus, note }),
-          });
-          el("status-note-input").value = "";
-          renderJobDetail(updated);
-          showToast(`Job #${state.selectedJobId} marked ${nextStatus}.`, "success");
-          await Promise.all([loadSummary(), loadJobs(), loadAnalytics()]);
-        } catch (err) {
-          showToast(`Status update failed: ${err.message}`, "error");
-        } finally {
-          btn.disabled = false;
-        }
+        await runWithBtnSpinner(btn, async () => {
+          try {
+            const updated = await apiFetch(`/api/jobs/${state.selectedJobId}/status`, {
+              method: "POST",
+              body: JSON.stringify({ status: nextStatus, note }),
+            });
+            el("status-note-input").value = "";
+            renderJobDetail(updated);
+            showToast(`Job #${state.selectedJobId} marked ${nextStatus}.`, "success");
+            await Promise.all([loadSummary(), loadJobs(), loadAnalytics()]);
+          } catch (err) {
+            showToast(`Status update failed: ${err.message}`, "error");
+          }
+        });
       });
     });
 
     el("launch-apply-btn").addEventListener("click", async () => {
       if (!state.selectedJobId) return;
       const btn = el("launch-apply-btn");
-      btn.disabled = true;
-      try {
-        const res = await apiFetch(`/api/jobs/${state.selectedJobId}/launch-apply`, {
-          method: "POST",
-          body: JSON.stringify({ spawn: true }),
-        });
-        const box = el("launch-command-box");
-        box.textContent = res.command;
-        box.classList.remove("hidden");
-        showToast("Launched HITL Apply window.", "success");
-      } catch (err) {
-        showToast(`Launch failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          const res = await apiFetch(`/api/jobs/${state.selectedJobId}/launch-apply`, {
+            method: "POST",
+            body: JSON.stringify({ spawn: true }),
+          });
+          const box = el("launch-command-box");
+          box.textContent = res.command;
+          box.classList.remove("hidden");
+          showToast("Launched HITL Apply window.", "success");
+        } catch (err) {
+          showToast(`Launch failed: ${err.message}`, "error");
+        }
+      }, "Launching...");
     });
 
     ["board-filter-ats", "board-filter-source", "board-filter-state"].forEach((id) => {
@@ -3100,25 +3216,24 @@
     el("save-lifecycle-btn").addEventListener("click", async () => {
       if (!state.selectedJobId) return;
       const btn = el("save-lifecycle-btn");
-      btn.disabled = true;
-      try {
-        const updated = await apiFetch(`/api/jobs/${state.selectedJobId}/lifecycle`, {
-          method: "POST",
-          body: JSON.stringify({
-            status: el("lifecycle-status").value,
-            follow_up_at: el("lifecycle-follow-up").value,
-            interview_stage: el("lifecycle-stage").value,
-            outcome_notes: el("lifecycle-notes").value,
-          }),
-        });
-        renderJobDetail(updated);
-        showToast(`Saved outcome for job #${state.selectedJobId}.`, "success");
-        await Promise.all([loadSummary(), loadJobs(), loadAnalytics()]);
-      } catch (err) {
-        showToast(`Failed to save outcome: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          const updated = await apiFetch(`/api/jobs/${state.selectedJobId}/lifecycle`, {
+            method: "POST",
+            body: JSON.stringify({
+              status: el("lifecycle-status").value,
+              follow_up_at: el("lifecycle-follow-up").value,
+              interview_stage: el("lifecycle-stage").value,
+              outcome_notes: el("lifecycle-notes").value,
+            }),
+          });
+          renderJobDetail(updated);
+          showToast(`Saved outcome for job #${state.selectedJobId}.`, "success");
+          await Promise.all([loadSummary(), loadJobs(), loadAnalytics()]);
+        } catch (err) {
+          showToast(`Failed to save outcome: ${err.message}`, "error");
+        }
+      }, "Saving...");
     });
 
     async function setCompanyOverrideFromDetail(targetRule) {
@@ -3149,26 +3264,24 @@
 
     el("prefer-company-btn").addEventListener("click", async () => {
       const btn = el("prefer-company-btn");
-      btn.disabled = true;
-      try {
-        await setCompanyOverrideFromDetail("preferred");
-      } catch (err) {
-        showToast(`Prefer company failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          await setCompanyOverrideFromDetail("preferred");
+        } catch (err) {
+          showToast(`Prefer company failed: ${err.message}`, "error");
+        }
+      });
     });
 
     el("block-company-btn").addEventListener("click", async () => {
       const btn = el("block-company-btn");
-      btn.disabled = true;
-      try {
-        await setCompanyOverrideFromDetail("blocked");
-      } catch (err) {
-        showToast(`Block company failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          await setCompanyOverrideFromDetail("blocked");
+        } catch (err) {
+          showToast(`Block company failed: ${err.message}`, "error");
+        }
+      });
     });
 
     let vaultTimer = null;
@@ -3198,26 +3311,25 @@
         return;
       }
       const btn = el("vault-save-new-btn");
-      btn.disabled = true;
-      try {
-        await apiFetch("/api/answer-pool", {
-          method: "POST",
-          body: JSON.stringify({
-            question_text: qVal,
-            answer_text: aVal,
-            tag: "Human",
-          }),
-        });
-        el("vault-new-question").value = "";
-        el("vault-new-answer").value = "";
-        el("vault-add-form").classList.add("hidden");
-        showToast("Added Q&A to Answer Pool as Human.", "success");
-        await Promise.all([loadVault(), loadSummary()]);
-      } catch (err) {
-        showToast(`Failed to add answer: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          await apiFetch("/api/answer-pool", {
+            method: "POST",
+            body: JSON.stringify({
+              question_text: qVal,
+              answer_text: aVal,
+              tag: "Human",
+            }),
+          });
+          el("vault-new-question").value = "";
+          el("vault-new-answer").value = "";
+          el("vault-add-form").classList.add("hidden");
+          showToast("Added Q&A to Answer Pool as Human.", "success");
+          await Promise.all([loadVault(), loadSummary()]);
+        } catch (err) {
+          showToast(`Failed to add answer: ${err.message}`, "error");
+        }
+      }, "Saving...");
     });
 
     el("jobs-intake-toggle-btn").addEventListener("click", () => {
@@ -3238,25 +3350,24 @@
         return;
       }
       const btn = el("jobs-intake-submit-btn");
-      btn.disabled = true;
-      try {
-        const res = await apiFetch("/api/jobs/intake", {
-          method: "POST",
-          body: JSON.stringify({
-            input_text: rawInput,
-            profile: el("jobs-intake-profile").value || null,
-          }),
-        });
-        const msg = `Ingested: ${res.ingested}, Passed: ${res.passed}, Rejected: ${res.rejected}, Duplicates: ${res.duplicates}, Staged: ${res.staged}`;
-        el("jobs-intake-status").textContent = msg;
-        el("jobs-intake-input").value = "";
-        showToast(msg, "success");
-        await Promise.all([loadSummary(), loadJobs()]);
-      } catch (err) {
-        showToast(`Job intake failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          const res = await apiFetch("/api/jobs/intake", {
+            method: "POST",
+            body: JSON.stringify({
+              input_text: rawInput,
+              profile: el("jobs-intake-profile").value || null,
+            }),
+          });
+          const msg = `Ingested: ${res.ingested}, Passed: ${res.passed}, Rejected: ${res.rejected}, Duplicates: ${res.duplicates}, Staged: ${res.staged}`;
+          el("jobs-intake-status").textContent = msg;
+          el("jobs-intake-input").value = "";
+          showToast(msg, "success");
+          await Promise.all([loadSummary(), loadJobs()]);
+        } catch (err) {
+          showToast(`Job intake failed: ${err.message}`, "error");
+        }
+      }, "Adding...");
     });
 
     el("theme-toggle-btn").addEventListener("click", toggleTheme);
@@ -3275,26 +3386,29 @@
     });
 
     el("refresh-btn").addEventListener("click", async () => {
-      try {
-        await Promise.all([loadSummary(), loadJobs(), loadBoards(), loadFiltersMeta()]);
-        if (state.selectedJobId) {
-          await selectJob(state.selectedJobId);
+      const btn = el("refresh-btn");
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          await Promise.all([loadSummary(), loadJobs(), loadBoards(), loadFiltersMeta()]);
+          if (state.selectedJobId) {
+            await selectJob(state.selectedJobId);
+          }
+          const activeTab = document.querySelector(".tab-btn.active")?.dataset.tab;
+          if (el("tab-home")?.classList.contains("active")) {
+            await loadHome();
+          } else if (activeTab === "analytics") {
+            await loadAnalytics();
+          } else if (activeTab === "vault") {
+            await loadVault();
+          } else if (activeTab === "resume-bank") {
+            await loadResumeBank();
+          }
+          window.dispatchEvent(new CustomEvent("pause-resume:refresh"));
+          showToast("Dashboard refreshed.", "success");
+        } catch (err) {
+          showToast(`Refresh failed: ${err.message}`, "error");
         }
-        const activeTab = document.querySelector(".tab-btn.active")?.dataset.tab;
-        if (el("tab-home")?.classList.contains("active")) {
-          await loadHome();
-        } else if (activeTab === "analytics") {
-          await loadAnalytics();
-        } else if (activeTab === "vault") {
-          await loadVault();
-        } else if (activeTab === "resume-bank") {
-          await loadResumeBank();
-        }
-        window.dispatchEvent(new CustomEvent("pause-resume:refresh"));
-        showToast("Dashboard refreshed.", "success");
-      } catch (err) {
-        showToast(`Refresh failed: ${err.message}`, "error");
-      }
+      });
     });
 
     document.querySelectorAll(".rb-subtab-btn").forEach((btn) => {
@@ -3319,35 +3433,33 @@
       const bank = syncRbHeaderFromDom();
       if (!bank) return;
       const btn = el("rb-save-bank-btn");
-      btn.disabled = true;
-      try {
-        const res = await apiFetch("/api/resume-bank/bank", {
-          method: "PUT",
-          body: JSON.stringify(bank),
-        });
-        applyLoadedResumeBank(res);
-        showRbResetFeedback("Saved bank.yaml.", res);
-        await afterResumeBankMutation();
-      } catch (err) {
-        showToast(`Save bank.yaml failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          const res = await apiFetch("/api/resume-bank/bank", {
+            method: "PUT",
+            body: JSON.stringify(bank),
+          });
+          applyLoadedResumeBank(res);
+          showRbResetFeedback("Saved bank.yaml.", res);
+          await afterResumeBankMutation();
+        } catch (err) {
+          showToast(`Save bank.yaml failed: ${err.message}`, "error");
+        }
+      }, "Saving...");
     });
 
     el("rb-preview-unsaved-bank-btn").addEventListener("click", async () => {
       const bank = syncRbHeaderFromDom();
       if (!bank) return;
       const btn = el("rb-preview-unsaved-bank-btn");
-      btn.disabled = true;
-      try {
-        await fetchResumeBankPreview({ bank });
-        showToast("Compiled unsaved Header & Limits preview.", "success");
-      } catch (err) {
-        showToast(`Preview failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          await fetchResumeBankPreview({ bank });
+          showToast("Compiled unsaved Header & Limits preview.", "success");
+        } catch (err) {
+          showToast(`Preview failed: ${err.message}`, "error");
+        }
+      }, "Compiling...");
     });
 
     el("rb-add-exp-btn").addEventListener("click", () => {
@@ -3380,34 +3492,32 @@
     el("rb-save-exp-btn").addEventListener("click", async () => {
       if (!state.resumeBank) return;
       const btn = el("rb-save-exp-btn");
-      btn.disabled = true;
-      try {
-        const res = await apiFetch("/api/resume-bank/experience", {
-          method: "PUT",
-          body: JSON.stringify({ experiences: state.resumeBank.experiences }),
-        });
-        applyLoadedResumeBank(res);
-        showRbResetFeedback("Saved experience.yaml.", res);
-        await afterResumeBankMutation();
-      } catch (err) {
-        showToast(`Save experience.yaml failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          const res = await apiFetch("/api/resume-bank/experience", {
+            method: "PUT",
+            body: JSON.stringify({ experiences: state.resumeBank.experiences }),
+          });
+          applyLoadedResumeBank(res);
+          showRbResetFeedback("Saved experience.yaml.", res);
+          await afterResumeBankMutation();
+        } catch (err) {
+          showToast(`Save experience.yaml failed: ${err.message}`, "error");
+        }
+      }, "Saving...");
     });
 
     el("rb-preview-unsaved-exp-btn").addEventListener("click", async () => {
       if (!state.resumeBank) return;
       const btn = el("rb-preview-unsaved-exp-btn");
-      btn.disabled = true;
-      try {
-        await fetchResumeBankPreview({ experiences: state.resumeBank.experiences });
-        showToast("Compiled unsaved Experience preview.", "success");
-      } catch (err) {
-        showToast(`Preview failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          await fetchResumeBankPreview({ experiences: state.resumeBank.experiences });
+          showToast("Compiled unsaved Experience preview.", "success");
+        } catch (err) {
+          showToast(`Preview failed: ${err.message}`, "error");
+        }
+      }, "Compiling...");
     });
 
     el("rb-add-edu-btn").addEventListener("click", () => {
@@ -3432,34 +3542,32 @@
     el("rb-save-edu-btn").addEventListener("click", async () => {
       if (!state.resumeBank) return;
       const btn = el("rb-save-edu-btn");
-      btn.disabled = true;
-      try {
-        const res = await apiFetch("/api/resume-bank/education", {
-          method: "PUT",
-          body: JSON.stringify({ educations: state.resumeBank.educations }),
-        });
-        applyLoadedResumeBank(res);
-        showRbResetFeedback("Saved education.yaml.", res);
-        await afterResumeBankMutation();
-      } catch (err) {
-        showToast(`Save education.yaml failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          const res = await apiFetch("/api/resume-bank/education", {
+            method: "PUT",
+            body: JSON.stringify({ educations: state.resumeBank.educations }),
+          });
+          applyLoadedResumeBank(res);
+          showRbResetFeedback("Saved education.yaml.", res);
+          await afterResumeBankMutation();
+        } catch (err) {
+          showToast(`Save education.yaml failed: ${err.message}`, "error");
+        }
+      }, "Saving...");
     });
 
     el("rb-preview-unsaved-edu-btn").addEventListener("click", async () => {
       if (!state.resumeBank) return;
       const btn = el("rb-preview-unsaved-edu-btn");
-      btn.disabled = true;
-      try {
-        await fetchResumeBankPreview({ educations: state.resumeBank.educations });
-        showToast("Compiled unsaved Education preview.", "success");
-      } catch (err) {
-        showToast(`Preview failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          await fetchResumeBankPreview({ educations: state.resumeBank.educations });
+          showToast("Compiled unsaved Education preview.", "success");
+        } catch (err) {
+          showToast(`Preview failed: ${err.message}`, "error");
+        }
+      }, "Compiling...");
     });
 
     if (window.ProfilePublications) {
@@ -3507,35 +3615,33 @@
       const skillsPayload = syncRbSkillsRulesFromDom();
       if (!skillsPayload) return;
       const btn = el("rb-save-skills-btn");
-      btn.disabled = true;
-      try {
-        const res = await apiFetch("/api/resume-bank/skills", {
-          method: "PUT",
-          body: JSON.stringify(skillsPayload),
-        });
-        applyLoadedResumeBank(res);
-        showRbResetFeedback("Saved skills.yaml.", res);
-        await afterResumeBankMutation();
-      } catch (err) {
-        showToast(`Save skills.yaml failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          const res = await apiFetch("/api/resume-bank/skills", {
+            method: "PUT",
+            body: JSON.stringify(skillsPayload),
+          });
+          applyLoadedResumeBank(res);
+          showRbResetFeedback("Saved skills.yaml.", res);
+          await afterResumeBankMutation();
+        } catch (err) {
+          showToast(`Save skills.yaml failed: ${err.message}`, "error");
+        }
+      }, "Saving...");
     });
 
     el("rb-preview-unsaved-skills-btn").addEventListener("click", async () => {
       const skillsPayload = syncRbSkillsRulesFromDom();
       if (!skillsPayload) return;
       const btn = el("rb-preview-unsaved-skills-btn");
-      btn.disabled = true;
-      try {
-        await fetchResumeBankPreview({ skills: skillsPayload });
-        showToast("Compiled unsaved Skills preview.", "success");
-      } catch (err) {
-        showToast(`Preview failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          await fetchResumeBankPreview({ skills: skillsPayload });
+          showToast("Compiled unsaved Skills preview.", "success");
+        } catch (err) {
+          showToast(`Preview failed: ${err.message}`, "error");
+        }
+      }, "Compiling...");
     });
 
     el("rb-new-project-btn").addEventListener("click", () => {
@@ -3573,41 +3679,39 @@
         return;
       }
       const btn = el("rb-save-template-btn");
-      btn.disabled = true;
-      try {
-        const res = await apiFetch("/api/resume-bank/template", {
-          method: "PUT",
-          body: JSON.stringify({ content: tplText }),
-        });
-        if (state.resumeBank) {
-          state.resumeBank.template = { is_custom: res.is_custom, content: res.content };
-          renderRbTemplateSection();
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          const res = await apiFetch("/api/resume-bank/template", {
+            method: "PUT",
+            body: JSON.stringify({ content: tplText }),
+          });
+          if (state.resumeBank) {
+            state.resumeBank.template = { is_custom: res.is_custom, content: res.content };
+            renderRbTemplateSection();
+          }
+          showRbResetFeedback("Saved custom template.tex.", res);
+          await afterResumeBankMutation();
+        } catch (err) {
+          showToast(`Save template failed: ${err.message}`, "error");
         }
-        showRbResetFeedback("Saved custom template.tex.", res);
-        await afterResumeBankMutation();
-      } catch (err) {
-        showToast(`Save template failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      }, "Saving...");
     });
 
     el("rb-reset-template-btn").addEventListener("click", async () => {
       const btn = el("rb-reset-template-btn");
-      btn.disabled = true;
-      try {
-        const res = await apiFetch("/api/resume-bank/template", { method: "DELETE" });
-        if (state.resumeBank) {
-          state.resumeBank.template = { is_custom: res.is_custom, content: res.content };
-          renderRbTemplateSection();
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          const res = await apiFetch("/api/resume-bank/template", { method: "DELETE" });
+          if (state.resumeBank) {
+            state.resumeBank.template = { is_custom: res.is_custom, content: res.content };
+            renderRbTemplateSection();
+          }
+          showRbResetFeedback("Reset to default template.", res);
+          await afterResumeBankMutation();
+        } catch (err) {
+          showToast(`Reset template failed: ${err.message}`, "error");
         }
-        showRbResetFeedback("Reset to default template.", res);
-        await afterResumeBankMutation();
-      } catch (err) {
-        showToast(`Reset template failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      }, "Resetting...");
     });
 
     el("rb-import-tex-btn").addEventListener("click", async () => {
@@ -3629,43 +3733,41 @@
       if (errText) errText.textContent = "";
 
       const btn = el("rb-import-tex-btn");
-      btn.disabled = true;
-      try {
-        const res = await apiFetch("/api/resume-bank/import-tex", {
-          method: "POST",
-          body: JSON.stringify({
-            tex_content: texRaw,
-            smart_import: el("rb-import-smart-toggle").checked,
-          }),
-        });
-        applyLoadedResumeBank(res);
-        showRbResetFeedback("Imported .tex into Resume Bank.", res);
-        await afterResumeBankMutation();
-      } catch (err) {
-        const msg = `Import .tex failed: ${err.message}`;
-        if (errText) {
-          errText.textContent = msg;
-        } else {
-          errBox.textContent = msg;
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          const res = await apiFetch("/api/resume-bank/import-tex", {
+            method: "POST",
+            body: JSON.stringify({
+              tex_content: texRaw,
+              smart_import: el("rb-import-smart-toggle").checked,
+            }),
+          });
+          applyLoadedResumeBank(res);
+          showRbResetFeedback("Imported .tex into Resume Bank.", res);
+          await afterResumeBankMutation();
+        } catch (err) {
+          const msg = `Import .tex failed: ${err.message}`;
+          if (errText) {
+            errText.textContent = msg;
+          } else {
+            errBox.textContent = msg;
+          }
+          errBox.classList.remove("hidden");
+          showToast(msg, "error");
         }
-        errBox.classList.remove("hidden");
-        showToast(msg, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      }, "Importing...");
     });
 
     el("rb-preview-btn").addEventListener("click", async () => {
       const btn = el("rb-preview-btn");
-      btn.disabled = true;
-      try {
-        await fetchResumeBankPreview(null);
-        showToast("Compiled Base Resume Preview.", "success");
-      } catch (err) {
-        showToast(`Preview failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          await fetchResumeBankPreview(null);
+          showToast("Compiled Base Resume Preview.", "success");
+        } catch (err) {
+          showToast(`Preview failed: ${err.message}`, "error");
+        }
+      }, "Compiling...");
     });
 
     el("rb-preview-unsaved-tpl-btn").addEventListener("click", async () => {
@@ -3675,15 +3777,14 @@
         return;
       }
       const btn = el("rb-preview-unsaved-tpl-btn");
-      btn.disabled = true;
-      try {
-        await fetchResumeBankPreview({ template_tex: tplText });
-        showToast("Compiled unsaved template preview.", "success");
-      } catch (err) {
-        showToast(`Template preview failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
+      await runWithBtnSpinner(btn, async () => {
+        try {
+          await fetchResumeBankPreview({ template_tex: tplText });
+          showToast("Compiled unsaved template preview.", "success");
+        } catch (err) {
+          showToast(`Template preview failed: ${err.message}`, "error");
+        }
+      }, "Compiling...");
     });
   }
 
