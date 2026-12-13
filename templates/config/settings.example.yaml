@@ -18,6 +18,8 @@ pipeline:
   tailor_max_workers: 3              # Parallel tailoring workers
   fit_batch_size: 10                 # Jobs per batched fit-scorer prompt
   fit_max_workers: 2                 # Concurrent fit-scorer batch workers
+  allow_multi_page_resume: false     # When false, enforces 1-page resumes
+  max_resume_pages: 2                # Max pages (2..5) when allow_multi_page_resume is true
   run_stale_check_before_tailor: true
   run_answer_drafting: true
   lockfile_path: "data/pipeline.lock"

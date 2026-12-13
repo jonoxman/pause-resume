@@ -184,7 +184,8 @@
     if (opts.step !== undefined) input.step = String(opts.step);
     if (opts.disabled) input.disabled = true;
     input.addEventListener("input", () => onChange(input.value));
-    createSettingRow(stack, label, input, opts);
+    const row = createSettingRow(stack, label, input, opts);
+    return { row, input };
   }
 
   function addCheckboxField(stack, label, checked, onChange, opts = {}) {
@@ -194,7 +195,8 @@
     input.checked = Boolean(checked);
     if (opts.disabled) input.disabled = true;
     input.addEventListener("change", () => onChange(input.checked));
-    createSettingRow(stack, label, input, opts);
+    const row = createSettingRow(stack, label, input, opts);
+    return { row, input };
   }
 
   function addSelectField(stack, label, value, options, onChange, opts = {}) {
@@ -385,6 +387,49 @@
     addTextField(pipeCard.stack, "Digest Directory", pipe.digest_dir, (v) => {
       pipe.digest_dir = v.trim();
     });
+    let maxPagesField = null;
+    addCheckboxField(
+      pipeCard.stack,
+      "Allow multi-page resumes",
+      pipe.allow_multi_page_resume,
+      (checked) => {
+        pipe.allow_multi_page_resume = checked;
+        if (
+          checked &&
+          (pipe.max_resume_pages === undefined ||
+            pipe.max_resume_pages === null ||
+            pipe.max_resume_pages < 2)
+        ) {
+          pipe.max_resume_pages = 2;
+          if (maxPagesField) {
+            maxPagesField.input.value = "2";
+          }
+        }
+        if (maxPagesField) {
+          maxPagesField.input.disabled = !checked;
+          maxPagesField.row.style.display = checked ? "" : "none";
+        }
+      },
+      { hint: "Default off (1 page). Enable to allow 2-5 page tailored resumes." }
+    );
+    maxPagesField = addTextField(
+      pipeCard.stack,
+      "Maximum Resume Pages",
+      pipe.max_resume_pages ?? 2,
+      (v) => {
+        const parsed = parseIntOr(v, 2);
+        pipe.max_resume_pages = Math.min(5, Math.max(2, parsed));
+      },
+      {
+        type: "number",
+        min: 2,
+        max: 5,
+        step: 1,
+        disabled: !pipe.allow_multi_page_resume,
+        hint: "Allowed range: 2 to 5 pages when multi-page resumes are enabled.",
+      }
+    );
+    maxPagesField.row.style.display = pipe.allow_multi_page_resume ? "" : "none";
     addCheckboxField(
       pipeCard.stack,
       "Run Stale Check Before Tailor",
@@ -1272,6 +1317,7 @@
         text: "Settings saved to settings.yaml and applied to dashboard actions.",
       };
       showToast("Settings saved", "success");
+      window.dispatchEvent(new CustomEvent("pr:settings-saved"));
     } catch (err) {
       state.banner = {
         type: "error",

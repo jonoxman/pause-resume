@@ -435,3 +435,69 @@ def test_tailor_single_job_submitted_confirmation_and_cli_yes(tmp_path: Path):
         )
     assert rc == 0
     assert db.get_job(jid, db_path=db_file)["status"] == "TAILORED"
+
+
+def test_fit_and_compile_selection_multipage_limit_and_rollback(tmp_path: Path):
+    import shutil
+    from resume_agent.core import resume_bank
+    from resume_agent.tailoring import run_agent
+
+    bank_dir = tmp_path / "resume_bank"
+    shutil.copytree(PROJECT_ROOT / "templates" / "resume_bank", bank_dir)
+    bank = resume_bank.load_resume_bank(bank_dir)
+    sel = resume_bank.resolve_selection(bank, {})
+
+    # 1. When max_pages=2 and initial compile is 2 pages with healthy fill, no trimming occurs
+    calls: list[int] = []
+
+    def compile_2p_ok(_tex: str) -> build_resume.CompileResult:
+        calls.append(1)
+        return build_resume.CompileResult(ok=True, pages=2, fill_ratio=0.95, pdf_bytes=b"%PDF-1.4\n")
+
+    _tex, res, _final_sel = run_agent.fit_and_compile_selection(
+        bank, sel, compile_fn=compile_2p_ok, max_pages=2
+    )
+    assert res.ok and res.pages == 2
+    assert len(calls) == 1
+
+    # 2. When max_pages=2 and initial compile is 1 page with low fill, do NOT force promotion
+    promo_calls: list[int] = []
+
+    def compile_1p_when_2p_allowed(_tex: str) -> build_resume.CompileResult:
+        promo_calls.append(1)
+        return build_resume.CompileResult(ok=True, pages=1, fill_ratio=0.50, pdf_bytes=b"%PDF-1.4\n")
+
+    _tex, res_1p, _sel_1p = run_agent.fit_and_compile_selection(
+        bank, sel, compile_fn=compile_1p_when_2p_allowed, max_pages=2
+    )
+    assert res_1p.ok and res_1p.pages == 1
+    assert len(promo_calls) == 1
+
+    # 3. When max_pages=2 and initial compile is 3 pages, trims down to 2 pages
+    trim_calls: list[int] = []
+
+    def compile_3p_then_2p(_tex: str) -> build_resume.CompileResult:
+        trim_calls.append(1)
+        pages = 3 if len(trim_calls) == 1 else 2
+        return build_resume.CompileResult(ok=True, pages=pages, fill_ratio=0.85, pdf_bytes=b"%PDF-1.4\n")
+
+    _tex, res_trim, _sel_trim = run_agent.fit_and_compile_selection(
+        bank, sel, compile_fn=compile_3p_then_2p, max_pages=2
+    )
+    assert res_trim.ok and res_trim.pages == 2
+    assert len(trim_calls) == 2
+
+    # 4. Underfill promotion at pages == max_pages rolls back if promotion causes pages > max_pages
+    if sel.backup_bullets or sel.backup_generic_skills:
+        rb_calls: list[int] = []
+
+        def compile_underfill_then_overflow(_tex: str) -> build_resume.CompileResult:
+            rb_calls.append(1)
+            if len(rb_calls) == 1:
+                return build_resume.CompileResult(ok=True, pages=2, fill_ratio=0.30, pdf_bytes=b"%PDF-1.4\n")
+            return build_resume.CompileResult(ok=True, pages=3, fill_ratio=0.90, pdf_bytes=b"%PDF-1.4\n")
+
+        _tex, res_rb, _sel_rb = run_agent.fit_and_compile_selection(
+            bank, sel, compile_fn=compile_underfill_then_overflow, max_pages=2
+        )
+        assert res_rb.ok and res_rb.pages == 2

@@ -174,3 +174,25 @@ def test_profile_runtime_resume_bank_inheritance_and_overrides(tmp_path: Path):
     assert loaded["personal"]["email"] == "override@example.com"
     assert loaded["links"]["github"] == "https://github.com/janedoe"
     assert len(loaded["education"]) == 2
+
+
+def test_multipage_resume_settings_validation_and_helper():
+    defaults = config_loader.validate_settings_data({})
+    assert defaults["pipeline"]["allow_multi_page_resume"] is False
+    assert defaults["pipeline"]["max_resume_pages"] == 2
+    assert config_loader.get_effective_max_resume_pages(defaults) == 1
+    assert config_loader.get_effective_max_resume_pages(None) == 1
+
+    enabled_3 = config_loader.validate_settings_data(
+        {"pipeline": {"allow_multi_page_resume": True, "max_resume_pages": 3}}
+    )
+    assert enabled_3["pipeline"]["allow_multi_page_resume"] is True
+    assert enabled_3["pipeline"]["max_resume_pages"] == 3
+    assert config_loader.get_effective_max_resume_pages(enabled_3) == 3
+
+    for bad_pages in (1, 6, 0, -1, True, "2", 2.5):
+        with pytest.raises(ConfigValidationError, match="max_resume_pages"):
+            config_loader.validate_settings_data({"pipeline": {"max_resume_pages": bad_pages}})
+
+    with pytest.raises(ConfigValidationError, match="allow_multi_page_resume"):
+        config_loader.validate_settings_data({"pipeline": {"allow_multi_page_resume": "yes"}})
