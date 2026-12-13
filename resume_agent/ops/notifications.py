@@ -38,19 +38,35 @@ CREATE TABLE IF NOT EXISTS notifications (
 """
 
 
+_NOTIFICATION_HINTS = {
+    RESUME_LAYOUT_OVERFLOW_KEY: "Fix profile fields to clear",
+    PROFILE_OUTDATED_KEY: "Run Pre-Filter to clear",
+    CUSTOM_AI_INSTRUCTIONS_KEY: "Click to view",
+}
+
+
+def _hint_for_notification(key: str, dismissible: bool) -> str:
+    if key in _NOTIFICATION_HINTS:
+        return _NOTIFICATION_HINTS[key]
+    return "Click to view" if dismissible else "Resolve issue to clear"
+
+
 def _ensure_table(conn: sqlite3.Connection) -> None:
     conn.execute(_CREATE_NOTIFICATIONS_TABLE_SQL)
 
 
 def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    key = str(row["key"])
+    dismissible = bool(row["dismissible"])
     return {
-        "key": str(row["key"]),
+        "key": key,
         "urgency": str(row["urgency"]),
         "title": str(row["title"]),
         "message": str(row["message"]),
         "target_tab": str(row["target_tab"]),
         "target_subtab": row["target_subtab"],
-        "dismissible": bool(row["dismissible"]),
+        "dismissible": dismissible,
+        "hint": _hint_for_notification(key, dismissible),
         "active": bool(row["active"]),
         "dismissed_at": row["dismissed_at"],
         "created_at": str(row["created_at"]),
