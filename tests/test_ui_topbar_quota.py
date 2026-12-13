@@ -479,6 +479,7 @@ def test_quick_actions_strip_subtitles_endpoints_navigation_and_spinners(tmp_pat
 
                 if parsed.path in (
                     "/api/ops/discover",
+                    "/api/ops/ai-filter",
                     "/api/ops/run-agent",
                     "/api/ops/batch-apply",
                     "/api/ops/maintenance",
@@ -533,11 +534,12 @@ def test_quick_actions_strip_subtitles_endpoints_navigation_and_spinners(tmp_pat
             page.route("http://127.0.0.1:8765/**", handle_route)
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
-            # Verify all 5 tiles & their settings subtitles (#qa-review-answers removed)
+            # Verify all 6 tiles & their settings subtitles (#qa-review-answers removed)
             assert page.locator("#qa-review-answers").count() == 0
-            assert page.locator("#quick-actions-strip .quick-action-tile").count() == 5
+            assert page.locator("#quick-actions-strip .quick-action-tile").count() == 6
             assert page.locator("#qa-discover-sub").inner_text().strip() == "All sources (2 boards)"
             assert page.locator("#qa-refilter-sub").inner_text().strip() == "engineering · ≥ 65"
+            assert page.locator("#qa-ai-filter-sub").inner_text().strip() == "Batch: 20"
             assert page.locator("#qa-tailor-sub").inner_text().strip() == "Batch: 4"
             assert page.locator("#qa-batch-apply-sub").inner_text().strip() == "Limit: 7 · 2 tabs"
             assert page.locator("#qa-maintenance-sub").inner_text().strip() == "Ghosted: 21d · Keep: 45d"
@@ -553,7 +555,12 @@ def test_quick_actions_strip_subtitles_endpoints_navigation_and_spinners(tmp_pat
             # Click each background task tile twice, verify spinner while running, then finish task
             for tile_id, expected_path, expected_payload in (
                 ("#qa-discover", "/api/ops/discover", {"source_mode": "all", "dry_run": False}),
-                ("#qa-tailor", "/api/ops/run-agent", {"max_jobs": 4, "dry_run": False}),
+                ("#qa-ai-filter", "/api/ops/ai-filter", {"max_jobs": 20, "dry_run": False}),
+                (
+                    "#qa-tailor",
+                    "/api/ops/run-agent",
+                    {"max_jobs": 4, "dry_run": False, "include_unfiltered": False},
+                ),
                 ("#qa-batch-apply", "/api/ops/batch-apply", {"limit": 7, "parallel_tabs": 2, "dry_run": False}),
                 ("#qa-maintenance", "/api/ops/maintenance", {"task": "all", "dry_run": False}),
             ):

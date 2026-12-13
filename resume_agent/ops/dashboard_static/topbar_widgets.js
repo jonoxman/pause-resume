@@ -20,6 +20,8 @@
 
   const TASK_TO_ACTION = {
     discover: "discover",
+    "ai-filter": "ai-filter",
+    ai_filter: "ai-filter",
     "run-agent": "tailor",
     tailor: "tailor",
     "batch-apply": "batch-apply",
@@ -27,12 +29,20 @@
   };
 
   const AI_TASK_TYPES = new Set([
+    "ai-filter",
+    "ai_filter",
     "run-agent",
     "tailor",
     "run-pipeline",
     "draft-answers",
     "batch-apply",
   ]);
+
+  const NOTIFICATION_KEY_HINTS = {
+    resume_layout_overflow: "Fix profile fields to clear",
+    profile_outdated: "Run Pre-Filter to clear",
+    custom_ai_instructions: "Click to view",
+  };
 
   async function requestJson(url, options = {}) {
     if (typeof pr().apiFetch === "function") {
@@ -88,6 +98,21 @@
       .sort((a, b) => urgencyRank(b.urgency) - urgencyRank(a.urgency));
   }
 
+  function getNotificationHint(notif) {
+    if (!notif || typeof notif !== "object") return "Click to view";
+    if (typeof notif.hint === "string" && notif.hint.trim()) {
+      return notif.hint.trim();
+    }
+    const key = String(notif.key || notif.id || "").trim();
+    if (key && NOTIFICATION_KEY_HINTS[key]) {
+      return NOTIFICATION_KEY_HINTS[key];
+    }
+    if (notif.dismissible === true) {
+      return notif.subtitle || notif.detail || "Click to view";
+    }
+    return "Click to view";
+  }
+
   function renderNotifications() {
     const tile = byId("tile-notifications");
     const titleEl = byId("tile-notifications-title");
@@ -131,11 +156,10 @@
 
     if (top.dismissible === true) {
       dismissBtn.classList.remove("hidden");
-      metaEl.textContent = top.subtitle || top.detail || "Click to view";
     } else {
       dismissBtn.classList.add("hidden");
-      metaEl.textContent = top.hint || "Run Filter to clear";
     }
+    metaEl.textContent = getNotificationHint(top);
   }
 
   async function loadNotifications() {
@@ -255,9 +279,48 @@
     pr().loadBoards?.();
   }
 
+  function handleKpiStatusClick(status) {
+    if (!status) return;
+    pr().activateTab?.("jobs");
+    const selectEl = byId("filter-status");
+    if (selectEl) {
+      const hasOption = Array.from(selectEl.options).some((opt) => opt.value === status);
+      if (!hasOption) {
+        const opt = document.createElement("option");
+        opt.value = status;
+        opt.textContent = status;
+        selectEl.appendChild(opt);
+      }
+      selectEl.value = status;
+    }
+    pr().loadJobs?.({ resetPage: true });
+  }
+
+  function updateSummaryKpis(summary) {
+    const aiFilteredEl = byId("kpi-ai-filtered");
+    if (aiFilteredEl) {
+      const sc = summary?.status_counts || {};
+      aiFilteredEl.textContent = String(sc.AI_FILTER_PASSED ?? 0);
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // 3. Second Row: One-Click Quick-Action Pipeline Tiles
   // ---------------------------------------------------------------------------
+
+  function getAiFilterMaxJobs() {
+    const p = state.settings?.pipeline || {};
+    const raw = p.ai_filter_max_jobs;
+    if (raw === undefined || raw === null || raw === "") return 20;
+    if (String(raw).trim().toLowerCase() === "all") return 0;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed === 0) return 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 20;
+  }
+
+  function getAllowTailorWithoutAiFilter() {
+    return Boolean(state.settings?.pipeline?.allow_tailor_without_ai_filter);
+  }
 
   function getTailorBatchSize() {
     const p = state.settings?.pipeline || {};
@@ -374,21 +437,32 @@
       state.summary = summaryRes.value;
     }
 
-    // 1. Find Jobs subtitle
+    updateSummaryKpis(state.summary);
+
+    const sc = state.summary?.status_counts || {};
+    const ec = state.summary?.eligible_counts || {};
+
+    // 1. Find Jobs subtitle & eligible count
     const discoverSub = byId("qa-discover-sub");
+    const discoverElig = byId("qa-discover-eligible");
+    const src = sourcesRes.status === "fulfilled" ? sourcesRes.value : null;
+    const boardCount = Array.isArray(src?.ats_boards)
+      ? src.ats_boards.length
+      : state.summary?.board_counts?.active;
     if (discoverSub) {
-      const src = sourcesRes.status === "fulfilled" ? sourcesRes.value : null;
-      const boardCount = Array.isArray(src?.ats_boards)
-        ? src.ats_boards.length
-        : state.summary?.board_counts?.active;
       setTileSubtitle(
         discoverSub,
         typeof boardCount === "number" ? `All sources (${boardCount} boards)` : "All sources",
       );
     }
+    if (discoverElig) {
+      const activeBoards = state.summary?.board_counts?.active ?? boardCount ?? 0;
+      discoverElig.textContent = `${activeBoards} active boards`;
+    }
 
-    // 2. Filter subtitle
+    // 2. Pre-Filter subtitle & eligible count
     const refilterSub = byId("qa-refilter-sub");
+    const refilterElig = byId("qa-refilter-eligible");
     if (refilterSub) {
       const f = filtersRes.status === "fulfilled" ? filtersRes.value : null;
       const profileName = f?.active_profile || "default";
@@ -401,26 +475,65 @@
           : `Profile: ${profileName}`,
       );
     }
+    if (refilterElig) {
+      const prefilterCount = ec.prefilter ?? ec.refilter ?? sc.DISCOVERED ?? 0;
+      refilterElig.textContent = `${prefilterCount} eligible`;
+    }
 
-    // 3. Batch Tailor subtitle
+    // 3. Filter (AI Fit Assessment) subtitle & eligible count
+    const aiFilterSub = byId("qa-ai-filter-sub");
+    const aiFilterElig = byId("qa-ai-filter-eligible");
+    if (aiFilterSub) {
+      const aiMax = getAiFilterMaxJobs();
+      setTileSubtitle(aiFilterSub, aiMax === 0 ? "Batch: All" : `Batch: ${aiMax}`);
+    }
+    if (aiFilterElig) {
+      const aiFilterCount = ec.ai_filter ?? sc.PREFILTER_PASSED ?? 0;
+      aiFilterElig.textContent = `${aiFilterCount} eligible`;
+    }
+
+    // 4. Tailor subtitle & eligible count
     const tailorSub = byId("qa-tailor-sub");
+    const tailorElig = byId("qa-tailor-eligible");
     if (tailorSub) {
       setTileSubtitle(tailorSub, `Batch: ${getTailorBatchSize()}`);
     }
+    if (tailorElig) {
+      const allowOverride = getAllowTailorWithoutAiFilter();
+      const tailorFallback = allowOverride
+        ? Number(sc.AI_FILTER_PASSED ?? 0) + Number(sc.PREFILTER_PASSED ?? 0)
+        : Number(sc.AI_FILTER_PASSED ?? 0);
+      const tailorCount = allowOverride
+        ? (ec.tailor_with_override ?? tailorFallback)
+        : (ec.tailor ?? tailorFallback);
+      tailorElig.textContent = `${tailorCount} eligible`;
+    }
 
-    // 4. Batch Apply subtitle
+    // 5. Batch Apply subtitle & eligible count
     const applySub = byId("qa-batch-apply-sub");
+    const applyElig = byId("qa-batch-apply-eligible");
     if (applySub) {
       const { limit, parallelTabs } = getBatchApplyConfig();
       setTileSubtitle(applySub, `Limit: ${limit} · ${parallelTabs} tabs`);
     }
+    if (applyElig) {
+      const applyFallback = Number(sc.TAILORED ?? 0) + Number(sc.READY_FOR_REVIEW ?? 0);
+      const applyCount = ec.batch_apply ?? applyFallback;
+      applyElig.textContent = `${applyCount} eligible`;
+    }
 
-    // 5. Maintenance subtitle
+    // 6. Maintenance subtitle & eligible count
     const maintSub = byId("qa-maintenance-sub");
+    const maintElig = byId("qa-maintenance-eligible");
     if (maintSub) {
       const ghosted = state.settings?.lifecycle?.ghosted_after_days ?? 30;
       const keep = state.settings?.maintenance?.digest_retention_days ?? 60;
       setTileSubtitle(maintSub, `Ghosted: ${ghosted}d · Keep: ${keep ?? "all"}d`);
+    }
+    if (maintElig) {
+      const totalTracked = Object.values(sc).reduce((acc, v) => acc + (Number(v) || 0), 0);
+      const maintCount = ec.maintenance ?? state.summary?.total_jobs ?? totalTracked;
+      maintElig.textContent = `${maintCount} tracked`;
     }
   }
 
@@ -513,7 +626,7 @@
           refreshQuickActionMetadata(),
         ]);
       } catch (err) {
-        showToast(`Filter failed: ${err.message}`, "error");
+        showToast(`Pre-Filter failed: ${err.message}`, "error");
       } finally {
         state.syncActionInFlight = null;
         syncQuickActionLoadingStates();
@@ -521,7 +634,7 @@
       return;
     }
 
-    // Background ops tasks: discover, tailor, batch-apply, maintenance
+    // Background ops tasks: discover, ai-filter, tailor, batch-apply, maintenance
     state.activeTaskAction = action;
     state.backgroundTaskRunning = true;
     syncQuickActionLoadingStates();
@@ -533,11 +646,24 @@
           method: "POST",
           body: JSON.stringify({ source_mode: "all", dry_run: false }),
         });
+      } else if (action === "ai-filter") {
+        const maxJobsRaw = getAiFilterMaxJobs();
+        res = await requestJson("/api/ops/ai-filter", {
+          method: "POST",
+          body: JSON.stringify({
+            max_jobs: maxJobsRaw === 0 ? "all" : maxJobsRaw,
+            dry_run: false,
+          }),
+        });
       } else if (action === "tailor") {
         const maxJobs = getTailorBatchSize();
         res = await requestJson("/api/ops/run-agent", {
           method: "POST",
-          body: JSON.stringify({ max_jobs: maxJobs, dry_run: false }),
+          body: JSON.stringify({
+            max_jobs: maxJobs,
+            dry_run: false,
+            include_unfiltered: getAllowTailorWithoutAiFilter(),
+          }),
         });
       } else if (action === "batch-apply") {
         const { limit, parallelTabs } = getBatchApplyConfig();
@@ -711,6 +837,13 @@
       boardsTile.addEventListener("click", handleActiveBoardsClick);
       bindKeyActivate(boardsTile, handleActiveBoardsClick);
     }
+
+    document.querySelectorAll("[data-kpi-status]").forEach((tile) => {
+      const status = tile.dataset.kpiStatus;
+      if (!status) return;
+      tile.addEventListener("click", () => handleKpiStatusClick(status));
+      bindKeyActivate(tile, () => handleKpiStatusClick(status));
+    });
 
     document.querySelectorAll(".quick-action-tile[data-action]").forEach((tile) => {
       tile.addEventListener("click", () => {

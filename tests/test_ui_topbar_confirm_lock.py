@@ -1,4 +1,4 @@
-"""Unit and headless Chromium UI tests for the 5-tile Quick Actions section,
+"""Unit and headless Chromium UI tests for the 6-tile Quick Actions section,
 2-click 2-second confirmation, concurrency lock, and zero external CDN hygiene.
 """
 
@@ -254,12 +254,13 @@ def test_quick_actions_structure_five_tiles_section_header_and_zero_cdn(tmp_path
             assert page.locator("#qa-review-answers").count() == 0
 
             tiles = page.locator("#quick-actions-strip .quick-action-tile")
-            assert tiles.count() == 5
+            assert tiles.count() == 6
 
             expected = [
                 ("qa-discover", "Find Jobs"),
-                ("qa-refilter", "Filter"),
-                ("qa-tailor", "Batch Tailor"),
+                ("qa-refilter", "Pre-Filter"),
+                ("qa-ai-filter", "Filter"),
+                ("qa-tailor", "Tailor"),
                 ("qa-batch-apply", "Batch Apply"),
                 ("qa-maintenance", "Maintenance"),
             ]
@@ -403,14 +404,14 @@ def test_quick_actions_concurrency_lock_blocks_and_shows_error_toast(tmp_path: P
             assert page.locator("#qa-discover .quick-action-spinner").is_visible()
             assert len(recorded_calls) == 1
 
-            # All other 4 tiles must be .is-blocked
-            for other_id in ("#qa-refilter", "#qa-tailor", "#qa-batch-apply", "#qa-maintenance"):
+            # All other 5 tiles must be .is-blocked
+            for other_id in ("#qa-refilter", "#qa-ai-filter", "#qa-tailor", "#qa-batch-apply", "#qa-maintenance"):
                 assert "is-blocked" in (page.locator(other_id).get_attribute("class") or "")
                 assert page.locator(f"{other_id} .quick-action-spinner").is_hidden()
 
             # Clicking any other tile (even twice) must NOT start a task, must NOT arm confirmation,
             # must display an error toast, and must preserve #qa-discover's spinner.
-            for other_id in ("#qa-tailor", "#qa-refilter", "#qa-maintenance"):
+            for other_id in ("#qa-ai-filter", "#qa-tailor", "#qa-refilter", "#qa-maintenance"):
                 page.locator(other_id).click()
                 page.locator(other_id).click()
                 assert page.locator(".quick-action-tile.is-confirming").count() == 0

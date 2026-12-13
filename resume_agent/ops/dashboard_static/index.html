@@ -63,21 +63,25 @@
     </div>
 
     <section class="summary-strip" aria-label="Pipeline Summary">
-      <article class="kpi-card" data-filter-status="TAILORED">
+      <article class="kpi-card kpi-card-clickable" data-kpi-status="TAILORED" data-filter-status="TAILORED" tabindex="0" role="button">
         <span class="kpi-label">Tailored</span>
         <strong class="kpi-value" id="kpi-tailored">0</strong>
       </article>
-      <article class="kpi-card" data-filter-status="READY_FOR_REVIEW">
+      <article class="kpi-card kpi-card-clickable" data-kpi-status="READY_FOR_REVIEW" data-filter-status="READY_FOR_REVIEW" tabindex="0" role="button">
         <span class="kpi-label">Ready for Review</span>
         <strong class="kpi-value" id="kpi-ready">0</strong>
       </article>
-      <article class="kpi-card" data-filter-status="SUBMITTED">
+      <article class="kpi-card kpi-card-clickable" data-kpi-status="SUBMITTED" data-filter-status="SUBMITTED" tabindex="0" role="button">
         <span class="kpi-label">Submitted</span>
         <strong class="kpi-value" id="kpi-submitted">0</strong>
       </article>
-      <article class="kpi-card" data-filter-status="PREFILTER_PASSED">
+      <article class="kpi-card kpi-card-clickable" data-kpi-status="PREFILTER_PASSED" data-filter-status="PREFILTER_PASSED" tabindex="0" role="button">
         <span class="kpi-label">Prefilter Passed</span>
         <strong class="kpi-value" id="kpi-prefilter">0</strong>
+      </article>
+      <article class="kpi-card kpi-card-clickable" id="tile-ai-filtered" data-kpi-status="AI_FILTER_PASSED" tabindex="0" role="button">
+        <span class="kpi-label">AI Filtered</span>
+        <strong class="kpi-value" id="kpi-ai-filtered">0</strong>
       </article>
       <article class="kpi-card kpi-card-clickable" id="tile-active-boards" tabindex="0" role="button" aria-label="View Active ATS Boards">
         <span class="kpi-label">Active Boards</span>
@@ -110,27 +114,48 @@
             <span class="quick-action-spinner hidden" aria-hidden="true"></span>
           </div>
           <span class="qa-subtitle" id="qa-discover-sub">All sources</span>
+          <span class="qa-eligible" id="qa-discover-eligible">0 active boards</span>
         </button>
         <button type="button" class="quick-action-tile" id="qa-refilter" data-action="refilter">
           <div class="qa-head">
-            <span class="qa-title">Filter</span>
+            <span class="qa-title">Pre-Filter</span>
             <span class="quick-action-spinner hidden" aria-hidden="true"></span>
           </div>
           <span class="qa-subtitle" id="qa-refilter-sub">Active profile</span>
+          <span class="qa-eligible" id="qa-refilter-eligible">0 eligible</span>
+        </button>
+        <button type="button" class="quick-action-tile" id="qa-ai-filter" data-action="ai-filter">
+          <div class="qa-head">
+            <span class="qa-title-wrap">
+              <span class="qa-title">Filter</span>
+              <svg class="qa-ai-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
+            </span>
+            <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+          </div>
+          <span class="qa-subtitle" id="qa-ai-filter-sub">Batch: 20</span>
+          <span class="qa-eligible" id="qa-ai-filter-eligible">0 eligible</span>
         </button>
         <button type="button" class="quick-action-tile" id="qa-tailor" data-action="tailor">
           <div class="qa-head">
-            <span class="qa-title">Batch Tailor</span>
+            <span class="qa-title-wrap">
+              <span class="qa-title">Tailor</span>
+              <svg class="qa-ai-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
+            </span>
             <span class="quick-action-spinner hidden" aria-hidden="true"></span>
           </div>
           <span class="qa-subtitle" id="qa-tailor-sub">Batch: 3</span>
+          <span class="qa-eligible" id="qa-tailor-eligible">0 eligible</span>
         </button>
         <button type="button" class="quick-action-tile" id="qa-batch-apply" data-action="batch-apply">
           <div class="qa-head">
-            <span class="qa-title">Batch Apply</span>
+            <span class="qa-title-wrap">
+              <span class="qa-title">Batch Apply</span>
+              <svg class="qa-ai-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
+            </span>
             <span class="quick-action-spinner hidden" aria-hidden="true"></span>
           </div>
           <span class="qa-subtitle" id="qa-batch-apply-sub">Limit: 5 &middot; 3 tabs</span>
+          <span class="qa-eligible" id="qa-batch-apply-eligible">0 eligible</span>
         </button>
         <button type="button" class="quick-action-tile" id="qa-maintenance" data-action="maintenance">
           <div class="qa-head">
@@ -138,6 +163,7 @@
             <span class="quick-action-spinner hidden" aria-hidden="true"></span>
           </div>
           <span class="qa-subtitle" id="qa-maintenance-sub">Ghosted: 30d &middot; Keep: 60d</span>
+          <span class="qa-eligible" id="qa-maintenance-eligible">0 tracked</span>
         </button>
       </section>
     </div>
