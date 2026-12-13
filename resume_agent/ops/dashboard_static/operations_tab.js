@@ -387,6 +387,7 @@
           const st = task?.status || "finished";
           const kind = st === "completed" ? "success" : st === "failed" ? "error" : "info";
           showToast(`${label} ${st}.`, kind);
+          window.dispatchEvent(new CustomEvent("pr:ai-task-done", { detail: { task: label } }));
           await refreshAfterTaskCompletion();
         } else {
           await loadTaskHistory();
@@ -764,7 +765,67 @@
       );
     }
 
+    const prefilterBtn = el("ops-prefilter-btn");
+    if (prefilterBtn) {
+      prefilterBtn.addEventListener("click", () =>
+        withButtonSpinner(prefilterBtn, async () => {
+          try {
+            const res = await apiFetch("/api/jobs/refilter", { method: "POST" });
+            const passed = res?.passed ?? 0;
+            const rejected = res?.rejected ?? 0;
+            const staged = res?.staged ?? 0;
+            const msg = `Pre-Filter complete: ${passed} passed, ${rejected} rejected, ${staged} staged.`;
+            setActionStatus(msg);
+            showToast(msg, "success");
+            window.dispatchEvent(new CustomEvent("pr:refilter-done"));
+            await refreshAfterTaskCompletion();
+          } catch (err) {
+            showToast(`Pre-Filter failed: ${err.message}`, "error");
+          }
+        })
+      );
+    }
+
+    async function launchAiFilter(maxJobs, triggerBtn) {
+      await withButtonSpinner(triggerBtn, async () => {
+        try {
+          const res = await apiFetch("/api/ops/ai-filter", {
+            method: "POST",
+            body: JSON.stringify({
+              max_jobs: maxJobs,
+              dry_run: isDryRun(),
+            }),
+          });
+          await handleTaskLaunchResponse(res, `AI Fit Filter (${maxJobs})`);
+        } catch (err) {
+          showToast(`AI Fit Filtering failed: ${err.message}`, "error");
+        }
+      });
+    }
+
+    document.querySelectorAll("#ops-ai-filter-presets [data-ai-filter-max]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const raw = btn.dataset.aiFilterMax;
+        const maxJobs = raw === "all" ? "all" : Number.parseInt(raw, 10);
+        launchAiFilter(maxJobs, btn);
+      });
+    });
+
+    const aiFilterCustomBtn = el("ops-ai-filter-custom-btn");
+    if (aiFilterCustomBtn) {
+      aiFilterCustomBtn.addEventListener("click", () => {
+        const input = el("ops-ai-filter-custom-input");
+        const val = Number.parseInt(input?.value || "", 10);
+        if (!Number.isFinite(val) || val < 1) {
+          showToast("Enter a valid positive integer for custom AI filter batch size.", "error");
+          return;
+        }
+        launchAiFilter(val, aiFilterCustomBtn);
+      });
+    }
+
     async function launchBatchTailor(maxJobs, triggerBtn) {
+      const includeUnfiltered = Boolean(el("ops-tailor-include-unfiltered")?.checked);
       await withButtonSpinner(triggerBtn, async () => {
         try {
           const res = await apiFetch("/api/ops/run-agent", {
@@ -772,6 +833,7 @@
             body: JSON.stringify({
               max_jobs: maxJobs,
               dry_run: isDryRun(),
+              include_unfiltered: includeUnfiltered,
             }),
           });
           await handleTaskLaunchResponse(res, `Batch tailor (${maxJobs})`);
@@ -944,16 +1006,29 @@
     }
   }
 
+  async function syncTailorIncludeUnfilteredFromSettings() {
+    const cb = el("ops-tailor-include-unfiltered");
+    if (!cb) return;
+    try {
+      const data = await apiFetch("/api/settings");
+      cb.checked = Boolean(data?.pipeline?.allow_tailor_without_ai_filter);
+    } catch (_) {
+      // Ignore transient settings load errors
+    }
+  }
+
   function refreshOperationsTab() {
     pollCurrentTask();
     loadBackups();
     scheduleHistoryRefresh();
+    syncTailorIncludeUnfilteredFromSettings();
   }
 
   function init() {
     if (!el("tab-operations")) return;
     bindOperationsEvents();
     bindDangerZone();
+    syncTailorIncludeUnfilteredFromSettings();
 
     if (typeof pr().makeCardCollapsible === "function") {
       pr().makeCardCollapsible(el("ops-backups-card"));
@@ -962,6 +1037,10 @@
       pr().attachScrollJumpTop(el("ops-backups-wrap"));
     }
   }
+
+  window.addEventListener("pr:settings-saved", () => {
+    syncTailorIncludeUnfilteredFromSettings();
+  });
 
   window.addEventListener("pause-resume:tab", (ev) => {
     if (ev?.detail?.tab === "operations") {

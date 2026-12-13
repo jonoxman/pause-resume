@@ -185,6 +185,7 @@
               <option value="OFFER">OFFER</option>
               <option value="REJECTED">REJECTED</option>
               <option value="GHOSTED">GHOSTED</option>
+              <option value="AI_FILTER_PASSED">AI_FILTER_PASSED</option>
               <option value="PREFILTER_PASSED">PREFILTER_PASSED</option>
               <option value="FAILED">FAILED</option>
               <option value="CLOSED_OR_SKIPPED">CLOSED_OR_SKIPPED</option>
@@ -426,6 +427,7 @@
                 <div class="filter-group">
                   <label for="lifecycle-status">Lifecycle Status</label>
                   <select id="lifecycle-status">
+                    <option value="AI_FILTER_PASSED">AI_FILTER_PASSED</option>
                     <option value="TAILORED">TAILORED</option>
                     <option value="READY_FOR_REVIEW">READY_FOR_REVIEW</option>
                     <option value="SUBMITTED">SUBMITTED</option>
@@ -1145,14 +1147,14 @@
           <div class="ops-card-body">
             <div class="ops-subsection">
               <div class="ops-subsection-head">
-                <h3>Full Daily Pipeline</h3>
-                <button type="button" id="run-daily-btn" class="btn btn-primary btn-sm">Run Pipeline</button>
+                <h3>1. Full Daily Pipeline</h3>
+                <button type="button" id="run-daily-btn" class="btn btn-primary btn-sm">Run Full Pipeline</button>
               </div>
-              <p class="muted">Runs discovery, prefiltering, batch tailoring, answer drafting, and maintenance end-to-end.</p>
+              <p class="muted">Runs discovery, prefiltering, AI fit filtering, batch tailoring, answer drafting, and maintenance end-to-end.</p>
             </div>
 
             <div class="ops-subsection">
-              <h3>Find Jobs (Discovery Only)</h3>
+              <h3>2. Discovery (Find Jobs)</h3>
               <div class="ops-inline-row">
                 <select id="ops-discover-source" aria-label="Discovery source">
                   <option value="all">All Sources</option>
@@ -1166,7 +1168,32 @@
             </div>
 
             <div class="ops-subsection">
-              <h3>Batch Tailoring (<span class="mono">run_agent.py</span>)</h3>
+              <div class="ops-subsection-head">
+                <h3>3. Pre-Filter (Deterministic Rules)</h3>
+                <button type="button" id="ops-prefilter-btn" class="btn btn-secondary btn-sm">Run Pre-Filter</button>
+              </div>
+              <p class="muted">Re-evaluates discovered and prefiltered jobs against deterministic rules and resume-bank match thresholds.</p>
+            </div>
+
+            <div class="ops-subsection">
+              <h3>4. AI Fit Filtering</h3>
+              <p class="muted">Runs LLM fit scoring on <span class="mono">PREFILTER_PASSED</span> jobs to promote matches to <span class="mono">AI_FILTER_PASSED</span>.</p>
+              <div class="ops-inline-row">
+                <div class="action-buttons" id="ops-ai-filter-presets">
+                  <button type="button" class="btn btn-secondary btn-sm" data-ai-filter-max="5">Filter 5</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-ai-filter-max="10">Filter 10</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-ai-filter-max="20">Filter 20</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-ai-filter-max="all">Filter All</button>
+                </div>
+                <div class="ops-custom-batch">
+                  <input type="number" id="ops-ai-filter-custom-input" min="1" step="1" placeholder="Custom #" aria-label="Custom AI filter batch size">
+                  <button type="button" id="ops-ai-filter-custom-btn" class="btn btn-primary btn-sm">Run Custom</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="ops-subsection">
+              <h3>5. Batch Tailoring (Tailoring Only)</h3>
               <div class="ops-inline-row">
                 <div class="action-buttons" id="ops-tailor-presets">
                   <button type="button" class="btn btn-secondary btn-sm" data-tailor-max="5">Tailor 5</button>
@@ -1179,10 +1206,15 @@
                   <button type="button" id="ops-tailor-custom-btn" class="btn btn-primary btn-sm">Run Custom</button>
                 </div>
               </div>
+              <label class="ops-checkbox-inline" for="ops-tailor-include-unfiltered">
+                <input type="checkbox" id="ops-tailor-include-unfiltered">
+                <span>Include jobs not yet AI-filtered</span>
+              </label>
+              <small class="muted">When enabled, tailoring runs on <span class="mono">PREFILTER_PASSED</span> jobs without LLM fit scoring.</small>
             </div>
 
             <div class="ops-subsection">
-              <h3>Batch Apply</h3>
+              <h3>6. Batch Apply</h3>
               <div class="ops-inline-row ops-batch-apply-row">
                 <div class="ops-compact-field">
                   <label for="ops-batch-apply-limit">Job Limit</label>
