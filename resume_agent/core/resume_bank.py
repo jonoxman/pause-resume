@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import re
 import shutil
 import tempfile
 import time
-from typing import Any, Iterable, Mapping, Optional, Sequence
+from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Sequence
 import yaml
 
 from resume_agent.core import config_loader
@@ -1387,12 +1388,10 @@ def _is_user_author(author: str, user_full_name: str) -> bool:
 
 
 def _render_kept_authors(authors: list[str], kept_indices: list[int]) -> str:
-    """Renders kept author indices in order, inserting `\\textit{et al.}` for any omitted gaps."""
-    parts: list[str] = []
-    for pos, idx in enumerate(kept_indices):
-        if pos > 0 and idx > kept_indices[pos - 1] + 1:
-            parts.append(r"\textit{et al.}")
-        parts.append(authors[idx])
+    """Renders kept author indices in order, placing `\\textit{et al.}` at the end when any author is omitted."""
+    parts = [authors[idx] for idx in kept_indices]
+    if len(kept_indices) < len(authors):
+        parts.append(r"\textit{et al.}")
     return ", ".join(parts)
 
 
@@ -2427,7 +2426,116 @@ def reset_template_tex(bank_dir: Path) -> ResumeBank:
     return load_resume_bank(resolved_bank, validate_latex=True)
 
 
-def preview_staged_bank(
+def fit_selection_to_max_pages(
+    bank: ResumeBank,
+    initial_selection: ResolvedSelection,
+    *,
+    max_pages: int,
+    compile_fn: Callable[[str], tuple[bytes, int, Optional[float]]],
+) -> tuple[bytes, int, Optional[float], ResolvedSelection]:
+    """
+    Compiles `initial_selection` via `compile_fn` and, when `pages > max_pages`,
+    deterministically drops non-pinned/optional content in priority order:
+      1. Non-required optional bullets (keeping >= 1 bullet per entry)
+      2. Unpinned/optional projects and publications (respecting pinned_sections)
+      3. Optional non-pinned experience/education items and optional coursework
+      4. Non-`always_include` skills
+    until `pages <= max_pages` or no droppable optional items remain.
+    """
+    page_limit = max(1, int(max_pages))
+    sel = initial_selection.copy()
+    tex = render_resume_tex(bank, sel)
+    pdf_bytes, pages, fill_ratio = compile_fn(tex)
+    if pages <= page_limit:
+        return pdf_bytes, pages, fill_ratio, sel
+
+    def _recompile() -> None:
+        nonlocal pdf_bytes, pages, fill_ratio
+        cand_tex = render_resume_tex(bank, sel)
+        pdf_bytes, pages, fill_ratio = compile_fn(cand_tex)
+
+    # 1. Drop non-required optional bullets (never required bullets; keep >= 1 per entry)
+    for _kind, entry_id, bullet_id in sel.optional_bullet_priority:
+        if pages <= page_limit:
+            return pdf_bytes, pages, fill_ratio, sel
+        bullets = sel.selected_bullets.get(entry_id)
+        if bullets and bullet_id in bullets and len(bullets) > 1:
+            bullets.remove(bullet_id)
+            _recompile()
+
+    # 2a. Drop unpinned/optional projects (keep >= 1 if section is pinned)
+    proj_sec_pinned = "projects" in bank.pinned_sections
+    for pid in sel.optional_project_priority:
+        if pages <= page_limit:
+            return pdf_bytes, pages, fill_ratio, sel
+        if proj_sec_pinned and len(sel.project_ids) <= 1:
+            break
+        if pid in sel.project_ids:
+            sel.project_ids.remove(pid)
+            sel.selected_bullets.pop(pid, None)
+            _recompile()
+
+    # 2b. Drop unpinned/optional publications (keep >= 1 if section is pinned)
+    pub_sec_pinned = "publications" in bank.pinned_sections
+    for pid in sel.optional_publication_priority:
+        if pages <= page_limit:
+            return pdf_bytes, pages, fill_ratio, sel
+        if pub_sec_pinned and len(sel.publication_ids) <= 1:
+            break
+        if pid in sel.publication_ids:
+            sel.publication_ids.remove(pid)
+            _recompile()
+
+    # 3a. Drop optional non-pinned experience items (keep >= 1 if section is pinned)
+    exp_map = bank.experience_by_id()
+    exp_sec_pinned = "experience" in bank.pinned_sections
+    for eid in [x for x in reversed(sel.experience_ids) if x in exp_map and not exp_map[x].pinned]:
+        if pages <= page_limit:
+            return pdf_bytes, pages, fill_ratio, sel
+        if exp_sec_pinned and len(sel.experience_ids) <= 1:
+            break
+        sel.experience_ids.remove(eid)
+        sel.selected_bullets.pop(eid, None)
+        _recompile()
+
+    # 3b. Drop optional coursework, then optional non-pinned education items
+    for edu_id, cw_id in sel.optional_coursework_priority:
+        if pages <= page_limit:
+            return pdf_bytes, pages, fill_ratio, sel
+        cws = sel.selected_coursework.get(edu_id)
+        if cws and cw_id in cws:
+            cws.remove(cw_id)
+            _recompile()
+
+    edu_map = bank.education_by_id()
+    edu_sec_pinned = "education" in bank.pinned_sections
+    for eid in [x for x in reversed(sel.education_ids) if x in edu_map and not edu_map[x].pinned]:
+        if pages <= page_limit:
+            return pdf_bytes, pages, fill_ratio, sel
+        if edu_sec_pinned and len(sel.education_ids) <= 1:
+            break
+        sel.education_ids.remove(eid)
+        sel.selected_coursework.pop(eid, None)
+        _recompile()
+
+    # 4. Drop non-always_include skills (keep >= 1 if skills section is pinned)
+    skill_map = bank.skill_by_id()
+    skills_sec_pinned = "skills" in bank.pinned_sections
+    for sid in sel.optional_skill_priority:
+        if pages <= page_limit:
+            return pdf_bytes, pages, fill_ratio, sel
+        sk = skill_map.get(sid)
+        if sk and sid in sel.selected_skills_by_cat.get(sk.category, []):
+            if skills_sec_pinned and sum(len(v) for v in sel.selected_skills_by_cat.values()) <= 1:
+                break
+            sel.selected_skills_by_cat[sk.category].remove(sid)
+            _recompile()
+
+    return pdf_bytes, pages, fill_ratio, sel
+
+
+@contextmanager
+def _staged_bank_context(
     bank_dir: Path,
     *,
     bank_payload: Optional[Mapping[str, Any]] = None,
@@ -2438,17 +2546,11 @@ def preview_staged_bank(
     project_payload: Optional[Mapping[str, Any]] = None,
     project_target_id: Optional[str] = None,
     template_tex: Optional[str] = None,
-    mode: str = "default",
-) -> str:
+) -> Iterator[ResumeBank]:
     """
     Stages `bank_dir` in a temporary directory with optional unsaved overrides,
-    validates schema and LaTeX syntax without mutating `bank_dir`, and returns
-    rendered LaTeX source for the requested preview mode ('default' or 'all').
+    validates schema and LaTeX syntax without mutating `bank_dir`, and yields the loaded `ResumeBank`.
     """
-    clean_mode = (mode or "default").strip().lower()
-    if clean_mode not in ("default", "all"):
-        raise ResumeBankValidationError(f"Invalid preview mode {mode!r}. Allowed: ('default', 'all').")
-
     resolved_bank = Path(bank_dir).resolve()
     if not resolved_bank.is_dir():
         raise FileNotFoundError(f"Resume bank directory not found: {resolved_bank}")
@@ -2510,10 +2612,96 @@ def preview_staged_bank(
             validate_template_tex(template_tex)
             (stage_dir / "template.tex").write_text(template_tex, encoding="utf-8")
 
-        bank = load_resume_bank(stage_dir, validate_latex=True)
+        yield load_resume_bank(stage_dir, validate_latex=True)
+
+
+def preview_staged_bank(
+    bank_dir: Path,
+    *,
+    bank_payload: Optional[Mapping[str, Any]] = None,
+    experience_payload: Optional[Sequence[Mapping[str, Any]]] = None,
+    education_payload: Optional[Sequence[Mapping[str, Any]]] = None,
+    skills_payload: Optional[Mapping[str, Any]] = None,
+    publications_payload: Optional[Sequence[Mapping[str, Any]]] = None,
+    project_payload: Optional[Mapping[str, Any]] = None,
+    project_target_id: Optional[str] = None,
+    template_tex: Optional[str] = None,
+    mode: str = "default",
+) -> str:
+    """
+    Stages `bank_dir` in a temporary directory with optional unsaved overrides,
+    validates schema and LaTeX syntax without mutating `bank_dir`, and returns
+    rendered LaTeX source for the requested preview mode ('default' or 'all').
+    """
+    clean_mode = (mode or "default").strip().lower()
+    if clean_mode not in ("default", "all"):
+        raise ResumeBankValidationError(f"Invalid preview mode {mode!r}. Allowed: ('default', 'all').")
+
+    with _staged_bank_context(
+        bank_dir,
+        bank_payload=bank_payload,
+        experience_payload=experience_payload,
+        education_payload=education_payload,
+        skills_payload=skills_payload,
+        publications_payload=publications_payload,
+        project_payload=project_payload,
+        project_target_id=project_target_id,
+        template_tex=template_tex,
+    ) as bank:
         selection = (
             build_all_selection(bank)
             if clean_mode == "all"
             else resolve_selection(bank, {})
         )
         return render_resume_tex(bank, selection)
+
+
+def compile_staged_bank_preview(
+    bank_dir: Path,
+    *,
+    compile_fn: Callable[[str], tuple[bytes, int, Optional[float]]],
+    bank_payload: Optional[Mapping[str, Any]] = None,
+    experience_payload: Optional[Sequence[Mapping[str, Any]]] = None,
+    education_payload: Optional[Sequence[Mapping[str, Any]]] = None,
+    skills_payload: Optional[Mapping[str, Any]] = None,
+    publications_payload: Optional[Sequence[Mapping[str, Any]]] = None,
+    project_payload: Optional[Mapping[str, Any]] = None,
+    project_target_id: Optional[str] = None,
+    template_tex: Optional[str] = None,
+    mode: str = "default",
+    max_pages: Optional[int] = None,
+) -> tuple[bytes, int, Optional[float]]:
+    """
+    Stages `bank_dir`, compiles the preview via `compile_fn`, and for `mode='default'`
+    with `max_pages` set, enforces `pages <= max_pages` by deterministically trimming
+    non-pinned/optional content. `mode='all'` (Unrestricted Preview) skips page-limit trimming.
+    """
+    clean_mode = (mode or "default").strip().lower()
+    if clean_mode not in ("default", "all"):
+        raise ResumeBankValidationError(f"Invalid preview mode {mode!r}. Allowed: ('default', 'all').")
+
+    with _staged_bank_context(
+        bank_dir,
+        bank_payload=bank_payload,
+        experience_payload=experience_payload,
+        education_payload=education_payload,
+        skills_payload=skills_payload,
+        publications_payload=publications_payload,
+        project_payload=project_payload,
+        project_target_id=project_target_id,
+        template_tex=template_tex,
+    ) as bank:
+        if clean_mode == "all":
+            selection = build_all_selection(bank)
+            return compile_fn(render_resume_tex(bank, selection))
+
+        selection = resolve_selection(bank, {})
+        if max_pages is not None:
+            pdf_bytes, pages, fill_ratio, _ = fit_selection_to_max_pages(
+                bank,
+                selection,
+                max_pages=max_pages,
+                compile_fn=compile_fn,
+            )
+            return pdf_bytes, pages, fill_ratio
+        return compile_fn(render_resume_tex(bank, selection))

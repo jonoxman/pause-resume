@@ -388,8 +388,9 @@ def test_pub_authors_step3_always_keeps_first_user_and_last_in_order(user_index:
 
     parts = resume_bank._split_latex_comma_list(out)
     assert parts[0] == "A. Johnson"
-    assert parts[-1] == "F. Moore"
-    assert r"\textit{et al.}" in parts
+    assert parts[-1] == r"\textit{et al.}"
+    assert parts[-2] == "F. Moore"
+    assert parts.count(r"\textit{et al.}") == 1
 
     shortened_all = [resume_bank._shorten_author_to_initial(a) for a in authors_list]
     if 0 <= user_index < len(authors_list):
@@ -400,14 +401,7 @@ def test_pub_authors_step3_always_keeps_first_user_and_last_in_order(user_index:
     kept_indices = [shortened_all.index(p) for p in parts if p != r"\textit{et al.}"]
     assert kept_indices == sorted(kept_indices)
     assert len(set(kept_indices)) == len(kept_indices)
-
-    # Every "\textit{et al.}" must correspond strictly to an omitted gap (never adjacent kept authors)
-    for i, p in enumerate(parts):
-        if p == r"\textit{et al.}":
-            assert 0 < i < len(parts) - 1
-            prev_idx = shortened_all.index(parts[i - 1])
-            next_idx = shortened_all.index(parts[i + 1])
-            assert next_idx > prev_idx + 1
+    assert len(kept_indices) < len(shortened_all)
 
 
 def test_pub_authors_adjacent_user_does_not_insert_et_al_between_adjacent_authors():
@@ -419,8 +413,12 @@ def test_pub_authors_adjacent_user_does_not_insert_et_al_between_adjacent_author
         user_full_name="Bob Williams",
         max_line_units=90.0,
     )
-    assert out_adj_first.startswith(r"A. Johnson, B. Williams, \textit{et al.}")
-    assert out_adj_first.endswith("G. Hopper")
+    parts_first = resume_bank._split_latex_comma_list(out_adj_first)
+    assert parts_first[0] == "A. Johnson"
+    assert "B. Williams" in parts_first
+    assert parts_first[-2] == "G. Hopper"
+    assert parts_first[-1] == r"\textit{et al.}"
+    assert parts_first.count(r"\textit{et al.}") == 1
 
     # Tight budget so only mandatory indices {0, 5, 6} fit
     out_adj_last = resume_bank.format_publication_authors_for_line(
@@ -429,8 +427,12 @@ def test_pub_authors_adjacent_user_does_not_insert_et_al_between_adjacent_author
         user_full_name="Frank Moore",
         max_line_units=90.0,
     )
-    assert out_adj_last.startswith(r"A. Johnson, \textit{et al.}")
-    assert out_adj_last.endswith("F. Moore, G. Hopper")
+    parts_last = resume_bank._split_latex_comma_list(out_adj_last)
+    assert parts_last[0] == "A. Johnson"
+    assert "F. Moore" in parts_last
+    assert parts_last[-2] == "G. Hopper"
+    assert parts_last[-1] == r"\textit{et al.}"
+    assert parts_last.count(r"\textit{et al.}") == 1
 
 
 @pytest.mark.parametrize(
@@ -508,4 +510,7 @@ def test_render_resume_tex_passes_bank_header_full_name_end_to_end(tmp_path: Pat
     assert "E. Rostova" in pub_sec
     assert r"\textbf{E. Rostova}" in pub_sec
     assert "I. Adler" in pub_sec
-    assert pub_sec.count(r"\textit{et al.}") >= 4
+    assert pub_sec.count(r"\textit{et al.}") == 2
+    for line in pub_sec.splitlines():
+        if r"\textit{et al.}" in line:
+            assert r"\textit{et al.}" in line.split(r"\\")[0].strip().split(",")[-1]

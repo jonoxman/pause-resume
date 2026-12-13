@@ -705,6 +705,8 @@ def test_resume_bank_security_guards_and_frontend_assets(tmp_path: Path):
         assert dom_id in html
 
     assert "Base Resume Preview" in html
+    assert "Unrestricted Preview" in html
+    assert "Show all entries (ignore limits)" not in html
     assert "Live PDF Preview" not in html
     assert "prefers-color-scheme: dark" in css
     assert ".rb-skill-card[data-tier=\"1\"]" in css
@@ -934,3 +936,93 @@ def test_profile_api_save_preserves_tailored_jobs(tmp_path: Path):
     assert put_res.status_code == 200
     assert put_res.json()["profile"]["personal"]["country"] == "PAUSE_FOR_HUMAN"
     assert db.get_job(jid, db_path=fx["db_path"])["status"] == "TAILORED"
+
+
+def test_resume_bank_default_preview_enforces_page_limit_deterministically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    fx = _seed_resume_bank_fixture(tmp_path)
+    # Seed settings with strict 1-page limit
+    settings_path = tmp_path / "settings.yaml"
+    settings_path.write_text(
+        "pipeline:\n  allow_multi_page_resume: false\n  max_resume_pages: 1\n",
+        encoding="utf-8",
+    )
+
+    # Seed an optional experience entry so optional bullets + optional projects + optional exp + optional skills exist
+    exp_doc = yaml.safe_load((fx["bank_dir"] / "experience.yaml").read_text(encoding="utf-8"))
+    exp_list = list(exp_doc.get("experiences") or [])
+    exp_list.append(
+        {
+            "id": "exp_optional_extra",
+            "company": "Optional Overflow Corp",
+            "title": "Software Engineer",
+            "location": "Remote",
+            "dates": "2020 -- 2021",
+            "pinned": False,
+            "bullets": [
+                {"id": "opt_b1", "text": "Built optional overflow service.", "required": False},
+                {"id": "opt_b2", "text": "Reduced optional latency by 10\\%.", "required": False},
+            ],
+        }
+    )
+    resume_bank.save_experience_yaml(fx["bank_dir"], {"experiences": exp_list})
+
+    compiled_tex_history: list[str] = []
+
+    def _fake_overflow_until_trimmed(cmd, **kwargs):
+        cwd = Path(kwargs["cwd"])
+        tex = (cwd / "preview.tex").read_text(encoding="utf-8")
+        compiled_tex_history.append(tex)
+        # Simulate 2 pages (104% fill) as long as optional overflow content is still present
+        still_overflowing = (
+            "Optional Overflow Corp" in tex
+            or "Model Evaluation Harness" in tex
+            or "opt_b2" in tex
+            or "Reduced optional latency" in tex
+        )
+        pages = 2 if still_overflowing else 1
+        fill_str = "728.0pt/700.0pt" if still_overflowing else "640.0pt/700.0pt"
+        (cwd / "preview.pdf").write_bytes(b"%PDF-1.4\n%trimmed\n%%EOF\n")
+        (cwd / "preview.log").write_text(
+            f"Output written on preview.pdf ({pages} pages, 19842 bytes).\n"
+            f"RESUME_FILL_PT:{fill_str}\n",
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(dashboard.subprocess, "run", _fake_overflow_until_trimmed)
+    app = dashboard.create_app(
+        db_path=fx["db_path"],
+        settings_path=settings_path,
+        apply_config_path=fx["apply_cfg_path"],
+        operations_path=fx["ops_cfg_path"],
+        resume_bank_dir=fx["bank_dir"],
+        tailored_dir=fx["tailored_dir"],
+        queue_dir=fx["queue_dir"],
+        csv_path=fx["csv_path"],
+        digest_dir=fx["digest_dir"],
+        backup_dir=fx["backup_dir"],
+        project_root=tmp_path,
+        pdflatex_exe="pdflatex",
+    )
+    client = TestClient(app)
+
+    # mode='default' must trim optional items until pages <= 1
+    r_def = client.post("/api/resume-bank/preview", json={"mode": "default"})
+    assert r_def.status_code == 200
+    assert r_def.headers["x-resume-preview-mode"] == "default"
+    assert r_def.headers["x-resume-preview-pages"] == "1"
+    assert len(compiled_tex_history) > 1
+    final_def_tex = compiled_tex_history[-1]
+    assert "Optional Overflow Corp" not in final_def_tex
+    assert "Model Evaluation Harness" not in final_def_tex
+
+    # mode='all' (Unrestricted Preview) must NOT trim and can exceed max_pages
+    compiled_tex_history.clear()
+    r_all = client.post("/api/resume-bank/preview", json={"mode": "all"})
+    assert r_all.status_code == 200
+    assert r_all.headers["x-resume-preview-mode"] == "all"
+    assert r_all.headers["x-resume-preview-pages"] == "2"
+    assert len(compiled_tex_history) == 1
+    assert "Optional Overflow Corp" in compiled_tex_history[0]
