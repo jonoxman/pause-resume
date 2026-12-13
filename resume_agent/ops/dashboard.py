@@ -45,14 +45,7 @@ def _resolve_effective_max_pages(settings_path: Path) -> int:
         settings = config_loader.load_settings(settings_path, missing_ok=True)
     except (FileNotFoundError, config_loader.ConfigValidationError, OSError):
         return 1
-    pipeline = settings.get("pipeline", {}) if isinstance(settings, dict) else {}
-    if pipeline.get("allow_multi_page_resume") is True:
-        try:
-            raw_pages = int(pipeline.get("max_resume_pages", 2) or 2)
-        except (TypeError, ValueError):
-            raw_pages = 2
-        return max(1, min(raw_pages, 5))
-    return 1
+    return config_loader.get_effective_max_resume_pages(settings)
 ALLOWED_DASHBOARD_STATUSES = frozenset(
     {
         "READY_FOR_REVIEW",
