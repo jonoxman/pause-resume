@@ -290,12 +290,13 @@ def test_daily_pipeline_end_to_end_cap_ordering_backup_and_digest(
     # Preferred company via SQLite company_overrides (not in filters.yaml)
     db.upsert_company_override("PrefDbCo", "preferred", reason="Top choice", db_path=db_path)
 
-    # Create 4 PREFILTER_PASSED jobs with different preference and recency
+    # Create 4 AI_FILTER_PASSED jobs with different preference and recency
     id_nonpref_new = _insert_job(
         db_path,
         company="RegularNewCo",
         role="ML Engineer",
         url_suffix="1",
+        status="AI_FILTER_PASSED",
         posted_at="2026-11-25T12:00:00+00:00",
     )
     id_pref_yaml_older = _insert_job(
@@ -303,6 +304,7 @@ def test_daily_pipeline_end_to_end_cap_ordering_backup_and_digest(
         company="PrefYamlCo",
         role="AI Engineer",
         url_suffix="2",
+        status="AI_FILTER_PASSED",
         posted_at="2026-11-20T12:00:00+00:00",
     )
     id_pref_db_newer = _insert_job(
@@ -310,6 +312,7 @@ def test_daily_pipeline_end_to_end_cap_ordering_backup_and_digest(
         company="PrefDbCo",
         role="ML Engineer",
         url_suffix="3",
+        status="AI_FILTER_PASSED",
         posted_at="2026-11-22T12:00:00+00:00",
     )
     _id_nonpref_old = _insert_job(
@@ -317,6 +320,7 @@ def test_daily_pipeline_end_to_end_cap_ordering_backup_and_digest(
         company="RegularOldCo",
         role="ML Engineer",
         url_suffix="4",
+        status="AI_FILTER_PASSED",
         posted_at="2026-11-18T12:00:00+00:00",
     )
 
@@ -349,11 +353,11 @@ def test_daily_pipeline_end_to_end_cap_ordering_backup_and_digest(
     db.upsert_application_answer(expiring_id, "Why do you want to work here?", "", source="llm_draft", db_path=db_path)
 
     staged_job_ids_seen: list[list[int]] = []
-    real_stage = prep_queue.stage_passed_jobs
+    real_stage = prep_queue.stage_jobs_by_ids
 
-    def _spy_stage(*args, **kwargs):
-        staged_job_ids_seen.append(list(kwargs.get("job_ids") or []))
-        return real_stage(*args, **kwargs)
+    def _spy_stage(job_ids, *args, **kwargs):
+        staged_job_ids_seen.append(list(job_ids or []))
+        return real_stage(job_ids, *args, **kwargs)
 
     subproc_cmds: list[list[str]] = []
 
@@ -373,7 +377,8 @@ def test_daily_pipeline_end_to_end_cap_ordering_backup_and_digest(
     with (
         patch.object(discover, "run_discovery", return_value={"inserted": 3, "prefilter_passed": 2}) as mock_disc,
         patch("resume_agent.ops.maintenance.check_stale_open_jobs", return_value={"checked": 4, "closed": 1, "closed_ids": [999]}),
-        patch.object(prep_queue, "stage_passed_jobs", side_effect=_spy_stage),
+        patch.object(daily_pipeline.fit_scorer, "run_ai_filter", return_value={"selected_count": 0, "passed": 0, "rejected": 0}),
+        patch.object(prep_queue, "stage_jobs_by_ids", side_effect=_spy_stage),
         patch.object(
             daily_pipeline.answer_drafter,
             "draft_for_job",
@@ -416,14 +421,13 @@ def test_daily_pipeline_end_to_end_cap_ordering_backup_and_digest(
     assert subproc_cmds[0][1:] == [
         "-m",
         "resume_agent.tailoring.run_agent",
+        "--skip-fit-prepass",
         "--queue-dir",
         str(queue_dir),
         "--db-path",
         str(db_path),
         "--operations-path",
         str(ops_path),
-        "--fit-model",
-        "gemini-4-hydrogen-low",
         "--tailor-model",
         "gemini-4-hydrogen-low",
         "--tailor-fallback-model",
@@ -749,17 +753,18 @@ def test_daily_pipeline_harvests_questions_before_step4_drafting(tmp_path: Path,
         url_suffix="101",
         status="TAILORED",
     )
-    # PREFILTER_PASSED job that gets tailored in Step 3
+    # AI_FILTER_PASSED job that gets tailored in Step 3
     new_passed_id = _insert_job(
         db_path,
         company="NewlyTailoredCo",
         role="AI Engineer",
         url_suffix="102",
-        status="PREFILTER_PASSED",
+        status="AI_FILTER_PASSED",
     )
 
     monkeypatch.setattr(discover, "run_discovery", lambda **kw: {"inserted": 0, "prefilter_passed": 0})
     monkeypatch.setattr("resume_agent.ops.maintenance.check_stale_open_jobs", lambda **kw: {"checked": 0, "closed": 0, "closed_ids": []})
+    monkeypatch.setattr(daily_pipeline.fit_scorer, "run_ai_filter", lambda **kw: {"selected_count": 0, "passed": 0, "rejected": 0})
 
     def _fake_runner(cmd, **kwargs):
         db.update_tailoring_result(

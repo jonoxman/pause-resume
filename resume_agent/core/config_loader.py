@@ -1840,12 +1840,18 @@ def get_effective_max_resume_pages(settings_cfg: Optional[Mapping[str, Any]]) ->
 
 
 _SETTINGS_PIPELINE_SPECS: dict[str, tuple[Any, Any]] = {
+    "ai_filter_max_jobs": (20, _require_nonneg_int),
+    "fit_model": ("gemini-4-hydrogen-low", _require_str),
+    "fit_batch_size": (10, _require_pos_int),
+    "fit_max_workers": (2, _require_pos_int),
+    "fit_timeout_sec": (120, _require_pos_number),
+    "allow_tailor_without_ai_filter": (False, _require_bool),
     "max_tailor_per_run": (5, _require_nonneg_int),
+    "tailor_model": ("gemini-4-hydrogen-low", _require_str),
+    "tailor_fallback_model": ("gemini-4-hydrogen-medium", _require_str),
     "tailor_batch_size": (3, _require_pos_int),
     "tailor_timeout_sec": (900, _require_pos_number),
     "tailor_max_workers": (3, _require_pos_int),
-    "fit_batch_size": (10, _require_pos_int),
-    "fit_max_workers": (2, _require_pos_int),
     "allow_multi_page_resume": (False, _require_bool),
     "max_resume_pages": (2, _validate_max_resume_pages),
     "run_stale_check_before_tailor": (True, _require_bool),

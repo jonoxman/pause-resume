@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
 import concurrent.futures
 import json
 import logging
 import random
 import re
+import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from resume_agent import PROJECT_ROOT
 from resume_agent.apply.llm_client import LLMClient, LLMClientError, invoke_llm
@@ -640,6 +642,18 @@ def score_staged_queue(
                 )
                 rejected_ids.append(db_id)
             else:
+                if resolved_db.exists() and db.get_job(db_id, db_path=resolved_db) is not None:
+                    db.update_tailoring_result(
+                        db_id,
+                        status="AI_FILTER_PASSED",
+                        company=company,
+                        role=role,
+                        job_id=job_id,
+                        fit_score=score,
+                        fit_reason=reason,
+                        note=f"Passed AI fit filter (score={score}): {reason}",
+                        db_path=resolved_db,
+                    )
                 prepend_job_metadata(
                     job_path,
                     company=company,
@@ -668,3 +682,222 @@ def score_staged_queue(
         "kept_files": kept_files,
         "rejected_ids": rejected_ids,
     }
+
+
+def run_ai_filter(
+    *,
+    max_jobs: Optional[int] = None,
+    dry_run: bool = False,
+    db_path: Path | str = db.DEFAULT_DB_PATH,
+    queue_dir: Path | str = PROJECT_ROOT / "queue",
+    output_dir: Path | str = PROJECT_ROOT / "tailored_resumes",
+    resume_bank_dir: Optional[Path | str] = None,
+    settings_path: Optional[Path | str] = None,
+    operations_path: Optional[Path | str] = None,
+    filters_path: Optional[Path | str] = None,
+    profile_path: Optional[Path | str] = None,
+    fit_model: Optional[str] = None,
+    batch_size: Optional[int] = None,
+    max_workers: Optional[int] = None,
+    timeout_sec: Optional[int | float] = None,
+    llm_client: Optional[Any] = None,
+    project_root: Path = PROJECT_ROOT,
+    progress: Optional[ProgressReporter] = None,
+) -> dict[str, Any]:
+    """
+    Standalone AI fit-filtering runner:
+    selects top PREFILTER_PASSED jobs, stages them, runs batched LLM fit scoring,
+    updates DB statuses (AI_FILTER_PASSED / REJECTED_LLM), and exports CSV.
+    """
+    from resume_agent.discovery import prefilter, prep_queue
+    from resume_agent.ops import daily_pipeline
+
+    if max_jobs is not None and (isinstance(max_jobs, bool) or int(max_jobs) < 0):
+        raise ValueError(f"max_jobs must be an integer >= 0 (0 = all), got {max_jobs!r}.")
+
+    effective_settings = settings_path if settings_path is not None else operations_path
+    settings_cfg = config_loader.load_settings(effective_settings, missing_ok=True)
+    pipe_cfg = settings_cfg.get("pipeline") or {}
+    llm_cfg = settings_cfg.get("llm") or {}
+
+    raw_cap = int(max_jobs) if max_jobs is not None else int(pipe_cfg.get("ai_filter_max_jobs", 20))
+    effective_model = str(
+        fit_model
+        or pipe_cfg.get("fit_model")
+        or llm_cfg.get("fit_model")
+        or llm_cfg.get("default_model")
+        or DEFAULT_FIT_MODEL
+    )
+    effective_batch_size = max(
+        1,
+        int(batch_size if batch_size is not None else pipe_cfg.get("fit_batch_size", DEFAULT_BATCH_SIZE)),
+    )
+    effective_workers = max(
+        1,
+        int(max_workers if max_workers is not None else pipe_cfg.get("fit_max_workers", DEFAULT_FIT_MAX_WORKERS)),
+    )
+    effective_timeout = float(
+        timeout_sec if timeout_sec is not None else pipe_cfg.get("fit_timeout_sec", DEFAULT_TIMEOUT_SEC)
+    )
+    effective_cli = str(llm_cfg.get("cli_command") or "agy")
+
+    resolved_db = Path(db_path)
+    resolved_queue = Path(queue_dir)
+    resolved_out = Path(output_dir)
+    resolved_bank_dir = _resolve_resume_bank_dir(
+        project_root=project_root,
+        resume_bank_dir=resume_bank_dir,
+    )
+
+    if filters_path is not None:
+        effective_filters = Path(filters_path)
+    else:
+        default_filters = config_loader.get_default_filters_path()
+        tpl_filters = project_root / "templates" / "config" / "filters.example.yaml"
+        effective_filters = default_filters if default_filters.is_file() else tpl_filters
+
+    preferred_companies: list[str] = []
+    if effective_filters.is_file():
+        try:
+            _, effective_profile = prefilter.load_effective_filter_profile(
+                effective_filters,
+                db_path=resolved_db,
+            )
+            preferred_companies = list(effective_profile.get("preferred_companies") or [])
+        except Exception:
+            preferred_companies = []
+
+    passed_jobs = (
+        db.fetch_jobs_by_status("PREFILTER_PASSED", db_path=resolved_db)
+        if resolved_db.exists()
+        else []
+    )
+    cap = len(passed_jobs) if raw_cap == 0 else raw_cap
+    selected_jobs = daily_pipeline.select_jobs_for_tailoring(
+        passed_jobs,
+        preferred_companies,
+        cap,
+        resume_bank_dir=resolved_bank_dir,
+    )
+    selected_ids = [int(job["id"]) for job in selected_jobs]
+
+    if dry_run or not selected_ids:
+        return {
+            "dry_run": bool(dry_run),
+            "selected_count": len(selected_ids),
+            "selected_ids": selected_ids,
+            "total": len(selected_ids) if dry_run else 0,
+            "scored": 0,
+            "passed": 0,
+            "rejected": 0,
+            "kept": 0,
+            "failed_open_batches": 0,
+            "kept_files": [],
+            "rejected_ids": [],
+        }
+
+    prep_queue.stage_jobs_by_ids(
+        selected_ids,
+        db_path=resolved_db,
+        queue_dir=resolved_queue,
+        filters_path=effective_filters if effective_filters.is_file() else None,
+        profile_path=profile_path,
+    )
+
+    result = score_staged_queue(
+        queue_dir=resolved_queue,
+        db_path=resolved_db,
+        output_dir=resolved_out,
+        resume_bank_dir=resolved_bank_dir,
+        fit_model=effective_model,
+        batch_size=effective_batch_size,
+        max_workers=effective_workers,
+        timeout_sec=effective_timeout,
+        llm_client=llm_client,
+        project_root=project_root,
+        profile_path=profile_path,
+        filters_path=effective_filters if effective_filters.is_file() else None,
+        settings_path=effective_settings,
+        cli_command=effective_cli,
+        progress=progress,
+    )
+    result["passed"] = int(result["kept"])
+    result["selected_count"] = len(selected_ids)
+    result["selected_ids"] = selected_ids
+    result["dry_run"] = False
+    return result
+
+
+def main(argv: Optional[Iterable[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Standalone LLM AI Fit Filter Runner")
+    parser.add_argument(
+        "--max-jobs",
+        type=int,
+        default=None,
+        help="Max PREFILTER_PASSED jobs to score (0 = all; default: settings.yaml ai_filter_max_jobs)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview selected job count without calling LLM or updating DB/queue",
+    )
+    parser.add_argument("--db-path", default=str(db.DEFAULT_DB_PATH), help="Path to SQLite jobs.db")
+    parser.add_argument(
+        "--queue-dir",
+        default=str(PROJECT_ROOT / "queue"),
+        help="Path to staging queue directory",
+    )
+    parser.add_argument(
+        "--output-dir",
+        default=str(PROJECT_ROOT / "tailored_resumes"),
+        help="Path to tailored_resumes output directory for batch_summary.csv",
+    )
+    parser.add_argument("--resume-bank-dir", default=None, help="Path to resume_bank/ directory")
+    parser.add_argument("--settings-path", default=None, help="Path to user_data/config/settings.yaml")
+    parser.add_argument("--operations-path", default=None, help="Deprecated alias for --settings-path")
+    parser.add_argument("--filters-path", default=None, help="Path to user_data/config/filters.yaml")
+    parser.add_argument("--profile-path", default=None, help="Path to user_data/config/profile.yaml")
+    parser.add_argument("--fit-model", default=None, help="Override LLM model for fit scoring")
+    parser.add_argument("--batch-size", type=int, default=None, help="Override fit_batch_size")
+    parser.add_argument("--workers", type=int, default=None, help="Override fit_max_workers")
+    parser.add_argument("--timeout-sec", type=float, default=None, help="Override fit_timeout_sec")
+
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    try:
+        res = run_ai_filter(
+            max_jobs=args.max_jobs,
+            dry_run=args.dry_run,
+            db_path=args.db_path,
+            queue_dir=args.queue_dir,
+            output_dir=args.output_dir,
+            resume_bank_dir=args.resume_bank_dir,
+            settings_path=args.settings_path,
+            operations_path=args.operations_path,
+            filters_path=args.filters_path,
+            profile_path=args.profile_path,
+            fit_model=args.fit_model,
+            batch_size=args.batch_size,
+            max_workers=args.workers,
+            timeout_sec=args.timeout_sec,
+        )
+    except (ValueError, config_loader.ConfigValidationError) as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 2
+
+    if args.dry_run:
+        print(
+            f"AI Fit Filter [DRY-RUN]: selected={res['selected_count']} PREFILTER_PASSED job(s).",
+            flush=True,
+        )
+    else:
+        print(
+            f"AI Fit Filter complete | scored={res['scored']} | "
+            f"passed={res['passed']} | rejected={res['rejected']} | "
+            f"failed_open_batches={res['failed_open_batches']}",
+            flush=True,
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -282,7 +282,7 @@ def test_ops_run_agent_caps_validation_and_dry_run(tmp_path: Path):
             company="PreferredCo" if idx == 0 else f"Co{idx}",
             role=f"Engineer {idx}",
             ats_type="greenhouse",
-            status="PREFILTER_PASSED",
+            status="AI_FILTER_PASSED",
             posted_at=f"2026-12-{(idx % 28) + 1:02d}T10:00:00+00:00",
             db_path=ws["db_path"],
         )
@@ -330,7 +330,8 @@ def test_ops_run_agent_caps_validation_and_dry_run(tmp_path: Path):
     assert len(list(ws["queue_dir"].glob("job_*.txt"))) == 5
     cmd = recorded_cmds[-1]
     assert "resume_agent.tailoring.run_agent" in cmd
-    assert "--fit-model" in cmd
+    assert "--skip-fit-prepass" in cmd
+    assert "--fit-model" not in cmd
     assert "--tailor-model" in cmd
 
     # Real run with max_jobs=10 and 20 and "all"
@@ -368,7 +369,7 @@ def test_ops_run_agent_no_jobs_and_dry_run_while_busy(tmp_path: Path):
         canonical_url="https://boards.greenhouse.io/c/1",
         company="Co",
         role="Dev",
-        status="PREFILTER_PASSED",
+        status="AI_FILTER_PASSED",
         db_path=ws["db_path"],
     )
     real_runner = TaskRunner()

@@ -17,6 +17,7 @@ from resume_agent.core import ops_utils
 from resume_agent.discovery import prefilter
 from resume_agent.discovery import prep_queue
 from resume_agent.discovery import resume_parser
+from resume_agent.tailoring import fit_scorer
 from resume_agent.apply import answer_drafter
 from resume_agent.apply import question_harvester
 
@@ -129,6 +130,7 @@ def build_daily_digest_markdown(
         "| --- | ---: |",
         f"| Discovered (inserted) | {metrics.get('discovered_count', 0)} |",
         f"| Prefilter Passed | {metrics.get('prefilter_passed_count', 0)} |",
+        f"| AI Filter Passed | {metrics.get('ai_filter_passed_count', 0)} |",
         f"| Tailored | {metrics.get('tailored_count', 0)} |",
         f"| Drafted / Reused Answers | {metrics.get('drafted_count', 0)} |",
         f"| Stale Closed | {metrics.get('stale_closed_count', 0)} |",
@@ -231,8 +233,10 @@ def run_daily_pipeline(
     no_apis: bool = False,
     no_harvest: bool = False,
     discover_only: bool = False,
+    no_ai_filter: bool = False,
     no_tailor: bool = False,
     no_draft: bool = False,
+    max_ai_filter: Optional[int] = None,
     max_tailor: Optional[int] = None,
     trigger: str = "manual",
     dry_run: bool = False,
@@ -270,6 +274,8 @@ def run_daily_pipeline(
         raise ValueError("Cannot specify both --apis-only and --no-apis.")
     if trigger not in db.ALLOWED_PIPELINE_TRIGGERS:
         raise ValueError(f"Invalid trigger '{trigger}'. Allowed: {db.ALLOWED_PIPELINE_TRIGGERS}")
+    if max_ai_filter is not None and (isinstance(max_ai_filter, bool) or int(max_ai_filter) < 0):
+        raise ValueError(f"--max-ai-filter must be an integer >= 0, got {max_ai_filter!r}.")
     if max_tailor is not None and (isinstance(max_tailor, bool) or int(max_tailor) < 0):
         raise ValueError(f"--max-tailor must be an integer >= 0, got {max_tailor!r}.")
 
@@ -303,6 +309,9 @@ def run_daily_pipeline(
     else:
         logger = logging.getLogger("daily_pipeline")
 
+    effective_ai_filter_max = (
+        int(max_ai_filter) if max_ai_filter is not None else int(pipe_cfg.get("ai_filter_max_jobs", 20))
+    )
     effective_max_tailor = int(max_tailor) if max_tailor is not None else int(pipe_cfg["max_tailor_per_run"])
     tailor_timeout_sec = float(pipe_cfg["tailor_timeout_sec"])
 
@@ -324,6 +333,7 @@ def run_daily_pipeline(
 
         discovered_count = 0
         prefilter_passed_count = 0
+        ai_filter_passed_count = 0
         tailored_count = 0
         drafted_count = 0
         stale_closed_count = 0
@@ -415,6 +425,37 @@ def run_daily_pipeline(
                     step_errors.append(f"stale_check: {exc}")
                     logger.exception("Step 2 (stale check) failed: %s", exc)
 
+            # Step 2b: AI Fit Filtering
+            if not discover_only and not no_ai_filter:
+                steps_attempted += 1
+                try:
+                    ai_res = fit_scorer.run_ai_filter(
+                        max_jobs=effective_ai_filter_max,
+                        dry_run=dry_run,
+                        db_path=resolved_db,
+                        queue_dir=queue_dir,
+                        output_dir=output_dir or (PROJECT_ROOT / "tailored_resumes"),
+                        settings_path=effective_settings_override,
+                        filters_path=filters_path,
+                        profile_path=profile_path,
+                        fit_model=pipe_cfg.get("fit_model"),
+                        batch_size=int(pipe_cfg.get("fit_batch_size", 10)),
+                        max_workers=int(pipe_cfg.get("fit_max_workers", 2)),
+                        timeout_sec=float(pipe_cfg.get("fit_timeout_sec", 120)),
+                    )
+                    ai_filter_passed_count = int(ai_res.get("passed", 0))
+                    steps_succeeded += 1
+                    logger.info(
+                        "Step 2b (ai_filter) complete: selected=%d, passed=%d, rejected=%d",
+                        int(ai_res.get("selected_count", 0)),
+                        ai_filter_passed_count,
+                        int(ai_res.get("rejected", 0)),
+                    )
+                except Exception as exc:
+                    error_count += 1
+                    step_errors.append(f"ai_filter: {exc}")
+                    logger.exception("Step 2b (ai_filter) failed: %s", exc)
+
             # Step 3: Quota-Capped Tailoring
             if not discover_only and not no_tailor and effective_max_tailor > 0:
                 steps_attempted += 1
@@ -425,33 +466,37 @@ def run_daily_pipeline(
                         db_path=resolved_db,
                     )
                     preferred_companies = effective_profile.get("preferred_companies") or []
+                    include_unfiltered = bool(pipe_cfg.get("allow_tailor_without_ai_filter", False))
+                    eligible_jobs: list[dict[str, Any]] = []
                     if not dry_run or resolved_db.exists():
-                        passed_jobs = db.fetch_jobs_by_status("PREFILTER_PASSED", db_path=resolved_db)
-                    else:
-                        passed_jobs = []
+                        eligible_jobs.extend(db.fetch_jobs_by_status("AI_FILTER_PASSED", db_path=resolved_db))
+                        if include_unfiltered:
+                            eligible_jobs.extend(db.fetch_jobs_by_status("PREFILTER_PASSED", db_path=resolved_db))
 
                     selected_jobs = select_jobs_for_tailoring(
-                        passed_jobs,
+                        eligible_jobs,
                         preferred_companies,
                         effective_max_tailor,
                     )
                     selected_ids = [int(j["id"]) for j in selected_jobs]
+                    pre_status_by_id = {int(j["id"]): str(j.get("status") or "AI_FILTER_PASSED") for j in selected_jobs}
 
                     if dry_run:
                         logger.info(
-                            "Step 3 (tailor) [DRY-RUN]: would stage %d/%d PREFILTER_PASSED job(s): %s",
+                            "Step 3 (tailor) [DRY-RUN]: would stage %d/%d eligible job(s): %s",
                             len(selected_ids),
-                            len(passed_jobs),
+                            len(eligible_jobs),
                             selected_ids,
                         )
                         steps_succeeded += 1
                     else:
-                        prep_queue.stage_passed_jobs(
+                        prep_queue.stage_jobs_by_ids(
+                            selected_ids,
                             db_path=resolved_db,
                             queue_dir=queue_dir,
                             filters_path=filters_path,
                             profile_override=profile_override,
-                            job_ids=selected_ids,
+                            profile_path=profile_path,
                         )
                         step3_ok = True
                         if selected_ids:
@@ -459,6 +504,7 @@ def run_daily_pipeline(
                                 sys.executable,
                                 "-m",
                                 "resume_agent.tailoring.run_agent",
+                                "--skip-fit-prepass",
                                 "--queue-dir",
                                 str(queue_dir),
                                 "--db-path",
@@ -470,8 +516,6 @@ def run_daily_pipeline(
                                 cmd.extend(["--settings-path", str(settings_path)])
                             elif operations_path is not None:
                                 cmd.extend(["--operations-path", str(operations_path)])
-                            if pipe_cfg.get("fit_model"):
-                                cmd.extend(["--fit-model", str(pipe_cfg["fit_model"])])
                             if pipe_cfg.get("tailor_model"):
                                 cmd.extend(["--tailor-model", str(pipe_cfg["tailor_model"])])
                             if pipe_cfg.get("tailor_fallback_model"):
@@ -511,7 +555,7 @@ def run_daily_pipeline(
                                         if job_row and job_row.get("status") == "FAILED":
                                             db.update_job_status(
                                                 jid,
-                                                "PREFILTER_PASSED",
+                                                pre_status_by_id.get(jid, "AI_FILTER_PASSED"),
                                                 note="Reverted interrupted tailoring failure for retry",
                                                 db_path=resolved_db,
                                             )
@@ -650,6 +694,7 @@ def run_daily_pipeline(
                         metrics={
                             "discovered_count": discovered_count,
                             "prefilter_passed_count": prefilter_passed_count,
+                            "ai_filter_passed_count": ai_filter_passed_count,
                             "tailored_count": tailored_count,
                             "drafted_count": drafted_count,
                             "stale_closed_count": stale_closed_count,
@@ -705,6 +750,7 @@ def run_daily_pipeline(
             "status": final_status,
             "discovered_count": discovered_count,
             "prefilter_passed_count": prefilter_passed_count,
+            "ai_filter_passed_count": ai_filter_passed_count,
             "selected_job_ids": selected_ids,
             "tailored_count": tailored_count,
             "drafted_count": drafted_count,
@@ -727,9 +773,11 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     parser.add_argument("--no-feeds", action="store_true", help="Skip public remote JSON feeds during discovery")
     parser.add_argument("--no-apis", action="store_true", help="Skip optional API aggregators during discovery")
     parser.add_argument("--no-harvest", action="store_true", help="Skip board harvesting during discovery")
-    parser.add_argument("--discover-only", action="store_true", help="Skip tailoring and answer drafting")
+    parser.add_argument("--discover-only", action="store_true", help="Skip AI filtering, tailoring, and answer drafting")
+    parser.add_argument("--no-ai-filter", action="store_true", help="Skip AI fit filtering step")
     parser.add_argument("--no-tailor", action="store_true", help="Skip tailoring step")
     parser.add_argument("--no-draft", action="store_true", help="Skip answer drafting step")
+    parser.add_argument("--max-ai-filter", type=int, default=None, help="Override pipeline.ai_filter_max_jobs cap")
     parser.add_argument("--max-tailor", type=int, default=None, help="Override pipeline.max_tailor_per_run cap")
     parser.add_argument(
         "--trigger",
@@ -763,8 +811,10 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             no_apis=args.no_apis,
             no_harvest=args.no_harvest,
             discover_only=args.discover_only,
+            no_ai_filter=args.no_ai_filter,
             no_tailor=args.no_tailor,
             no_draft=args.no_draft,
+            max_ai_filter=args.max_ai_filter,
             max_tailor=args.max_tailor,
             trigger=args.trigger,
             dry_run=args.dry_run,

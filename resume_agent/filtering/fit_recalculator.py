@@ -238,8 +238,9 @@ def recalculate_llm_fit(
 ) -> dict[str, Any]:
     """
     Invokes the LLM fit scorer for `job_id`, updates `fit_score` and `fit_reason`,
-    and promotes `status` to `PREFILTER_PASSED` ONLY if previously rejected and the new
-    score meets/exceeds `fit_threshold` (default 7). Never downgrades existing status.
+    and promotes `status` to `AI_FILTER_PASSED` ONLY if previously rejected or
+    `PREFILTER_PASSED` and the new score meets/exceeds `fit_threshold` (default 7).
+    Never downgrades existing status.
     Returns `{"fit_score", "fit_reason", "status_upgraded", "job"}`.
     """
     cfg = dict(config) if config is not None else {}
@@ -312,7 +313,11 @@ def recalculate_llm_fit(
             or fit_scorer.DEFAULT_FIT_MODEL
         )
         cli_command = str(cfg.get("cli_command") or llm_cfg.get("cli_command") or "agy")
-        timeout_sec = float(cfg.get("timeout_sec") or fit_scorer.DEFAULT_TIMEOUT_SEC)
+        timeout_sec = float(
+            cfg.get("timeout_sec")
+            or pipe_cfg.get("fit_timeout_sec")
+            or fit_scorer.DEFAULT_TIMEOUT_SEC
+        )
         llm_client = LLMClient(
             cli_command=cli_command,
             model=fit_model,

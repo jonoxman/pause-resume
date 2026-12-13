@@ -31,6 +31,19 @@ _MAINTENANCE_TASK_FLAGS = {
 class RunAgentRequest(BaseModel):
     max_jobs: Optional[int | str] = None
     dry_run: bool = False
+    include_unfiltered: Optional[bool] = None
+
+    @field_validator("max_jobs", mode="before")
+    @classmethod
+    def _reject_bool_max_jobs(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("max_jobs must be a positive integer or 'all', not bool.")
+        return value
+
+
+class AiFilterRequest(BaseModel):
+    max_jobs: Optional[int | str] = None
+    dry_run: bool = False
 
     @field_validator("max_jobs", mode="before")
     @classmethod
@@ -230,11 +243,11 @@ def create_ops_router(
         if resolved_digest_dir_override is not None:
             cmd.extend(["--digest-dir", str(resolved_digest_dir_override)])
 
-    @router.post("/api/ops/run-agent")
-    def run_agent_endpoint(
-        body: Optional[RunAgentRequest] = Body(default=None),
+    @router.post("/api/ops/ai-filter")
+    def ai_filter_endpoint(
+        body: Optional[AiFilterRequest] = Body(default=None),
     ) -> dict[str, Any]:
-        req = body if body is not None else RunAgentRequest()
+        req = body if body is not None else AiFilterRequest()
         cap = _parse_max_jobs(req.max_jobs)
         dry_run = bool(req.dry_run)
 
@@ -272,7 +285,7 @@ def create_ops_router(
                 "task_id": None,
                 "queued_count": len(selected_ids),
                 "dry_run": True,
-                "message": f"Dry run: would stage and tailor {len(selected_ids)} job(s).",
+                "message": f"Dry run: would AI-filter {len(selected_ids)} job(s).",
             }
 
         if not selected_ids:
@@ -281,22 +294,137 @@ def create_ops_router(
                 "task_id": None,
                 "queued_count": 0,
                 "dry_run": False,
-                "message": "No PREFILTER_PASSED jobs available for tailoring.",
+                "message": "No PREFILTER_PASSED jobs available for AI filtering.",
+            }
+
+        lock_path = _ensure_idle_and_unlocked()
+        cmd = [
+            sys.executable,
+            "-m",
+            "resume_agent.tailoring.fit_scorer",
+            "--max-jobs",
+            str(cap if cap is not None else 0),
+            "--db-path",
+            str(db_path),
+            "--queue-dir",
+            str(resolved_queue_dir),
+            "--output-dir",
+            str(resolved_tailored_dir),
+            "--resume-bank-dir",
+            str(resolved_bank_dir),
+        ]
+        if settings_path is not None:
+            cmd.extend(["--settings-path", str(resolved_settings_cfg)])
+        elif operations_path is not None:
+            cmd.extend(["--operations-path", str(operations_path)])
+        if effective_filters is not None:
+            cmd.extend(["--filters-path", str(effective_filters)])
+        if resolved_profile.is_file():
+            cmd.extend(["--profile-path", str(resolved_profile)])
+
+        live_cfg = load_live_settings_fn()
+        pipe_cfg = live_cfg.get("pipeline") or {}
+        if pipe_cfg.get("fit_model"):
+            cmd.extend(["--fit-model", str(pipe_cfg["fit_model"])])
+
+        cap_label = str(cap) if cap is not None else "All"
+        task_id = _start_task(
+            "ai-filter",
+            cmd,
+            lock_path=lock_path,
+            label=f"AI Filter ({cap_label})",
+            path="/api/ops/ai-filter",
+        )
+        return {
+            "ok": True,
+            "task_id": task_id,
+            "queued_count": len(selected_ids),
+            "dry_run": False,
+            "message": f"Started AI filtering {len(selected_ids)} job(s).",
+        }
+
+    @router.post("/api/ops/run-agent")
+    def run_agent_endpoint(
+        body: Optional[RunAgentRequest] = Body(default=None),
+    ) -> dict[str, Any]:
+        req = body if body is not None else RunAgentRequest()
+        cap = _parse_max_jobs(req.max_jobs)
+        dry_run = bool(req.dry_run)
+        live_cfg = load_live_settings_fn()
+        pipe_cfg = live_cfg.get("pipeline") or {}
+        include_unfiltered = (
+            bool(pipe_cfg.get("allow_tailor_without_ai_filter", False))
+            if req.include_unfiltered is None
+            else bool(req.include_unfiltered)
+        )
+
+        tpl_filters = PROJECT_ROOT / "templates" / "config" / "filters.example.yaml"
+        effective_filters: Optional[Path] = (
+            resolved_filters_cfg
+            if resolved_filters_cfg.is_file()
+            else (tpl_filters if tpl_filters.is_file() else None)
+        )
+        preferred_companies: list[str] = []
+        if effective_filters is not None:
+            _, effective_profile = prefilter.load_effective_filter_profile(
+                effective_filters,
+                db_path=db_path,
+            )
+            preferred_companies = list(effective_profile.get("preferred_companies") or [])
+
+        eligible_jobs: list[dict[str, Any]] = []
+        if db_path.exists():
+            eligible_jobs.extend(db.fetch_jobs_by_status("AI_FILTER_PASSED", db_path=db_path))
+            if include_unfiltered:
+                eligible_jobs.extend(db.fetch_jobs_by_status("PREFILTER_PASSED", db_path=db_path))
+
+        effective_cap = len(eligible_jobs) if cap is None else cap
+        selected_jobs = daily_pipeline.select_jobs_for_tailoring(
+            eligible_jobs,
+            preferred_companies,
+            effective_cap,
+            resume_bank_dir=resolved_bank_dir,
+        )
+        selected_ids = [int(job["id"]) for job in selected_jobs]
+
+        if dry_run:
+            return {
+                "ok": True,
+                "task_id": None,
+                "queued_count": len(selected_ids),
+                "dry_run": True,
+                "message": f"Dry run: would stage and tailor {len(selected_ids)} job(s).",
+            }
+
+        if not selected_ids:
+            empty_msg = (
+                "No AI_FILTER_PASSED or PREFILTER_PASSED jobs available for tailoring."
+                if include_unfiltered
+                else "No AI_FILTER_PASSED jobs available for tailoring."
+            )
+            return {
+                "ok": True,
+                "task_id": None,
+                "queued_count": 0,
+                "dry_run": False,
+                "message": empty_msg,
             }
 
         lock_path = _ensure_idle_and_unlocked()
         filters_for_stage = effective_filters if effective_filters is not None else resolved_filters_cfg
-        queued_count = prep_queue.stage_passed_jobs(
+        queued_count = prep_queue.stage_jobs_by_ids(
+            selected_ids,
             db_path=db_path,
             queue_dir=resolved_queue_dir,
             filters_path=filters_for_stage,
-            job_ids=selected_ids,
+            profile_path=resolved_profile if resolved_profile.is_file() else None,
         )
 
         cmd = [
             sys.executable,
             "-m",
             "resume_agent.tailoring.run_agent",
+            "--skip-fit-prepass",
             "--queue-dir",
             str(resolved_queue_dir),
             "--db-path",
@@ -311,10 +439,6 @@ def create_ops_router(
         elif operations_path is not None:
             cmd.extend(["--operations-path", str(operations_path)])
 
-        live_cfg = load_live_settings_fn()
-        pipe_cfg = live_cfg.get("pipeline") or {}
-        if pipe_cfg.get("fit_model"):
-            cmd.extend(["--fit-model", str(pipe_cfg["fit_model"])])
         if pipe_cfg.get("tailor_model"):
             cmd.extend(["--tailor-model", str(pipe_cfg["tailor_model"])])
         if pipe_cfg.get("tailor_fallback_model"):

@@ -540,13 +540,14 @@ def test_get_funnel_analytics_cumulative_and_breakdowns(tmp_path: Path):
     assert fc == {
         "DISCOVERED": 6,
         "PREFILTER_PASSED": 5,  # excludes REJECTED_RULES
+        "AI_FILTER_PASSED": 4,  # j3, j4, j5, j6
         "TAILORED": 4,          # j3, j4, j5, j6
         "SUBMITTED": 3,         # j4, j5, j6
         "SCREENING": 2,         # j5, j6
         "INTERVIEWING": 2,      # j5 (via history!), j6
         "OFFER": 1,             # j6
     }
-    assert len(analytics["funnel_stages"]) == 7
+    assert len(analytics["funnel_stages"]) == 8
     assert analytics["by_ats"]["greenhouse"]["total"] == 3
     assert analytics["by_ats"]["greenhouse"]["interviewing"] == 1
     assert analytics["by_source"]["ats"]["total"] == 3
