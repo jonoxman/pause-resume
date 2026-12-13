@@ -199,7 +199,16 @@
   function attachScrollJumpTop(scrollEl) {
     if (!scrollEl || scrollEl.dataset.jumpTopAttached) return;
     scrollEl.dataset.jumpTopAttached = "1";
-    const host = scrollEl.parentElement || scrollEl;
+    let host = scrollEl.parentElement;
+    if (host && !host.classList.contains("scroll-jump-host")) {
+      const wrapper = document.createElement("div");
+      wrapper.className = "scroll-jump-host";
+      host.insertBefore(wrapper, scrollEl);
+      wrapper.appendChild(scrollEl);
+      host = wrapper;
+    } else if (!host) {
+      host = scrollEl;
+    }
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "jump-top-btn hidden";

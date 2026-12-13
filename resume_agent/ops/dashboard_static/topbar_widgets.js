@@ -316,7 +316,7 @@
     tile.classList.add("is-confirming");
     state.confirmTimer = window.setTimeout(() => {
       clearConfirmState();
-    }, 5000);
+    }, 2000);
   }
 
   function setTileSubtitle(subEl, text) {
@@ -718,6 +718,19 @@
         if (action) handleQuickActionClick(action);
       });
     });
+
+    document.addEventListener(
+      "click",
+      (e) => {
+        if (!state.confirmAction) return;
+        const target = e.target;
+        if (target && typeof target.closest === "function" && target.closest(".quick-action-tile")) {
+          return;
+        }
+        clearConfirmState();
+      },
+      true,
+    );
 
     const quotaRefreshBtn = byId("topbar-quota-refresh-btn");
     if (quotaRefreshBtn) {
