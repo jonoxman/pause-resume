@@ -83,7 +83,9 @@
             }
             return data;
           };
-    return { el, showToast, apiFetch };
+    const setButtonLoading =
+      typeof pr.setButtonLoading === "function" ? pr.setButtonLoading : null;
+    return { el, showToast, apiFetch, setButtonLoading };
   }
 
   function escHtml(val) {
@@ -213,11 +215,15 @@
   }
 
   function renderSaveButton() {
-    const { el } = getShell();
+    const { el, setButtonLoading } = getShell();
     const btn = el("ap-save-btn");
     if (!btn) return;
-    btn.disabled = state.saving;
-    btn.textContent = state.saving ? "Saving..." : "Save";
+    if (typeof setButtonLoading === "function") {
+      setButtonLoading(btn, Boolean(state.saving), state.saving ? "Saving..." : undefined);
+    } else {
+      btn.disabled = state.saving;
+      btn.textContent = state.saving ? "Saving..." : "Save";
+    }
   }
 
   function syncFromDom() {

@@ -28,6 +28,19 @@
 
   let activeSubtab = "boards";
   let cachedSources = null;
+
+  async function withBtnSpinner(btn, asyncFn, label) {
+    const pr = window.PauseResume || {};
+    if (typeof pr.withButtonSpinner === "function") {
+      return await pr.withButtonSpinner(btn, asyncFn, label);
+    }
+    if (btn) btn.disabled = true;
+    try {
+      return await asyncFn();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
   let cachedEnvStatus = {};
   let initialized = false;
 
@@ -207,30 +220,33 @@
         showToast("Company and Slug are required.", "error");
         return;
       }
-      try {
-        await apiFetch("/api/boards", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            company,
-            ats: atsEl ? atsEl.value : ATS_PLATFORMS[0],
-            slug,
-            region: regionEl ? regionEl.value : "global",
-            pinned: pinnedEl ? pinnedEl.value === "true" : true,
-            enabled: enabledEl ? enabledEl.value === "true" : true,
-          }),
-        });
-        if (companyEl) companyEl.value = "";
-        if (atsEl) atsEl.value = ATS_PLATFORMS[0];
-        if (slugEl) slugEl.value = "";
-        if (regionEl) regionEl.value = "global";
-        if (pinnedEl) pinnedEl.value = "true";
-        if (enabledEl) enabledEl.value = "true";
-        showToast("Board added.", "success");
-        await refreshAll();
-      } catch (err) {
-        showToast(err.message || "Failed to add board", "error");
-      }
+      const btn = el("add-board-submit-btn");
+      await withBtnSpinner(btn, async () => {
+        try {
+          await apiFetch("/api/boards", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              company,
+              ats: atsEl ? atsEl.value : ATS_PLATFORMS[0],
+              slug,
+              region: regionEl ? regionEl.value : "global",
+              pinned: pinnedEl ? pinnedEl.value === "true" : true,
+              enabled: enabledEl ? enabledEl.value === "true" : true,
+            }),
+          });
+          if (companyEl) companyEl.value = "";
+          if (atsEl) atsEl.value = ATS_PLATFORMS[0];
+          if (slugEl) slugEl.value = "";
+          if (regionEl) regionEl.value = "global";
+          if (pinnedEl) pinnedEl.value = "true";
+          if (enabledEl) enabledEl.value = "true";
+          showToast("Board added.", "success");
+          await refreshAll();
+        } catch (err) {
+          showToast(err.message || "Failed to add board", "error");
+        }
+      }, "Adding...");
     }
 
     const submitBtn = el("add-board-submit-btn");
@@ -292,21 +308,23 @@
         const idx = Number(btn.getAttribute("data-unblock-idx"));
         const target = blocked[idx];
         if (!target) return;
-        try {
-          await apiFetch("/api/boards/unblock", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              ats: target.ats,
-              slug: target.slug,
-              region: target.region || null,
-            }),
-          });
-          showToast(`Unblocked ${target.ats}/${target.slug}`, "success");
-          await refreshAll();
-        } catch (err) {
-          showToast(err.message || "Failed to unblock board", "error");
-        }
+        await withBtnSpinner(btn, async () => {
+          try {
+            await apiFetch("/api/boards/unblock", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                ats: target.ats,
+                slug: target.slug,
+                region: target.region || null,
+              }),
+            });
+            showToast(`Unblocked ${target.ats}/${target.slug}`, "success");
+            await refreshAll();
+          } catch (err) {
+            showToast(err.message || "Failed to unblock board", "error");
+          }
+        });
       });
     });
   }
@@ -332,15 +350,17 @@
       blockBtn.className = "btn btn-sm btn-warning";
       blockBtn.textContent = "Block";
       blockBtn.addEventListener("click", async () => {
-        try {
-          await apiFetch(`/api/boards/${encodeURIComponent(boardId)}/block`, {
-            method: "POST",
-          });
-          showToast("Board blocked.", "success");
-          await refreshAll();
-        } catch (err) {
-          showToast(err.message || "Failed to block board", "error");
-        }
+        await withBtnSpinner(blockBtn, async () => {
+          try {
+            await apiFetch(`/api/boards/${encodeURIComponent(boardId)}/block`, {
+              method: "POST",
+            });
+            showToast("Board blocked.", "success");
+            await refreshAll();
+          } catch (err) {
+            showToast(err.message || "Failed to block board", "error");
+          }
+        });
       });
 
       const removeBtn = document.createElement("button");
@@ -348,15 +368,17 @@
       removeBtn.className = "btn btn-sm btn-danger";
       removeBtn.textContent = "Remove";
       removeBtn.addEventListener("click", async () => {
-        try {
-          await apiFetch(`/api/boards/${encodeURIComponent(boardId)}`, {
-            method: "DELETE",
-          });
-          showToast("Board removed.", "success");
-          await refreshAll();
-        } catch (err) {
-          showToast(err.message || "Failed to remove board", "error");
-        }
+        await withBtnSpinner(removeBtn, async () => {
+          try {
+            await apiFetch(`/api/boards/${encodeURIComponent(boardId)}`, {
+              method: "DELETE",
+            });
+            showToast("Board removed.", "success");
+            await refreshAll();
+          } catch (err) {
+            showToast(err.message || "Failed to remove board", "error");
+          }
+        });
       });
 
       wrap.appendChild(blockBtn);
@@ -748,12 +770,15 @@
     });
 
     el("save-feeds-btn").addEventListener("click", async () => {
-      try {
-        const next = collectFeedsPayload(panel, true);
-        await saveSourcesPayload(next, "Feeds & APIs saved.");
-      } catch (err) {
-        showToast(err.message || "Failed to save Feeds & APIs", "error");
-      }
+      const btn = el("save-feeds-btn");
+      await withBtnSpinner(btn, async () => {
+        try {
+          const next = collectFeedsPayload(panel, true);
+          await saveSourcesPayload(next, "Feeds & APIs saved.");
+        } catch (err) {
+          showToast(err.message || "Failed to save Feeds & APIs", "error");
+        }
+      }, "Saving...");
     });
   }
 
@@ -878,12 +903,15 @@
     });
 
     el("save-jobspy-btn").addEventListener("click", async () => {
-      try {
-        const next = collectJobSpyPayload(panel);
-        await saveSourcesPayload(next, "JobSpy settings saved.");
-      } catch (err) {
-        showToast(err.message || "Failed to save JobSpy settings", "error");
-      }
+      const btn = el("save-jobspy-btn");
+      await withBtnSpinner(btn, async () => {
+        try {
+          const next = collectJobSpyPayload(panel);
+          await saveSourcesPayload(next, "JobSpy settings saved.");
+        } catch (err) {
+          showToast(err.message || "Failed to save JobSpy settings", "error");
+        }
+      }, "Saving...");
     });
   }
 
@@ -933,8 +961,10 @@
     `;
 
     el("save-discovery-btn").addEventListener("click", async () => {
-      try {
-        const next = Object.assign({}, cachedSources || {}, {
+      const btn = el("save-discovery-btn");
+      await withBtnSpinner(btn, async () => {
+        try {
+          const next = Object.assign({}, cachedSources || {}, {
           board_harvesting: {
             ...bh,
             enabled: el("bh-enabled").checked,
@@ -959,10 +989,11 @@
             max_job_age_days: Number(el("st-max-age").value || 30),
           },
         });
-        await saveSourcesPayload(next, "Discovery settings saved.");
-      } catch (err) {
-        showToast(err.message || "Failed to save discovery settings", "error");
-      }
+          await saveSourcesPayload(next, "Discovery settings saved.");
+        } catch (err) {
+          showToast(err.message || "Failed to save discovery settings", "error");
+        }
+      }, "Saving...");
     });
   }
 

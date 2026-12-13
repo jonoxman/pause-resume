@@ -23,6 +23,7 @@
     banner: null, // { type: "success" | "error", text: string }
     schedulerStatus: null,
     schedulerLoading: false,
+    schedulerAction: null,
     prompts: [],
     promptsLoaded: false,
     promptsLoading: false,
@@ -918,6 +919,9 @@
     statusBtn.className = "btn btn-secondary btn-sm";
     statusBtn.textContent = "Check Status";
     statusBtn.disabled = state.schedulerLoading;
+    if (state.schedulerLoading && state.schedulerAction === "status" && typeof pr().setButtonLoading === "function") {
+      pr().setButtonLoading(statusBtn, true);
+    }
     statusBtn.addEventListener("click", () => runSchedulerAction("status"));
 
     const enableBtn = document.createElement("button");
@@ -926,6 +930,9 @@
     enableBtn.className = "btn btn-primary btn-sm";
     enableBtn.textContent = "Enable Schedule";
     enableBtn.disabled = state.schedulerLoading;
+    if (state.schedulerLoading && state.schedulerAction === "install" && typeof pr().setButtonLoading === "function") {
+      pr().setButtonLoading(enableBtn, true);
+    }
     enableBtn.addEventListener("click", () => runSchedulerAction("install"));
 
     const disableBtn = document.createElement("button");
@@ -934,6 +941,9 @@
     disableBtn.className = "btn btn-danger btn-sm";
     disableBtn.textContent = "Disable Schedule";
     disableBtn.disabled = state.schedulerLoading;
+    if (state.schedulerLoading && state.schedulerAction === "uninstall" && typeof pr().setButtonLoading === "function") {
+      pr().setButtonLoading(disableBtn, true);
+    }
     disableBtn.addEventListener("click", () => runSchedulerAction("uninstall"));
 
     schedActions.appendChild(statusBtn);
@@ -980,6 +990,7 @@
   async function runSchedulerAction(action, opts = {}) {
     if (state.schedulerLoading) return;
     state.schedulerLoading = true;
+    state.schedulerAction = action;
     if (!opts.silent) render();
 
     try {
@@ -1009,6 +1020,7 @@
       }
     } finally {
       state.schedulerLoading = false;
+      state.schedulerAction = null;
       render();
     }
   }
@@ -1149,6 +1161,9 @@
       saveBtn.className = "btn btn-primary btn-sm";
       saveBtn.textContent = item.saving ? "Saving..." : "Save";
       saveBtn.disabled = Boolean(item.saving || item.resetting);
+      if (item.saving && typeof pr().setButtonLoading === "function") {
+        pr().setButtonLoading(saveBtn, true, "Saving...");
+      }
       saveBtn.addEventListener("click", async () => {
         item.saving = true;
         item.statusMsg = "";
@@ -1182,6 +1197,9 @@
       resetBtn.className = "btn btn-warn btn-sm";
       resetBtn.textContent = item.resetting ? "Resetting..." : "Reset to Default";
       resetBtn.disabled = Boolean(item.saving || item.resetting);
+      if (item.resetting && typeof pr().setButtonLoading === "function") {
+        pr().setButtonLoading(resetBtn, true, "Resetting...");
+      }
       resetBtn.addEventListener("click", async () => {
         if (!window.confirm(`Reset '${item.label || key}' back to the built-in default?`)) {
           return;
@@ -1350,6 +1368,9 @@
     saveBtn.className = "btn btn-primary";
     saveBtn.disabled = state.saving;
     saveBtn.textContent = state.saving ? "Saving..." : "Save";
+    if (state.saving && typeof pr().setButtonLoading === "function") {
+      pr().setButtonLoading(saveBtn, true, "Saving...");
+    }
     saveBtn.addEventListener("click", saveSettings);
     stickyBar.appendChild(saveBtn);
     configPanels.appendChild(stickyBar);

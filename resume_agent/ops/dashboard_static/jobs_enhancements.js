@@ -17,6 +17,26 @@
     }
   }
 
+  function setBtnLoading(btn, isLoading, label) {
+    if (typeof pr().setButtonLoading === "function") {
+      pr().setButtonLoading(btn, isLoading, label);
+    } else if (btn) {
+      btn.disabled = Boolean(isLoading);
+    }
+  }
+
+  async function withBtnSpinner(btn, asyncFn, label) {
+    if (typeof pr().withButtonSpinner === "function") {
+      return await pr().withButtonSpinner(btn, asyncFn, label);
+    }
+    if (btn) btn.disabled = true;
+    try {
+      return await asyncFn();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   async function apiFetch(url, opts) {
     if (typeof pr().apiFetch === "function") {
       return pr().apiFetch(url, opts);
@@ -132,30 +152,26 @@
     btn.addEventListener("click", async () => {
       const job = pr().getSelectedJobDetail?.();
       if (!job) return;
-      btn.disabled = true;
-      const prevText = btn.textContent;
-      btn.textContent = "Recalculating...";
-      try {
-        const res = await apiFetch(`/api/jobs/${job.id}/fit/deterministic`, {
-          method: "POST",
-        });
-        if (res && res.job) {
-          pr().renderJobDetail?.(res.job);
-        } else {
-          pr().renderJobDetail?.({
-            ...job,
-            resume_match_score: res?.resume_match_score ?? job.resume_match_score,
-            deterministic_fit_reason: res?.deterministic_fit_reason ?? job.deterministic_fit_reason,
+      await withBtnSpinner(btn, async () => {
+        try {
+          const res = await apiFetch(`/api/jobs/${job.id}/fit/deterministic`, {
+            method: "POST",
           });
+          if (res && res.job) {
+            pr().renderJobDetail?.(res.job);
+          } else {
+            pr().renderJobDetail?.({
+              ...job,
+              resume_match_score: res?.resume_match_score ?? job.resume_match_score,
+              deterministic_fit_reason: res?.deterministic_fit_reason ?? job.deterministic_fit_reason,
+            });
+          }
+          await pr().loadJobs?.();
+          showToast(`Deterministic fit recalculated for job #${job.id}.`, "success");
+        } catch (err) {
+          showToast(`Deterministic fit failed: ${err.message}`, "error");
         }
-        await pr().loadJobs?.();
-        showToast(`Deterministic fit recalculated for job #${job.id}.`, "success");
-      } catch (err) {
-        showToast(`Deterministic fit failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = prevText;
-      }
+      }, "Recalculating...");
     });
   }
 
@@ -165,38 +181,34 @@
     btn.addEventListener("click", async () => {
       const job = pr().getSelectedJobDetail?.();
       if (!job) return;
-      btn.disabled = true;
-      const prevText = btn.textContent;
-      btn.textContent = "Recalculating...";
-      try {
-        const res = await apiFetch(`/api/jobs/${job.id}/fit/llm`, {
-          method: "POST",
-        });
-        const scoreVal = res?.fit_score ?? res?.job?.fit_score;
-        const scoreSuffix = scoreVal != null ? ` (${scoreVal}/10)` : "";
-        const nextStatus = res?.job?.status || "PREFILTER_PASSED";
-        const msg = res?.status_upgraded
-          ? `AI fit recalculated${scoreSuffix}. Status upgraded to ${nextStatus}.`
-          : `AI fit recalculated${scoreSuffix}.`;
+      await withBtnSpinner(btn, async () => {
+        try {
+          const res = await apiFetch(`/api/jobs/${job.id}/fit/llm`, {
+            method: "POST",
+          });
+          const scoreVal = res?.fit_score ?? res?.job?.fit_score;
+          const scoreSuffix = scoreVal != null ? ` (${scoreVal}/10)` : "";
+          const nextStatus = res?.job?.status || "PREFILTER_PASSED";
+          const msg = res?.status_upgraded
+            ? `AI fit recalculated${scoreSuffix}. Status upgraded to ${nextStatus}.`
+            : `AI fit recalculated${scoreSuffix}.`;
 
-        if (res && res.job) {
-          pr().renderJobDetail?.(res.job);
-          await Promise.all([pr().loadJobs?.(), pr().loadSummary?.()]);
-        } else {
-          await Promise.all([
-            pr().selectJob?.(job.id),
-            pr().loadJobs?.(),
-            pr().loadSummary?.(),
-          ]);
+          if (res && res.job) {
+            pr().renderJobDetail?.(res.job);
+            await Promise.all([pr().loadJobs?.(), pr().loadSummary?.()]);
+          } else {
+            await Promise.all([
+              pr().selectJob?.(job.id),
+              pr().loadJobs?.(),
+              pr().loadSummary?.(),
+            ]);
+          }
+          showToast(msg, "success");
+          window.dispatchEvent(new CustomEvent("pr:ai-task-done"));
+        } catch (err) {
+          showToast(`AI fit failed: ${err.message}`, "error");
         }
-        showToast(msg, "success");
-        window.dispatchEvent(new CustomEvent("pr:ai-task-done"));
-      } catch (err) {
-        showToast(`AI fit failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = prevText;
-      }
+      }, "Recalculating...");
     });
   }
 
@@ -209,34 +221,30 @@
       const userNotes = el("job-user-notes") ? el("job-user-notes").value : "";
       const followUpDate = el("job-follow-up-date") ? el("job-follow-up-date").value.trim() : "";
 
-      btn.disabled = true;
-      const prevText = btn.textContent;
-      btn.textContent = "Saving...";
-      try {
-        const res = await apiFetch(`/api/jobs/${job.id}/notes`, {
-          method: "PATCH",
-          body: JSON.stringify({
-            user_notes: userNotes,
-            follow_up_date: followUpDate,
-          }),
-        });
-        if (res && res.job) {
-          pr().renderJobDetail?.(res.job);
-        } else {
-          pr().renderJobDetail?.({
-            ...job,
-            user_notes: userNotes,
-            follow_up_date: followUpDate,
+      await withBtnSpinner(btn, async () => {
+        try {
+          const res = await apiFetch(`/api/jobs/${job.id}/notes`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              user_notes: userNotes,
+              follow_up_date: followUpDate,
+            }),
           });
+          if (res && res.job) {
+            pr().renderJobDetail?.(res.job);
+          } else {
+            pr().renderJobDetail?.({
+              ...job,
+              user_notes: userNotes,
+              follow_up_date: followUpDate,
+            });
+          }
+          await pr().loadJobs?.();
+          showToast(`Saved notes for job #${job.id}.`, "success");
+        } catch (err) {
+          showToast(`Failed to save notes: ${err.message}`, "error");
         }
-        await pr().loadJobs?.();
-        showToast(`Saved notes for job #${job.id}.`, "success");
-      } catch (err) {
-        showToast(`Failed to save notes: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = prevText;
-      }
+      }, "Saving...");
     });
   }
 
@@ -301,6 +309,7 @@
         actionButtons.forEach((b) => {
           b.disabled = true;
         });
+        setBtnLoading(btn, true);
         try {
           const res = await apiFetch("/api/jobs/bulk-action", {
             method: "POST",
@@ -326,6 +335,7 @@
         } catch (err) {
           showToast(`Bulk ${action} failed: ${err.message}`, "error");
         } finally {
+          setBtnLoading(btn, false);
           actionButtons.forEach((b) => {
             b.disabled = false;
           });
@@ -338,6 +348,8 @@
     const exportBtn = el("export-jobs-csv-btn");
     if (!exportBtn) return;
     exportBtn.addEventListener("click", () => {
+      setBtnLoading(exportBtn, true);
+      window.setTimeout(() => setBtnLoading(exportBtn, false), 600);
       const params = new URLSearchParams();
       const status = el("filter-status")?.value.trim();
       const search = el("filter-search")?.value.trim();

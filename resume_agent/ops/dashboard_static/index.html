@@ -282,6 +282,15 @@
           <div class="card-header">
             <h2>Jobs</h2>
             <div class="jobs-header-controls">
+              <label class="jobs-page-size-label">
+                <span>Per Page</span>
+                <select id="jobs-page-size" aria-label="Jobs per page">
+                  <option value="25">25</option>
+                  <option value="50" selected>50</option>
+                  <option value="100">100</option>
+                  <option value="200">200</option>
+                </select>
+              </label>
               <label class="checkbox-label jobs-annual-pay-toggle">
                 <input type="checkbox" id="jobs-convert-pay-annual">
                 <span>Convert pay to annual</span>
@@ -322,6 +331,7 @@
               </tbody>
             </table>
           </div>
+          <div id="jobs-pagination" class="jobs-pagination" aria-label="Jobs pagination"></div>
         </div>
 
         <aside class="card detail-card" id="job-detail-pane">
@@ -1305,6 +1315,7 @@
   <script src="/static/latex_editor.js"></script>
   <script src="/static/profile_publications.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/action_spinner.js"></script>
   <script src="/static/profile_tab.js"></script>
   <script src="/static/filters_tab.js"></script>
   <script src="/static/sources_tab.js"></script>
