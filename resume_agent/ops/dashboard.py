@@ -2008,6 +2008,8 @@ def create_app(
 
     def _sync_profile_from_resume_bank(bank: resume_bank.ResumeBank) -> bool:
         """Safely syncs derived fields from Resume Bank into profile.yaml without clobbering EEO/work auth."""
+        if profile_path is None and not resolved_profile.resolve().is_relative_to(resolved_user_dir.resolve()):
+            return False
         if not resolved_profile.is_file():
             return False
         try:
