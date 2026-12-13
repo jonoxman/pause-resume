@@ -43,29 +43,47 @@ def test_readme_quick_start_split_into_cli_and_dashboard() -> None:
     assert "launch_dashboard.bat" in dashboard_section
 
 
+def _extract_numbered_steps(markdown: str) -> list[str]:
+    """Return numbered step lines without their leading 'N. ' prefix."""
+    steps: list[str] = []
+    for line in markdown.splitlines():
+        match = re.match(r"^\d+\.\s+(.+)$", line)
+        if match:
+            steps.append(match.group(1).strip())
+    return steps
+
+
 def test_readme_dashboard_quick_start_covers_full_ui_pipeline_without_cli_pipeline_cmds() -> None:
     readme = README_PATH.read_text(encoding="utf-8")
     quick_start = _extract_markdown_section(readme, "Quick Start", level=2)
     dashboard_section = _extract_markdown_section(quick_start, "Dashboard", level=3)
 
     required_ui_steps = [
+        "launch_dashboard.bat",
         "Profile",
         "Sources",
         "Filters",
         "Find Jobs",
+        "Quick Actions",
         "Filter",
         "Jobs",
-        "Fit Assessment",
         "Batch Tailor",
-        "Review Answers",
+        "Q&A",
         "Batch Apply",
         "Analytics",
-        "Application Outcome",
         "Maintenance",
-        "Database Backups & Restore",
     ]
     for marker in required_ui_steps:
         assert marker in dashboard_section, f"Dashboard Quick Start missing UI step marker: {marker}"
+
+    assert "Review Answers" not in dashboard_section
+    assert "\u2014" not in dashboard_section
+
+    steps = _extract_numbered_steps(dashboard_section)
+    assert len(steps) == 8
+    # Each numbered step should be a single line (no indented sub-bullets or continuation lines)
+    for line in dashboard_section.splitlines():
+        assert not re.match(r"^\s+[-*0-9]", line), f"Unexpected multi-line/sub-bullet in Dashboard Quick Start: {line}"
 
     # Dashboard workflow should not require terminal pipeline commands
     forbidden_cli_pipeline_cmds = [
@@ -81,7 +99,7 @@ def test_readme_dashboard_quick_start_covers_full_ui_pipeline_without_cli_pipeli
         assert cmd not in dashboard_section, f"Dashboard Quick Start should not require {cmd}"
 
 
-def test_dashboard_home_matches_readme_dashboard_quickstart_and_replaces_placeholder() -> None:
+def test_dashboard_home_omits_launch_cmd_and_matches_readme_post_launch_steps() -> None:
     readme = README_PATH.read_text(encoding="utf-8")
     quick_start = _extract_markdown_section(readme, "Quick Start", level=2)
     dashboard_section = _extract_markdown_section(quick_start, "Dashboard", level=3)
@@ -89,10 +107,51 @@ def test_dashboard_home_matches_readme_dashboard_quickstart_and_replaces_placeho
     home_text = DASHBOARD_HOME_PATH.read_text(encoding="utf-8")
     assert "Welcome to your local job search workspace" not in home_text
     assert "\u2014" not in home_text
+    assert "launch_dashboard.bat" not in home_text
+    assert "Review Answers" not in home_text
     assert home_text.startswith("# Dashboard Quick Start\n")
 
     home_body = _extract_markdown_section(home_text, "Dashboard Quick Start", level=1)
-    assert home_body == dashboard_section
+    home_steps = _extract_numbered_steps(home_body)
+    readme_steps = _extract_numbered_steps(dashboard_section)
+
+    assert len(readme_steps) == 8
+    assert "launch_dashboard.bat" in readme_steps[0]
+    assert home_steps == readme_steps[1:]
+
+    # Concise single-line numbered steps with no branching multi-option phrasing
+    for line in home_body.splitlines():
+        assert not re.match(r"^\s+[-*0-9]", line), f"Unexpected multi-line/sub-bullet in dashboard_home.md: {line}"
+    lowered = home_body.lower()
+    for branching_phrase in ("or optionally", "alternatively", "either "):
+        assert branching_phrase not in lowered, f"Branching phrasing {branching_phrase!r} found in dashboard_home.md"
+
+
+def test_readme_detailed_docs_reference_dashboard_ui_and_no_stale_review_answers() -> None:
+    readme = README_PATH.read_text(encoding="utf-8")
+    assert "Review Answers" not in readme
+    assert "\u2014" not in readme
+
+    user_manual = _extract_markdown_section(readme, "User Manual", level=2)
+    required_ui_elements = [
+        "Quick Actions",
+        "2-click",
+        "Live Task Monitor",
+        "Session Action Logs",
+        "Jobs pagination",
+        "Pay",
+        "Refilter",
+        "Publications",
+        "Pinned Sections",
+        "Restore Defaults",
+        "Operations",
+        "Sources",
+        "Q&A",
+        "Analytics",
+        "Settings",
+    ]
+    for marker in required_ui_elements:
+        assert marker in user_manual, f"README User Manual missing dashboard UI reference: {marker}"
 
 
 def test_api_home_returns_updated_dashboard_home_markdown(tmp_path: Path) -> None:
