@@ -273,6 +273,7 @@ class CompileResult:
     fill_ratio: Optional[float]
     pdf_bytes: Optional[bytes]
     error: str = ""
+    log_text: str = ""
 
 
 def _inject_fill_measurement(tex_source: str) -> str:
@@ -482,6 +483,7 @@ def compile_tex_source(
         fill_ratio=fill_ratio,
         pdf_bytes=pdf_bytes,
         error="",
+        log_text=log_text,
     )
 
 

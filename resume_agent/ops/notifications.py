@@ -12,6 +12,7 @@ from resume_agent.core import db
 
 PROFILE_OUTDATED_KEY = "profile_outdated"
 CUSTOM_AI_INSTRUCTIONS_KEY = "custom_ai_instructions"
+RESUME_LAYOUT_OVERFLOW_KEY = "resume_layout_overflow"
 _CUSTOM_PROMPT_RENOTIFY_DAYS = 30
 _ALLOWLISTED_PROMPT_KEYS = (
     "fit_scoring",
@@ -144,6 +145,35 @@ def raise_profile_outdated_notification(
             ),
             target_tab="jobs",
             target_subtab=None,
+            dismissible=0,
+            active=1,
+            dismissed_at=None,
+            now_iso=now_iso,
+        )
+
+    return db._run_write_transaction(db_path, _op)
+
+
+def raise_resume_layout_notification(
+    db_path: Path | str = db.DEFAULT_DB_PATH,
+    *,
+    offending_subtab: str,
+    summary: str,
+) -> dict[str, Any]:
+    """Activates the persistent red notification when resume layout overflows or fails checks."""
+    now_iso = db.utc_now_iso()
+    clean_subtab = (offending_subtab or "").strip() or "header"
+    clean_summary = (summary or "").strip() or "Resume layout issue detected."
+
+    def _op(conn: sqlite3.Connection) -> dict[str, Any]:
+        return _upsert_notification(
+            conn,
+            key=RESUME_LAYOUT_OVERFLOW_KEY,
+            urgency="red",
+            title="Resume Layout Issue",
+            message=clean_summary,
+            target_tab="resume-bank",
+            target_subtab=clean_subtab,
             dismissible=0,
             active=1,
             dismissed_at=None,

@@ -163,12 +163,26 @@
           btn.click();
           return true;
         }
+      } else if (tabId === "resume-bank") {
+        const esc = CSS.escape(subtabId);
+        const btn =
+          document.querySelector(`#tab-resume-bank .rb-subtabs [data-rb-subtab="${esc}"]`) ||
+          document.querySelector(`#tab-resume-bank .rb-subtabs [data-rb-section="${esc}"]`) ||
+          document.querySelector(`#rb-subtabs [data-rb-section="${esc}"]`);
+        if (btn) {
+          btn.click();
+          return true;
+        }
       }
       return false;
     };
 
     if (!tryClick()) {
-      window.setTimeout(tryClick, 60);
+      window.setTimeout(() => {
+        if (!tryClick()) {
+          window.setTimeout(tryClick, 200);
+        }
+      }, 60);
     }
   }
 
@@ -719,7 +733,7 @@
       });
     }
 
-    ["pr:profile-saved", "pr:refilter-done", "pr:prompts-updated"].forEach((evt) => {
+    ["pr:profile-saved", "pr:settings-saved", "pr:refilter-done", "pr:prompts-updated"].forEach((evt) => {
       window.addEventListener(evt, () => {
         loadNotifications();
         refreshQuickActionMetadata();
