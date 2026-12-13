@@ -299,7 +299,7 @@ def test_quick_actions_structure_five_tiles_section_header_and_zero_cdn(tmp_path
             browser.close()
 
 
-def test_quick_actions_two_click_confirm_switch_and_5s_auto_revert(tmp_path: Path):
+def test_quick_actions_two_click_confirm_switch_and_2s_auto_revert(tmp_path: Path):
     from patchright.sync_api import sync_playwright
 
     fx = _seed_ui_fixture(tmp_path)
@@ -335,18 +335,18 @@ def test_quick_actions_two_click_confirm_switch_and_5s_auto_revert(tmp_path: Pat
             assert page.locator("#qa-tailor-sub").inner_text().strip() == "Click again to confirm"
             assert recorded_calls == []
 
-            # 3) Auto-revert after 5 seconds
+            # 3) Auto-revert after 2 seconds
             armed_at = time.monotonic()
             page.wait_for_function(
                 "() => !document.getElementById('qa-tailor')?.classList.contains('is-confirming')",
-                timeout=7000,
+                timeout=5000,
             )
             elapsed = time.monotonic() - armed_at
-            assert elapsed >= 4.5, f"Confirmation reverted too early ({elapsed:.2f}s)"
+            assert 1.5 <= elapsed < 3.5, f"Confirmation reverted in unexpected time ({elapsed:.2f}s)"
             assert page.locator("#qa-tailor-sub").inner_text().strip() == "Batch: 4"
             assert recorded_calls == []
 
-            # 4) Second click within 5s executes the task
+            # 4) Second click within 2s executes the task
             page.locator("#qa-batch-apply").click()
             assert "is-confirming" in (page.locator("#qa-batch-apply").get_attribute("class") or "")
             assert recorded_calls == []
@@ -511,6 +511,146 @@ def test_quick_actions_sync_refilter_lock_prevents_concurrent_clicks(tmp_path: P
                 timeout=5000,
             )
             assert page.locator(".quick-action-tile.is-blocked").count() == 0
+            assert not errors
+        finally:
+            browser.close()
+
+
+def test_quick_actions_outside_click_cancels_confirm_immediately(tmp_path: Path):
+    from patchright.sync_api import sync_playwright
+
+    fx = _seed_ui_fixture(tmp_path)
+    client = _make_client(fx, tmp_path)
+    recorded_calls: list[tuple[str, dict[str, Any]]] = []
+    task_poll_state: dict[str, Any] = {"running": False, "name": ""}
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            page = browser.new_page()
+            errors: list[str] = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.route(
+                "http://127.0.0.1:8765/**",
+                lambda route: _common_route_handler(
+                    route, client, recorded_calls=recorded_calls, task_poll_state=task_poll_state
+                ),
+            )
+            page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
+
+            # Arm #qa-discover
+            page.locator("#qa-discover").click()
+            assert "is-confirming" in (page.locator("#qa-discover").get_attribute("class") or "")
+            assert page.locator("#qa-discover-sub").inner_text().strip() == "Click again to confirm"
+
+            # Click outside any .quick-action-tile (e.g. header brand)
+            page.locator("#brand-home-btn").click()
+            assert "is-confirming" not in (page.locator("#qa-discover").get_attribute("class") or "")
+            assert page.locator("#qa-discover-sub").inner_text().strip() == "All sources (2 boards)"
+            assert recorded_calls == []
+
+            # Re-arm and click another outside element (e.g. a tab button)
+            page.locator("#qa-refilter").click()
+            assert "is-confirming" in (page.locator("#qa-refilter").get_attribute("class") or "")
+            page.locator('.tab-btn[data-tab="jobs"]').click()
+            assert "is-confirming" not in (page.locator("#qa-refilter").get_attribute("class") or "")
+            assert recorded_calls == []
+            assert not errors
+        finally:
+            browser.close()
+
+
+def test_scroll_jump_top_button_placement_and_pagination_no_overlap(tmp_path: Path):
+    from patchright.sync_api import sync_playwright
+
+    fx = _seed_ui_fixture(tmp_path)
+    client = _make_client(fx, tmp_path)
+    recorded_calls: list[tuple[str, dict[str, Any]]] = []
+    task_poll_state: dict[str, Any] = {"running": False, "name": ""}
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            errors: list[str] = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.route(
+                "http://127.0.0.1:8765/**",
+                lambda route: _common_route_handler(
+                    route, client, recorded_calls=recorded_calls, task_poll_state=task_poll_state
+                ),
+            )
+            page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
+            page.locator('.tab-btn[data-tab="jobs"]').click()
+            page.wait_for_selector("#tab-jobs.active")
+
+            # Verify all 5 scrollable containers are wrapped in .scroll-jump-host
+            # and #jobs-pagination is NOT inside .scroll-jump-host
+            host_check = page.evaluate(
+                """() => {
+                    const ids = ['jobs-table-wrap', 'vault-list', 'boards-table-wrap', 'runs-table-wrap', 'pipeline-runs-wrap'];
+                    const wrapped = ids.every(id => {
+                        const el = document.getElementById(id);
+                        return el && el.parentElement && el.parentElement.classList.contains('scroll-jump-host');
+                    });
+                    const pag = document.getElementById('jobs-pagination');
+                    const pagOutsideHost = pag && !pag.closest('.scroll-jump-host');
+                    return { wrapped, pagOutsideHost };
+                }"""
+            )
+            assert host_check["wrapped"] is True
+            assert host_check["pagOutsideHost"] is True
+
+            # Force #jobs-table-wrap to be scrollable and populate #jobs-pagination
+            page.evaluate(
+                """() => {
+                    const wrap = document.getElementById('jobs-table-wrap');
+                    const tbody = document.getElementById('jobs-tbody');
+                    const pag = document.getElementById('jobs-pagination');
+                    wrap.style.maxHeight = '140px';
+                    let rows = '';
+                    for (let i = 0; i < 20; i++) {
+                        rows += `<tr><td>Company ${i}</td><td>Role ${i}</td><td>TAILORED</td></tr>`;
+                    }
+                    tbody.innerHTML = rows;
+                    pag.innerHTML = '<span class="jobs-pagination-info">1-20 of 40</span><div class="jobs-pagination-controls"><button class="jobs-page-btn">1</button><button class="jobs-page-btn">2</button></div>';
+                    wrap.scrollTop = 180;
+                    wrap.dispatchEvent(new Event('scroll'));
+                }"""
+            )
+
+            btn = page.locator("#jobs-table-card .scroll-jump-host .jump-top-btn")
+            page.wait_for_function(
+                "() => { const b = document.querySelector('#jobs-table-card .jump-top-btn'); return b && !b.classList.contains('hidden'); }"
+            )
+
+            geom = page.evaluate(
+                """() => {
+                    const wrap = document.getElementById('jobs-table-wrap');
+                    const pag = document.getElementById('jobs-pagination');
+                    const btn = document.querySelector('#jobs-table-card .scroll-jump-host .jump-top-btn');
+                    const wr = wrap.getBoundingClientRect();
+                    const pr = pag.getBoundingClientRect();
+                    const br = btn.getBoundingClientRect();
+                    return {
+                        wrapCenter: wr.left + wr.width / 2,
+                        btnCenter: br.left + br.width / 2,
+                        btnBottom: br.bottom,
+                        wrapBottom: wr.bottom,
+                        pagTop: pr.top,
+                    };
+                }"""
+            )
+            assert abs(geom["btnCenter"] - geom["wrapCenter"]) <= 2.5
+            assert geom["btnBottom"] <= geom["pagTop"]
+            assert geom["btnBottom"] <= geom["wrapBottom"]
+
+            # Click jump-top button and verify it scrolls back to top
+            btn.click()
+            page.wait_for_function(
+                "() => document.getElementById('jobs-table-wrap')?.scrollTop === 0",
+                timeout=3000,
+            )
             assert not errors
         finally:
             browser.close()
