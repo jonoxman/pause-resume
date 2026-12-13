@@ -2322,9 +2322,18 @@ def create_app(
                 detail=f"Invalid preview mode '{mode}'. Allowed: ['default', 'all'].",
             )
 
+        effective_max_pages = (
+            _resolve_effective_max_pages(resolved_settings_cfg)
+            if mode == "default"
+            else None
+        )
         try:
-            tex_source = resume_bank.preview_staged_bank(
+            pdf_bytes, pages, fill_ratio = resume_bank.compile_staged_bank_preview(
                 resolved_bank_dir,
+                compile_fn=lambda tex_source: _compile_preview_pdf(
+                    tex_source,
+                    pdflatex_exe=pdflatex_exe,
+                ),
                 bank_payload=req.bank,
                 experience_payload=req.experiences,
                 education_payload=req.educations,
@@ -2334,16 +2343,12 @@ def create_app(
                 project_target_id=req.project_target_id,
                 template_tex=req.template_tex,
                 mode=mode,
+                max_pages=effective_max_pages,
             )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-        pdf_bytes, pages, fill_ratio = _compile_preview_pdf(
-            tex_source,
-            pdflatex_exe=pdflatex_exe,
-        )
         headers = {
             "Content-Disposition": 'inline; filename="resume_preview.pdf"',
             "X-Resume-Preview-Pages": str(pages),
