@@ -286,8 +286,9 @@ def test_topbar_notification_hints_kpi_links_and_quick_actions_split(tmp_path: P
             )
             assert ("/api/ops/ai-filter", {"max_jobs": "all", "dry_run": False}) in recorded_posts
 
-            task_poll_state["running"] = False
-            task_poll_state["name"] = ""
+            with page.expect_request("**/api/ops/quota/refresh", timeout=5000):
+                task_poll_state["running"] = False
+                task_poll_state["name"] = ""
             page.wait_for_function(
                 "() => !document.querySelector('#qa-ai-filter')?.classList.contains('is-loading')",
                 timeout=5000,
