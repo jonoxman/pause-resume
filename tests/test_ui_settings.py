@@ -105,7 +105,7 @@ def test_settings_tab_js_served_and_valid(tmp_path: Path) -> None:
     assert '"operations"' not in js
     assert 'activeSubtab: "ai-pipeline"' in js
     for label in (
-        '"AI & Pipeline"',
+        '"Pipeline"',
         '"AI Instructions"',
         '"Browser"',
         '"Detection"',

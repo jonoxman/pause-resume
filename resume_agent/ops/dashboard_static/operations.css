@@ -308,6 +308,23 @@
   width: 96px;
 }
 
+.ops-checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.ops-checkbox-inline input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .ops-batch-apply-row {
   align-items: flex-end;
   gap: 12px;

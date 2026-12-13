@@ -2,7 +2,7 @@
   "use strict";
 
   const SUBTABS = [
-    { id: "ai-pipeline", label: "AI & Pipeline" },
+    { id: "ai-pipeline", label: "Pipeline" },
     { id: "ai-prompts", label: "AI Instructions" },
     { id: "browser-assist", label: "Browser" },
     { id: "detection-phrases", label: "Detection" },
@@ -265,9 +265,11 @@
 
   function renderAiPipeline(container, s) {
     const llm = (s.llm = s.llm || {});
+    const pipe = (s.pipeline = s.pipeline || {});
+
     const llmCard = createFieldGroup(
       "LLM Configuration",
-      "Default model and optional per-stage overrides (leave blank to use default_model)."
+      "Default model, CLI command, and non-pipeline stage overrides (leave blank to use default_model)."
     );
     addTextField(llmCard.stack, "Default Model", llm.default_model, (v) => {
       llm.default_model = v.trim();
@@ -275,33 +277,6 @@
     addTextField(llmCard.stack, "CLI Command", llm.cli_command, (v) => {
       llm.cli_command = v.trim();
     });
-    addTextField(
-      llmCard.stack,
-      "Fit Model (Optional)",
-      llm.fit_model,
-      (v) => {
-        llm.fit_model = parseNullableString(v);
-      },
-      { placeholder: "Uses default_model" }
-    );
-    addTextField(
-      llmCard.stack,
-      "Tailor Model (Optional)",
-      llm.tailor_model,
-      (v) => {
-        llm.tailor_model = parseNullableString(v);
-      },
-      { placeholder: "Uses default_model" }
-    );
-    addTextField(
-      llmCard.stack,
-      "Tailor Fallback Model (Optional)",
-      llm.tailor_fallback_model,
-      (v) => {
-        llm.tailor_fallback_model = parseNullableString(v);
-      },
-      { placeholder: "Optional fallback" }
-    );
     addTextField(
       llmCard.stack,
       "Answer Drafting Model (Optional)",
@@ -322,41 +297,31 @@
     );
     container.appendChild(llmCard.section);
 
-    const pipe = (s.pipeline = s.pipeline || {});
-    const pipeCard = createFieldGroup(
-      "Pipeline Batching & Execution",
-      "Control daily tailoring caps, batch sizes, worker counts, and paths."
+    const aiFilterCard = createFieldGroup(
+      "AI Filtering",
+      "LLM fit-scoring pass that evaluates PREFILTER_PASSED jobs before tailoring."
     );
     addTextField(
-      pipeCard.stack,
-      "Max Tailor Per Run (>= 0)",
-      pipe.max_tailor_per_run,
+      aiFilterCard.stack,
+      "AI Filter Fit Model (Optional)",
+      llm.fit_model,
       (v) => {
-        pipe.max_tailor_per_run = parseIntOr(v, 0);
+        llm.fit_model = parseNullableString(v);
       },
-      { type: "number", min: 0, hint: "0 disables auto-tailoring" }
+      { placeholder: "Uses default_model" }
     );
     addTextField(
-      pipeCard.stack,
-      "Tailor Batch Size (>= 1)",
-      pipe.tailor_batch_size,
+      aiFilterCard.stack,
+      "Max Jobs per AI Filter Run",
+      pipe.ai_filter_max_jobs ?? 0,
       (v) => {
-        pipe.tailor_batch_size = parseIntOr(v, 1);
+        pipe.ai_filter_max_jobs = parseIntOr(v, 0);
       },
-      { type: "number", min: 1 }
+      { type: "number", min: 0, hint: "0 = all eligible jobs" }
     );
     addTextField(
-      pipeCard.stack,
-      "Tailor Max Workers (>= 1)",
-      pipe.tailor_max_workers,
-      (v) => {
-        pipe.tailor_max_workers = parseIntOr(v, 1);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      pipeCard.stack,
-      "Fit Batch Size (>= 1)",
+      aiFilterCard.stack,
+      "AI Filter Batch Size",
       pipe.fit_batch_size,
       (v) => {
         pipe.fit_batch_size = parseIntOr(v, 1);
@@ -364,8 +329,8 @@
       { type: "number", min: 1 }
     );
     addTextField(
-      pipeCard.stack,
-      "Fit Max Workers (>= 1)",
+      aiFilterCard.stack,
+      "AI Filter Workers",
       pipe.fit_max_workers,
       (v) => {
         pipe.fit_max_workers = parseIntOr(v, 1);
@@ -373,7 +338,67 @@
       { type: "number", min: 1 }
     );
     addTextField(
-      pipeCard.stack,
+      aiFilterCard.stack,
+      "AI Filter Timeout (sec)",
+      pipe.fit_timeout_sec ?? 300,
+      (v) => {
+        pipe.fit_timeout_sec = parseIntOr(v, 300);
+      },
+      { type: "number", min: 1 }
+    );
+    container.appendChild(aiFilterCard.section);
+
+    const tailorCard = createFieldGroup(
+      "Tailoring",
+      "Resume tailoring model overrides, batch sizing, and page-limit controls."
+    );
+    addTextField(
+      tailorCard.stack,
+      "Tailor Model (Optional)",
+      llm.tailor_model,
+      (v) => {
+        llm.tailor_model = parseNullableString(v);
+      },
+      { placeholder: "Uses default_model" }
+    );
+    addTextField(
+      tailorCard.stack,
+      "Tailor Fallback Model (Optional)",
+      llm.tailor_fallback_model,
+      (v) => {
+        llm.tailor_fallback_model = parseNullableString(v);
+      },
+      { placeholder: "Optional fallback" }
+    );
+    addTextField(
+      tailorCard.stack,
+      "Max Jobs per Tailor Run",
+      pipe.max_tailor_per_run,
+      (v) => {
+        pipe.max_tailor_per_run = parseIntOr(v, 0);
+      },
+      { type: "number", min: 0, hint: "0 disables auto-tailoring" }
+    );
+    addTextField(
+      tailorCard.stack,
+      "Tailor Batch Size",
+      pipe.tailor_batch_size,
+      (v) => {
+        pipe.tailor_batch_size = parseIntOr(v, 1);
+      },
+      { type: "number", min: 1 }
+    );
+    addTextField(
+      tailorCard.stack,
+      "Tailor Workers",
+      pipe.tailor_max_workers,
+      (v) => {
+        pipe.tailor_max_workers = parseIntOr(v, 1);
+      },
+      { type: "number", min: 1 }
+    );
+    addTextField(
+      tailorCard.stack,
       "Tailor Timeout (sec)",
       pipe.tailor_timeout_sec,
       (v) => {
@@ -381,15 +406,20 @@
       },
       { type: "number", min: 1 }
     );
-    addTextField(pipeCard.stack, "Lockfile Path", pipe.lockfile_path, (v) => {
-      pipe.lockfile_path = v.trim();
-    });
-    addTextField(pipeCard.stack, "Digest Directory", pipe.digest_dir, (v) => {
-      pipe.digest_dir = v.trim();
-    });
+    addCheckboxField(
+      tailorCard.stack,
+      "Allow tailoring without AI filter",
+      pipe.allow_tailor_without_ai_filter,
+      (checked) => {
+        pipe.allow_tailor_without_ai_filter = checked;
+      },
+      {
+        hint: "When enabled, batch tailoring can also target PREFILTER_PASSED jobs without prior AI fit scoring.",
+      }
+    );
     let maxPagesField = null;
     addCheckboxField(
-      pipeCard.stack,
+      tailorCard.stack,
       "Allow multi-page resumes",
       pipe.allow_multi_page_resume,
       (checked) => {
@@ -413,7 +443,7 @@
       { hint: "Default off (1 page). Enable to allow 2-5 page tailored resumes." }
     );
     maxPagesField = addTextField(
-      pipeCard.stack,
+      tailorCard.stack,
       "Maximum Resume Pages",
       pipe.max_resume_pages ?? 2,
       (v) => {
@@ -430,6 +460,18 @@
       }
     );
     maxPagesField.row.style.display = pipe.allow_multi_page_resume ? "" : "none";
+    container.appendChild(tailorCard.section);
+
+    const pipeCard = createFieldGroup(
+      "Pipeline Execution & Paths",
+      "Control lockfile/digest paths and pre/post-tailor pipeline hooks."
+    );
+    addTextField(pipeCard.stack, "Lockfile Path", pipe.lockfile_path, (v) => {
+      pipe.lockfile_path = v.trim();
+    });
+    addTextField(pipeCard.stack, "Digest Directory", pipe.digest_dir, (v) => {
+      pipe.digest_dir = v.trim();
+    });
     addCheckboxField(
       pipeCard.stack,
       "Run Stale Check Before Tailor",

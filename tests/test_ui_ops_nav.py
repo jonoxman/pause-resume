@@ -392,7 +392,7 @@ def test_settings_tab_js_subtabs_scheduler_and_ai_prompts(tmp_path: Path) -> Non
         "system-scheduler",
     ]
     assert re.findall(r'label:\s*"([^"]+)"', subtabs_src) == [
-        "AI & Pipeline",
+        "Pipeline",
         "AI Instructions",
         "Browser",
         "Detection",
@@ -744,9 +744,9 @@ def test_browser_non_persistent_theme_and_nav_analytics_ops_settings_flows(
             assert ("POST", "/api/ops/run-pipeline", {"dry_run": True}) in recorded_calls
             assert ("POST", "/api/ops/tasks/cancel", None) in recorded_calls
             assert ("POST", "/api/ops/discover", {"source_mode": "ats", "dry_run": True}) in recorded_calls
-            assert ("POST", "/api/ops/run-agent", {"max_jobs": 10, "dry_run": True}) in recorded_calls
-            assert ("POST", "/api/ops/run-agent", {"max_jobs": "all", "dry_run": True}) in recorded_calls
-            assert ("POST", "/api/ops/run-agent", {"max_jobs": 7, "dry_run": True}) in recorded_calls
+            assert ("POST", "/api/ops/run-agent", {"max_jobs": 10, "dry_run": True, "include_unfiltered": False}) in recorded_calls
+            assert ("POST", "/api/ops/run-agent", {"max_jobs": "all", "dry_run": True, "include_unfiltered": False}) in recorded_calls
+            assert ("POST", "/api/ops/run-agent", {"max_jobs": 7, "dry_run": True, "include_unfiltered": False}) in recorded_calls
             assert ("POST", "/api/ops/batch-apply", {"limit": 4, "parallel_tabs": 2, "dry_run": True}) in recorded_calls
             assert ("POST", "/api/ops/maintenance", {"task": "check_links", "dry_run": True}) in recorded_calls
             assert ("POST", "/api/ops/maintenance", {"task": "all", "dry_run": True}) in recorded_calls

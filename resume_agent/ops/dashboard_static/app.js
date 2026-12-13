@@ -288,6 +288,7 @@
         return "badge badge-success";
       case "SCREENING":
       case "INTERVIEWING":
+      case "AI_FILTER_PASSED":
         return "badge badge-info";
       case "TAILORED":
       case "READY_FOR_REVIEW":
@@ -999,10 +1000,21 @@
     const stageColors = {
       DISCOVERED: "#59636e",
       PREFILTER_PASSED: "#2b6cb0",
+      AI_FILTER_PASSED: "#0891b2",
       TAILORED: "#0f6cbd",
       SUBMITTED: "#107c10",
       INTERVIEWING: "#6b21a8",
       OFFER: "#0b6a0b",
+    };
+
+    const stageLabels = {
+      DISCOVERED: "Discovered",
+      PREFILTER_PASSED: "Prefilter Passed",
+      AI_FILTER_PASSED: "AI Filter Passed",
+      TAILORED: "Tailored",
+      SUBMITTED: "Submitted",
+      INTERVIEWING: "Interviewing",
+      OFFER: "Offer",
     };
 
     const svg = document.createElementNS(ns, "svg");
@@ -1023,7 +1035,7 @@
       label.setAttribute("font-size", "12");
       label.setAttribute("font-weight", "600");
       label.setAttribute("fill", "var(--text)");
-      label.textContent = st.stage;
+      label.textContent = stageLabels[st.stage] || st.stage;
       svg.appendChild(label);
 
       const track = document.createElementNS(ns, "rect");
