@@ -10,9 +10,12 @@
     summary: null,
     activeTaskAction: null,
     lastRunningTaskType: null,
+    backgroundTaskRunning: false,
     pollTimer: null,
     pollInFlight: false,
     syncActionInFlight: null,
+    confirmAction: null,
+    confirmTimer: null,
   };
 
   const TASK_TO_ACTION = {
@@ -259,12 +262,64 @@
     return { limit, parallelTabs };
   }
 
-  function setTileLoading(action, isLoading) {
+  function isAnyQuickActionRunning() {
+    return Boolean(
+      state.syncActionInFlight || state.activeTaskAction || state.backgroundTaskRunning,
+    );
+  }
+
+  function clearConfirmState() {
+    if (state.confirmTimer !== null) {
+      window.clearTimeout(state.confirmTimer);
+      state.confirmTimer = null;
+    }
+    if (state.confirmAction) {
+      const tile = document.querySelector(
+        `.quick-action-tile[data-action="${state.confirmAction}"]`,
+      );
+      if (tile) {
+        tile.classList.remove("is-confirming");
+        const subEl = tile.querySelector(".qa-subtitle");
+        if (subEl && tile.dataset.originalSubtitle !== undefined) {
+          subEl.textContent = tile.dataset.originalSubtitle;
+        }
+        delete tile.dataset.originalSubtitle;
+      }
+      state.confirmAction = null;
+    }
+  }
+
+  function armConfirmState(action) {
+    clearConfirmState();
     const tile = document.querySelector(`.quick-action-tile[data-action="${action}"]`);
+    if (!tile) return;
+    state.confirmAction = action;
+    const subEl = tile.querySelector(".qa-subtitle");
+    if (subEl) {
+      tile.dataset.originalSubtitle = subEl.textContent;
+      subEl.textContent = "Click again to confirm";
+    }
+    tile.classList.add("is-confirming");
+    state.confirmTimer = window.setTimeout(() => {
+      clearConfirmState();
+    }, 5000);
+  }
+
+  function setTileSubtitle(subEl, text) {
+    if (!subEl) return;
+    const tile = subEl.closest(".quick-action-tile");
+    if (tile && tile.classList.contains("is-confirming")) {
+      tile.dataset.originalSubtitle = text;
+      return;
+    }
+    subEl.textContent = text;
+  }
+
+  function setTileState(tile, isLoading, isBlocked) {
     if (!tile) return;
     const spinner = tile.querySelector(".quick-action-spinner");
     tile.classList.toggle("is-loading", isLoading);
-    tile.disabled = isLoading;
+    tile.classList.toggle("is-blocked", isBlocked);
     tile.setAttribute("aria-busy", isLoading ? "true" : "false");
     if (spinner) {
       spinner.classList.toggle("hidden", !isLoading);
@@ -272,12 +327,18 @@
   }
 
   function syncQuickActionLoadingStates() {
+    const anyRunning = isAnyQuickActionRunning();
+    if (anyRunning && state.confirmAction) {
+      clearConfirmState();
+    }
     document.querySelectorAll(".quick-action-tile[data-action]").forEach((tile) => {
       const action = tile.dataset.action;
-      const busy =
+      const isLoading = Boolean(
         (state.activeTaskAction && state.activeTaskAction === action) ||
-        (state.syncActionInFlight && state.syncActionInFlight === action);
-      setTileLoading(action, Boolean(busy));
+          (state.syncActionInFlight && state.syncActionInFlight === action),
+      );
+      const isBlocked = Boolean(anyRunning && !isLoading);
+      setTileState(tile, isLoading, isBlocked);
     });
   }
 
@@ -306,8 +367,10 @@
       const boardCount = Array.isArray(src?.ats_boards)
         ? src.ats_boards.length
         : state.summary?.board_counts?.active;
-      discoverSub.textContent =
-        typeof boardCount === "number" ? `All sources (${boardCount} boards)` : "All sources";
+      setTileSubtitle(
+        discoverSub,
+        typeof boardCount === "number" ? `All sources (${boardCount} boards)` : "All sources",
+      );
     }
 
     // 2. Filter subtitle
@@ -317,39 +380,33 @@
       const profileName = f?.active_profile || "default";
       const profileCfg = f?.profiles?.[profileName] || {};
       const minScore = profileCfg.min_resume_match_score;
-      refilterSub.textContent =
+      setTileSubtitle(
+        refilterSub,
         typeof minScore === "number"
           ? `${profileName} · ≥ ${minScore}`
-          : `Profile: ${profileName}`;
+          : `Profile: ${profileName}`,
+      );
     }
 
     // 3. Batch Tailor subtitle
     const tailorSub = byId("qa-tailor-sub");
     if (tailorSub) {
-      tailorSub.textContent = `Batch: ${getTailorBatchSize()}`;
+      setTileSubtitle(tailorSub, `Batch: ${getTailorBatchSize()}`);
     }
 
     // 4. Batch Apply subtitle
     const applySub = byId("qa-batch-apply-sub");
     if (applySub) {
       const { limit, parallelTabs } = getBatchApplyConfig();
-      applySub.textContent = `Limit: ${limit} · ${parallelTabs} tabs`;
+      setTileSubtitle(applySub, `Limit: ${limit} · ${parallelTabs} tabs`);
     }
 
-    // 5. Review Answers subtitle
-    const answersSub = byId("qa-review-answers-sub");
-    if (answersSub) {
-      const enabled = Boolean(state.settings?.answer_drafting?.enabled);
-      const autoCount = state.summary?.answer_pool?.auto ?? 0;
-      answersSub.textContent = `Auto-draft: ${enabled ? "On" : "Off"} · ${autoCount} Auto`;
-    }
-
-    // 6. Maintenance subtitle
+    // 5. Maintenance subtitle
     const maintSub = byId("qa-maintenance-sub");
     if (maintSub) {
       const ghosted = state.settings?.lifecycle?.ghosted_after_days ?? 30;
       const keep = state.settings?.maintenance?.digest_retention_days ?? 60;
-      maintSub.textContent = `Ghosted: ${ghosted}d · Keep: ${keep ?? "all"}d`;
+      setTileSubtitle(maintSub, `Ghosted: ${ghosted}d · Keep: ${keep ?? "all"}d`);
     }
   }
 
@@ -391,6 +448,7 @@
       const taskType = String(task?.name || task?.task_type || "").toLowerCase();
 
       if (running) {
+        state.backgroundTaskRunning = true;
         state.lastRunningTaskType = taskType || state.lastRunningTaskType || "task";
         state.activeTaskAction = TASK_TO_ACTION[taskType] || state.activeTaskAction;
         syncQuickActionLoadingStates();
@@ -398,6 +456,7 @@
       } else {
         stopTaskPolling();
         const prevType = state.lastRunningTaskType;
+        state.backgroundTaskRunning = false;
         state.lastRunningTaskType = null;
         state.activeTaskAction = null;
         syncQuickActionLoadingStates();
@@ -411,19 +470,15 @@
   }
 
   async function runQuickAction(action) {
-    if (action === "review-answers") {
-      pr().activateTab?.("vault");
-      const autoCount = state.summary?.answer_pool?.auto ?? 0;
-      const filterEl = byId("vault-source-filter");
-      if (filterEl && autoCount > 0) {
-        filterEl.value = "Auto";
-      }
-      await pr().loadVault?.();
+    if (isAnyQuickActionRunning()) {
+      showToast(
+        "Another quick action is already running. Wait for it to finish before starting a new task.",
+        "error",
+      );
       return;
     }
 
     if (action === "refilter") {
-      if (state.syncActionInFlight) return;
       state.syncActionInFlight = "refilter";
       syncQuickActionLoadingStates();
       try {
@@ -453,12 +508,8 @@
     }
 
     // Background ops tasks: discover, tailor, batch-apply, maintenance
-    if (state.activeTaskAction) {
-      showToast("Another pipeline task is already running.", "info");
-      return;
-    }
-
     state.activeTaskAction = action;
+    state.backgroundTaskRunning = true;
     syncQuickActionLoadingStates();
 
     try {
@@ -495,8 +546,25 @@
       await pollCurrentTask();
     } catch (err) {
       state.activeTaskAction = null;
+      state.backgroundTaskRunning = false;
       syncQuickActionLoadingStates();
       showToast(`Action failed: ${err.message}`, "error");
+    }
+  }
+
+  function handleQuickActionClick(action) {
+    if (isAnyQuickActionRunning()) {
+      showToast(
+        "Another quick action is already running. Wait for it to finish before starting a new task.",
+        "error",
+      );
+      return;
+    }
+    if (state.confirmAction === action) {
+      clearConfirmState();
+      runQuickAction(action);
+    } else {
+      armConfirmState(action);
     }
   }
 
@@ -633,7 +701,7 @@
     document.querySelectorAll(".quick-action-tile[data-action]").forEach((tile) => {
       tile.addEventListener("click", () => {
         const action = tile.dataset.action;
-        if (action) runQuickAction(action);
+        if (action) handleQuickActionClick(action);
       });
     });
 
