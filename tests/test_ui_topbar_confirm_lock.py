@@ -1,5 +1,5 @@
 """Unit and headless Chromium UI tests for the 5-tile Quick Actions section,
-2-click 5-second confirmation, concurrency lock, and zero external CDN hygiene.
+2-click 2-second confirmation, concurrency lock, and zero external CDN hygiene.
 """
 
 from __future__ import annotations
