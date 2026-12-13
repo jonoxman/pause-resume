@@ -268,25 +268,37 @@
       });
     }
 
+    async function runWithSpinner(btn, fn, label) {
+      const pr = window.PauseResume;
+      if (pr && typeof pr.withButtonSpinner === "function") {
+        return await pr.withButtonSpinner(btn, fn, label);
+      }
+      if (btn) btn.disabled = true;
+      try {
+        return await fn();
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     const saveBtn = document.getElementById("rb-save-pub-btn");
     if (saveBtn) {
       saveBtn.addEventListener("click", async () => {
         const rb = getResumeBank();
         if (!rb) return;
-        saveBtn.disabled = true;
-        try {
-          const res = await apiFetch("/api/resume-bank/publications", {
-            method: "PUT",
-            body: JSON.stringify({ publications: rb.publications || [] }),
-          });
-          applyLoadedResumeBank(res);
-          showRbResetFeedback("Saved publications.yaml.", res);
-          await afterResumeBankMutation();
-        } catch (err) {
-          showToast(`Save publications.yaml failed: ${err.message}`, "error");
-        } finally {
-          saveBtn.disabled = false;
-        }
+        await runWithSpinner(saveBtn, async () => {
+          try {
+            const res = await apiFetch("/api/resume-bank/publications", {
+              method: "PUT",
+              body: JSON.stringify({ publications: rb.publications || [] }),
+            });
+            applyLoadedResumeBank(res);
+            showRbResetFeedback("Saved publications.yaml.", res);
+            await afterResumeBankMutation();
+          } catch (err) {
+            showToast(`Save publications.yaml failed: ${err.message}`, "error");
+          }
+        }, "Saving...");
       });
     }
 
@@ -295,15 +307,14 @@
       previewBtn.addEventListener("click", async () => {
         const rb = getResumeBank();
         if (!rb) return;
-        previewBtn.disabled = true;
-        try {
-          await fetchResumeBankPreview({ publications: rb.publications || [] });
-          showToast("Compiled unsaved Publications preview.", "success");
-        } catch (err) {
-          showToast(`Preview failed: ${err.message}`, "error");
-        } finally {
-          previewBtn.disabled = false;
-        }
+        await runWithSpinner(previewBtn, async () => {
+          try {
+            await fetchResumeBankPreview({ publications: rb.publications || [] });
+            showToast("Compiled unsaved Publications preview.", "success");
+          } catch (err) {
+            showToast(`Preview failed: ${err.message}`, "error");
+          }
+        }, "Compiling...");
       });
     }
 
@@ -317,38 +328,37 @@
         );
         if (!confirmed) return;
 
-        restoreBtn.disabled = true;
-        try {
-          const res = await apiFetch("/api/resume-bank/restore-defaults", {
-            method: "POST",
-          });
-          if (res && res.bank) {
-            applyLoadedResumeBank(res);
-          } else {
-            rb.bank.pinned_sections = normalizePinnedSections(
-              res?.pinned_sections ?? DEFAULT_PINNED_SECTIONS
-            );
-            rb.bank.selection_limits = {
-              ...DEFAULT_SELECTION_LIMITS,
-              ...(res?.selection_limits || {}),
-            };
-            renderRbHeaderSection();
-          }
-          showToast("Restored default pinned sections and selection limits.", "success");
-          window.dispatchEvent(new CustomEvent("pr:profile-saved"));
-        } catch (err) {
-          const msg = String(err?.message || "");
-          if (msg.includes("404") || msg.includes("405") || msg.includes("501") || msg.includes("Not Found")) {
-            rb.bank.pinned_sections = { ...DEFAULT_PINNED_SECTIONS };
-            rb.bank.selection_limits = { ...DEFAULT_SELECTION_LIMITS };
-            renderRbHeaderSection();
+        await runWithSpinner(restoreBtn, async () => {
+          try {
+            const res = await apiFetch("/api/resume-bank/restore-defaults", {
+              method: "POST",
+            });
+            if (res && res.bank) {
+              applyLoadedResumeBank(res);
+            } else {
+              rb.bank.pinned_sections = normalizePinnedSections(
+                res?.pinned_sections ?? DEFAULT_PINNED_SECTIONS
+              );
+              rb.bank.selection_limits = {
+                ...DEFAULT_SELECTION_LIMITS,
+                ...(res?.selection_limits || {}),
+              };
+              renderRbHeaderSection();
+            }
             showToast("Restored default pinned sections and selection limits.", "success");
-          } else {
-            showToast(`Restore defaults failed: ${msg}`, "error");
+            window.dispatchEvent(new CustomEvent("pr:profile-saved"));
+          } catch (err) {
+            const msg = String(err?.message || "");
+            if (msg.includes("404") || msg.includes("405") || msg.includes("501") || msg.includes("Not Found")) {
+              rb.bank.pinned_sections = { ...DEFAULT_PINNED_SECTIONS };
+              rb.bank.selection_limits = { ...DEFAULT_SELECTION_LIMITS };
+              renderRbHeaderSection();
+              showToast("Restored default pinned sections and selection limits.", "success");
+            } else {
+              showToast(`Restore defaults failed: ${msg}`, "error");
+            }
           }
-        } finally {
-          restoreBtn.disabled = false;
-        }
+        }, "Restoring...");
       });
     }
   }

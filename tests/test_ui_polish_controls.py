@@ -237,9 +237,10 @@ def test_ops_clear_logs_button_and_backups_delete_markup(tmp_path: Path) -> None
     assert "tab-operations" in clear_btn["ancestors"]
     assert parser.text_of("ops-clear-logs-btn") == "Clear"
 
+    assert "viewKey !== state.clearedTaskId" in ops_js
+    assert "safeLines.slice(state.clearedLineCount)" in ops_js
     render_task_body = _extract_js_block(ops_js, "function renderTaskState(task)")
-    assert "taskId !== state.clearedTaskId" in render_task_body
-    assert "lines.slice(state.clearedLineCount)" in render_task_body
+    assert "renderLogTerminal(" in render_task_body
 
     delete_backup_body = _extract_js_block(ops_js, "async function deleteBackup(filename, btn)")
     assert "window.confirm(" in delete_backup_body

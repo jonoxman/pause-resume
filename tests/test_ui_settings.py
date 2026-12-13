@@ -355,7 +355,7 @@ def test_danger_zone_reset_buttons_confirm_endpoints_and_refresh_wiring(tmp_path
         assert "pendingText:" in block
 
     # Confirmation guard, confirm: true body, status updates, and state refreshes
-    fn_body = _extract_js_block(js, "async function runDangerZoneReset(opts)")
+    fn_body = _extract_js_block(js, "async function runDangerZoneReset(opts, triggerBtn)")
 
     assert "if (!window.confirm(opts.confirmText)) return;" in fn_body
     assert "b.disabled = true;" in fn_body
