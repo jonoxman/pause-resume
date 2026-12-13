@@ -1011,7 +1011,8 @@
     if (!cb) return;
     try {
       const data = await apiFetch("/api/settings");
-      cb.checked = Boolean(data?.pipeline?.allow_tailor_without_ai_filter);
+      const pipe = data?.settings?.pipeline ?? data?.pipeline;
+      cb.checked = Boolean(pipe?.allow_tailor_without_ai_filter);
     } catch (_) {
       // Ignore transient settings load errors
     }
