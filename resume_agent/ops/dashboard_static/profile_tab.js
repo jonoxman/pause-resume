@@ -83,7 +83,9 @@
             }
             return data;
           };
-    return { el, showToast, apiFetch };
+    const setButtonLoading =
+      typeof pr.setButtonLoading === "function" ? pr.setButtonLoading : null;
+    return { el, showToast, apiFetch, setButtonLoading };
   }
 
   function escHtml(val) {
