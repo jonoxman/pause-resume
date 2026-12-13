@@ -1273,16 +1273,143 @@ def _split_latex_comma_list(text: str) -> list[str]:
     return items
 
 
+def _split_outer_latex_wrapper(text: str) -> Optional[tuple[str, str, str]]:
+    """If `text` is wrapped in a single `\\cmd{...}` or `{...}` group, returns (prefix, inner, suffix)."""
+    s = text.strip()
+    if not s.endswith("}"):
+        return None
+    m = re.match(r"^(\\[a-zA-Z]+\*?\{|\{)", s)
+    if not m:
+        return None
+    open_end = m.end()
+    depth = 1
+    i = open_end
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                if i == n - 1:
+                    return s[:open_end], s[open_end:i], "}"
+                return None
+        i += 1
+    return None
+
+
+def _first_initial_token(token: str) -> str:
+    """Shortens a first-name token (possibly wrapped in LaTeX) to a single initial like `J.`."""
+    wrapped = _split_outer_latex_wrapper(token)
+    if wrapped is not None:
+        prefix, inner, suffix = wrapped
+        return f"{prefix}{_first_initial_token(inner)}{suffix}"
+    plain = clean_latex_inline(token)
+    for ch in plain:
+        if ch.isalnum():
+            return f"{ch.upper()}."
+    return token
+
+
+def _shorten_author_to_initial(author: str) -> str:
+    """Shortens an author's given name(s) to a single initial while preserving outer LaTeX wrappers."""
+    s = (author or "").strip()
+    if not s:
+        return s
+    wrapped = _split_outer_latex_wrapper(s)
+    if wrapped is not None:
+        prefix, inner, suffix = wrapped
+        return f"{prefix}{_shorten_author_to_initial(inner)}{suffix}"
+
+    plain_lower = clean_latex_inline(s).lower().rstrip(".")
+    if plain_lower in ("et al", "and others"):
+        return s
+
+    if "," in s:
+        last_part, first_part = s.split(",", 1)
+        first_tokens = first_part.strip().split()
+        if first_tokens:
+            return f"{last_part.strip()}, {_first_initial_token(first_tokens[0])}"
+        return s
+
+    tokens = s.split()
+    if len(tokens) < 2:
+        return s
+    return f"{_first_initial_token(tokens[0])} {tokens[-1]}"
+
+
+def _extract_name_parts(plain_name: str) -> tuple[str, str]:
+    """Extracts (first_name, last_name) from a plain-text author or user name."""
+    cleaned = re.sub(r"[*†‡§]+$", "", (plain_name or "").strip()).strip()
+    if not cleaned:
+        return "", ""
+    if "," in cleaned:
+        last_part, first_part = cleaned.split(",", 1)
+        first_tokens = first_part.strip().split()
+        last_tokens = last_part.strip().split()
+        return (first_tokens[0] if first_tokens else ""), (last_tokens[-1] if last_tokens else "")
+    tokens = cleaned.split()
+    if len(tokens) == 1:
+        return "", tokens[0]
+    return tokens[0], tokens[-1]
+
+
+def _is_initial_token(token: str) -> bool:
+    stripped = token.rstrip(".")
+    return len(stripped) == 1 and stripped.isalpha()
+
+
+def _is_user_author(author: str, user_full_name: str) -> bool:
+    """Returns True if `author` matches `user_full_name` (full or initial+last, case-insensitive)."""
+    user_plain = clean_latex_inline(user_full_name)
+    auth_plain = clean_latex_inline(author)
+    if not user_plain or not auth_plain:
+        return False
+    if auth_plain.lower() == user_plain.lower():
+        return True
+    u_first, u_last = _extract_name_parts(user_plain)
+    a_first, a_last = _extract_name_parts(auth_plain)
+    if not u_last or not a_last or u_last.lower() != a_last.lower():
+        return False
+    if not u_first or not a_first:
+        return False
+    if a_first.lower() == u_first.lower():
+        return True
+    if _is_initial_token(a_first) and a_first[0].lower() == u_first[0].lower():
+        return True
+    if _is_initial_token(u_first) and u_first[0].lower() == a_first[0].lower():
+        return True
+    return False
+
+
+def _render_kept_authors(authors: list[str], kept_indices: list[int]) -> str:
+    """Renders kept author indices in order, inserting `\\textit{et al.}` for any omitted gaps."""
+    parts: list[str] = []
+    for pos, idx in enumerate(kept_indices):
+        if pos > 0 and idx > kept_indices[pos - 1] + 1:
+            parts.append(r"\textit{et al.}")
+        parts.append(authors[idx])
+    return ", ".join(parts)
+
+
 def format_publication_authors_for_line(
     authors: str,
     venue: str = "",
     format_label: str = "",
+    user_full_name: str = "",
     max_line_units: float = 95.0,
 ) -> str:
     """
-    Formats comma-separated publication authors to fit on a single line alongside the venue.
-    Chooses the maximum prefix k from N down to 1 such that authors (+ ', \\textit{et al.}' if k < N)
-    plus venue and gap fit within max_line_units of visual text width.
+    Formats comma-separated publication authors to fit on a single line alongside the venue:
+    1. If all full author names + venue fit, display all full names.
+    2. Otherwise shorten all author first/given names to a single initial (preserving LaTeX wrappers);
+       if all shortened names + venue fit, display all shortened names.
+    3. Otherwise always keep first author (0), user's name (if present), and last author (N-1),
+       adding as many adjacent authors as fit and collapsing omitted gaps with `\\textit{et al.}`.
     """
     raw_authors = (authors or "").strip()
     if not raw_authors:
@@ -1302,15 +1429,48 @@ def format_publication_authors_for_line(
     gap_units = 4.0 if venue_units > 0 else 0.0
     available_units = max_line_units - venue_units - gap_units
 
-    for k in range(len(parsed), 0, -1):
-        if k == len(parsed):
-            candidate = ", ".join(parsed)
-        else:
-            candidate = ", ".join(parsed[:k]) + r", \textit{et al.}"
-        if float(len(clean_latex_inline(candidate))) <= available_units:
-            return candidate
+    # Step 1: all full names fit
+    full_candidate = ", ".join(parsed)
+    if float(len(clean_latex_inline(full_candidate))) <= available_units:
+        return full_candidate
 
-    return parsed[0] + r", \textit{et al.}" if len(parsed) > 1 else parsed[0]
+    # Step 2: shorten all given names to a single initial
+    shortened = [_shorten_author_to_initial(a) for a in parsed]
+    short_candidate = ", ".join(shortened)
+    if float(len(clean_latex_inline(short_candidate))) <= available_units:
+        return short_candidate
+
+    # Step 3: always keep first, user (if present), and last; fill adjacent authors as space allows
+    n = len(shortened)
+    mandatory: set[int] = {0, n - 1}
+    if user_full_name:
+        for idx, raw_author in enumerate(parsed):
+            if _is_user_author(raw_author, user_full_name):
+                mandatory.add(idx)
+                break
+
+    kept_set = set(mandatory)
+    while len(kept_set) < n:
+        adj = [
+            i
+            for i in range(n)
+            if i not in kept_set and ((i - 1) in kept_set or (i + 1) in kept_set)
+        ]
+        if not adj:
+            break
+        adj.sort(key=lambda i: (0 if ((i - 1) in kept_set and (i + 1) in kept_set) else 1, i))
+        added = False
+        for cand_idx in adj:
+            trial_kept = sorted(kept_set | {cand_idx})
+            trial_str = _render_kept_authors(shortened, trial_kept)
+            if float(len(clean_latex_inline(trial_str))) <= available_units:
+                kept_set.add(cand_idx)
+                added = True
+                break
+        if not added:
+            break
+
+    return _render_kept_authors(shortened, sorted(kept_set))
 
 
 def render_resume_tex(bank: ResumeBank, selection: ResolvedSelection) -> str:
@@ -1466,6 +1626,7 @@ def render_resume_tex(bank: ResumeBank, selection: ResolvedSelection) -> str:
                     entry.authors,
                     venue=entry.venue,
                     format_label=entry.format,
+                    user_full_name=bank.header.full_name,
                 )
                 if uses_pub_macro:
                     lines.append(

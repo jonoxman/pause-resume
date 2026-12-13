@@ -153,10 +153,21 @@ def test_format_publication_authors_preserves_order_and_braced_latex_names():
 
 
 def test_format_publication_authors_dynamic_truncation_and_single_author_long_venue():
-    # Many authors + long venue truncates to max k + ', \textit{et al.}'
+    # Step 2: When full names don't fit, shorten all given names to initials (preserving LaTeX wrappers)
+    short_enough = resume_bank.format_publication_authors_for_line(
+        r"John A. Smith, \textbf{Jane Doe}, Alice Johnson",
+        venue="NeurIPS 2025",
+        format_label="Conference",
+        max_line_units=65.0,
+    )
+    assert short_enough == r"J. Smith, \textbf{J. Doe}, A. Johnson"
+    assert "et al." not in short_enough
+
+    # Step 3: Many authors + long venue keeps first, user (if present), and last with et al. for gaps
     many = ", ".join(
         [
             "Alice Johnson",
+            "Bob Williams",
             r"\textbf{Jane Doe}",
             "Carol Davis",
             "David Miller",
@@ -166,21 +177,36 @@ def test_format_publication_authors_dynamic_truncation_and_single_author_long_ve
     )
     venue = "International Conference on Machine Learning"
     fmt = "Oral"
-    max_units = 90.0
+    max_units = 100.0
 
     truncated = resume_bank.format_publication_authors_for_line(
         many,
         venue=venue,
         format_label=fmt,
+        user_full_name="jane doe",
         max_line_units=max_units,
     )
-    assert truncated.endswith(r", \textit{et al.}")
-    assert truncated.startswith(r"Alice Johnson, \textbf{Jane Doe}")
-    assert "Frank Moore" not in truncated
+    assert truncated.startswith("A. Johnson")
+    assert r"\textbf{J. Doe}" in truncated
+    assert truncated.endswith("F. Moore")
+    assert r"\textit{et al.}" in truncated
+    assert "D. Miller" not in truncated
 
     visual_authors = len(resume_bank.clean_latex_inline(truncated))
     visual_venue = len(resume_bank.clean_latex_inline(f"{venue} ({fmt})"))
     assert visual_authors + visual_venue + 4.0 <= max_units
+
+    # User matched even when already shortened to initial + last name
+    initial_user = resume_bank.format_publication_authors_for_line(
+        "Alice Johnson, Bob Williams, J. Doe, Carol Davis, David Miller, Frank Moore",
+        venue=venue,
+        format_label=fmt,
+        user_full_name="Jane Doe",
+        max_line_units=max_units,
+    )
+    assert "A. Johnson" in initial_user
+    assert "J. Doe" in initial_user
+    assert "F. Moore" in initial_user
 
     # Edge case: 1 author + very long venue must NOT append et al.
     single = resume_bank.format_publication_authors_for_line(
@@ -189,16 +215,17 @@ def test_format_publication_authors_dynamic_truncation_and_single_author_long_ve
         format_label="Journal",
         max_line_units=60.0,
     )
-    assert single == r"\textbf{Jane Doe}"
+    assert single == r"\textbf{J. Doe}"
     assert "et al." not in single
 
-    # Edge case: 2 authors + very long venue falls back to first author + ', \textit{et al.}'
+    # Edge case: 2 authors + very long venue keeps both first and last without et al.
     two_long = resume_bank.format_publication_authors_for_line(
         r"\textbf{Jane Doe}, John Smith",
         venue="Proceedings of the Very Long International Symposium on Distributed Computing Systems",
         max_line_units=60.0,
     )
-    assert two_long == r"\textbf{Jane Doe}, \textit{et al.}"
+    assert two_long == r"\textbf{J. Doe}, J. Smith"
+    assert "et al." not in two_long
 
 
 # ---------------------------------------------------------------------------
@@ -215,7 +242,7 @@ def test_resume_pub_item_rendering_and_template_syntax(tmp_path: Path):
     bank_dir = tmp_path / "resume_bank"
     shutil.copytree(config_loader.TEMPLATES_DIR / "resume_bank", bank_dir)
 
-    many_authors = ", ".join([f"Author {i}" for i in range(1, 12)])
+    many_authors = ", ".join([f"Firstname{i} Lastname{i}" for i in range(1, 15)])
     resume_bank.save_publications_yaml(
         bank_dir,
         {
@@ -252,7 +279,8 @@ def test_resume_pub_item_rendering_and_template_syntax(tmp_path: Path):
 
     assert r"\resumePubItem{\textbf{Efficient Kernel Fusion \& Scheduling}}{\textbf{Jane Doe}, John Smith}{NeurIPS 2025 (Spotlight)}{Best Paper Finalist}" in pub_sec
     assert r"\textit{et al.}" in pub_sec
-    assert "Author 11" not in pub_sec
+    assert "F. Lastname14" in pub_sec
+    assert "Firstname7" not in pub_sec
 
     pdflatex = build_resume.find_pdflatex()
     if pdflatex is None:
