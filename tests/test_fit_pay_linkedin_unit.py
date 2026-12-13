@@ -353,7 +353,7 @@ def test_prefilter_populates_deterministic_fit_without_overwriting_llm_fit(tmp_p
         status="PREFILTER_PASSED",
         db_path=db_path,
     )
-    db.update_llm_fit(jid_reject, 8, llm_reason_reject, db_path=db_path)
+    db.update_llm_fit(jid_reject, 8, llm_reason_reject, fit_threshold=9, db_path=db_path)
 
     summary = prefilter.run_prefilter(
         db_path=db_path,
@@ -411,7 +411,7 @@ def test_api_jobs_refilter_preserves_llm_fit_and_updates_deterministic_fields(tm
         status="PREFILTER_PASSED",
         db_path=db_path,
     )
-    db.update_llm_fit(jid, 9, existing_llm_reason, db_path=db_path)
+    db.update_llm_fit(jid, 9, existing_llm_reason, fit_threshold=10, db_path=db_path)
 
     app = dashboard.create_app(
         db_path=db_path,

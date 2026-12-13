@@ -482,14 +482,14 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
                 },
                 "experiences": [],
                 "educations": [],
-                "skills": {},
+                "skills": {"categories": [], "skills": [], "rules": {"max_tier3_total": 3, "prefer_substantiated": True}},
                 "projects": [],
                 "publications": [],
-                "template_tex": "",
+                "template": {"content": "\\documentclass{article}\n\\begin{document}x\\end{document}\n", "is_custom": False},
                 "errors": [],
             },
         ),
-        "PUT /api/resume-bank/bank": make_override(
+        "PUT /api/resume-bank/all": make_override(
             200,
             {
                 "ok": True,
@@ -509,10 +509,10 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
                 },
                 "experiences": [],
                 "educations": [],
-                "skills": {},
+                "skills": {"categories": [], "skills": [], "rules": {"max_tier3_total": 3, "prefer_substantiated": True}},
                 "projects": [],
                 "publications": [],
-                "template_tex": "",
+                "template": {"content": "\\documentclass{article}\n\\begin{document}x\\end{document}\n", "is_custom": False},
                 "errors": [],
             },
         ),
@@ -629,6 +629,7 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
 
             page.click('.rb-subtab-btn[data-rb-subtab="header"]')
             page.wait_for_selector("#rb-save-bank-btn")
+            page.wait_for_function("() => document.querySelector('#rb-full-name')?.value === 'Jane Doe'")
             assert_spinner_lifecycle(page, "#rb-save-bank-btn", "Saving...")
             rb_banner_text = page.locator("#rb-status-banner").inner_text()
             assert "Profile saved. Run Filter in Jobs to refresh job scores and resumes." in rb_banner_text

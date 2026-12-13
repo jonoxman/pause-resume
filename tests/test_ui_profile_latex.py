@@ -171,6 +171,7 @@ def test_profile_limits_one_line_and_latex_editor_browser_e2e(tmp_path: Path) ->
             page.click('button.rb-subtab-btn[data-rb-subtab="experience"]')
             page.wait_for_selector("#rb-panel-experience.active")
             first_bullet_rich = page.locator("#rb-experience-list .rb-bullet-card .le-rich-surface").first
+            first_bullet_rich.wait_for(state="visible")
             assert first_bullet_rich.is_visible()
             assert "95%" in first_bullet_rich.inner_text()
             assert "95\\%" not in first_bullet_rich.inner_text()
@@ -314,8 +315,10 @@ def test_profile_limits_one_line_and_latex_editor_browser_e2e(tmp_path: Path) ->
             edu_notes_raw = page.locator("#rb-education-list .le-bullet-notes textarea").first.input_value()
             assert "GPA: 3.85/4.00\nDean's Honors List (Top 5\\%)" == edu_notes_raw
 
-            page.click("#rb-save-edu-btn")
-            page.wait_for_timeout(400)
+            with page.expect_response("**/api/resume-bank/all") as edu_save_resp:
+                page.click("#rb-save-edu-btn")
+            assert edu_save_resp.value.status == 200
+            page.wait_for_function("() => !document.querySelector('#rb-save-edu-btn')?.disabled")
             reloaded_edu = resume_bank.load_resume_bank(fx["bank_dir"])
             assert list(reloaded_edu.educations[0].notes) == [
                 "GPA: 3.85/4.00",

@@ -188,8 +188,8 @@ def test_format_publication_authors_dynamic_truncation_and_single_author_long_ve
     )
     assert truncated.startswith("A. Johnson")
     assert r"\textbf{J. Doe}" in truncated
-    assert truncated.endswith("F. Moore")
-    assert r"\textit{et al.}" in truncated
+    assert "F. Moore" in truncated
+    assert truncated.endswith(r"\textit{et al.}")
     assert "D. Miller" not in truncated
 
     visual_authors = len(resume_bank.clean_latex_inline(truncated))

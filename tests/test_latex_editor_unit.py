@@ -698,6 +698,7 @@ def test_profile_default_modes_across_all_subtabs(tmp_path: Path) -> None:
         page.wait_for_selector("#rb-panel-header.active")
 
         # Header tab: full name, contact items, link labels, section titles default to Rich; link URLs remain plain inputs
+        page.locator("#rb-panel-header .le-wrap .le-rich-surface").first.wait_for(state="visible")
         assert page.locator("#rb-panel-header .le-wrap .le-rich-surface").first.is_visible()
         assert not page.locator("#rb-full-name").is_visible()
         assert page.locator("#rb-full-name").locator("xpath=ancestor::div[contains(@class,'le-wrap')]").locator(".le-mode-btn").inner_text().strip() == "Raw"

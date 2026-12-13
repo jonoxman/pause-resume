@@ -1136,4 +1136,3 @@ def test_profile_cache_highlights_and_jump_top_frontend_contract(tmp_path: Path)
     pub_js = client.get("/static/profile_publications.js").text
     assert "saveAllResumeBankSections" in pub_js
     assert "dataset.rbSubtab" in pub_js
->>>>>>> test/profile-cache-highlights

@@ -480,7 +480,7 @@ def test_middleware_excludes_get_preview_quota_and_task_launchers_no_double_log(
             return 0
 
     app, _ = _make_isolated_app(tmp_path, popen_fn=lambda *a, **kw: _FakeProc())
-    # Seed a PREFILTER_PASSED job so /api/ops/run-agent launches a task instead of returning early
+    # Seed an AI_FILTER_PASSED job so /api/ops/run-agent launches a task instead of returning early
     with sqlite3.connect(tmp_path / "jobs.db") as conn:
         conn.execute(
             """
@@ -496,7 +496,7 @@ def test_middleware_excludes_get_preview_quota_and_task_launchers_no_double_log(
                 "Software Engineer",
                 "manual",
                 "Software Engineer at Acme\nPython",
-                "PREFILTER_PASSED",
+                "AI_FILTER_PASSED",
             ),
         )
         conn.commit()

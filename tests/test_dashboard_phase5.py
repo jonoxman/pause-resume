@@ -678,7 +678,7 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
         ">Header<",
         ">Template<",
         ">App Profile<",
-        ">Run Pipeline<",
+        ">Run Full Pipeline<",
         ">Run All Maintenance<",
         ">Backup DB<",
     ):

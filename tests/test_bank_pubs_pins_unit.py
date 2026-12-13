@@ -702,8 +702,8 @@ def test_format_publication_authors_for_line_dynamic_truncation_and_latex_macros
         max_line_units=36.0,
     )
     assert grouped.startswith(r"\textbf{Doe, J.}")
-    assert r"\textit{et al.}" in grouped
-    assert grouped.endswith("Alex")
+    assert "Alex" in grouped
+    assert grouped.endswith(r"\textit{et al.}")
 
 
 def test_publication_latex_rendering_truncates_many_authors_cleanly(tmp_path: Path):
