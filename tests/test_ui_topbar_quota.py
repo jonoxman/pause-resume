@@ -100,7 +100,6 @@ def test_topbar_static_assets_present_and_zero_external_cdns():
         "qa-refilter",
         "qa-tailor",
         "qa-batch-apply",
-        "qa-review-answers",
         "qa-maintenance",
         "topbar-quota-bar",
         "topbar-quota-groups",
@@ -534,21 +533,24 @@ def test_quick_actions_strip_subtitles_endpoints_navigation_and_spinners(tmp_pat
             page.route("http://127.0.0.1:8765/**", handle_route)
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
-            # Verify all 6 tiles & their settings subtitles
-            assert page.locator("#quick-actions-strip .quick-action-tile").count() == 6
+            # Verify all 5 tiles & their settings subtitles (#qa-review-answers removed)
+            assert page.locator("#qa-review-answers").count() == 0
+            assert page.locator("#quick-actions-strip .quick-action-tile").count() == 5
             assert page.locator("#qa-discover-sub").inner_text().strip() == "All sources (2 boards)"
             assert page.locator("#qa-refilter-sub").inner_text().strip() == "engineering · ≥ 65"
             assert page.locator("#qa-tailor-sub").inner_text().strip() == "Batch: 4"
             assert page.locator("#qa-batch-apply-sub").inner_text().strip() == "Limit: 7 · 2 tabs"
-            assert page.locator("#qa-review-answers-sub").inner_text().strip() == "Auto-draft: On · 3 Auto"
             assert page.locator("#qa-maintenance-sub").inner_text().strip() == "Ghosted: 21d · Keep: 45d"
 
-            # Click Filter (sync POST /api/jobs/refilter)
+            # Click Filter twice (2-click confirmation -> sync POST /api/jobs/refilter)
+            page.locator("#qa-refilter").click()
+            assert "is-confirming" in (page.locator("#qa-refilter").get_attribute("class") or "")
+            assert ("/api/jobs/refilter", {}) not in recorded_calls
             page.locator("#qa-refilter").click()
             page.wait_for_timeout(100)
             assert ("/api/jobs/refilter", {}) in recorded_calls
 
-            # Click each background task tile, verify spinner while running, then finish task
+            # Click each background task tile twice, verify spinner while running, then finish task
             for tile_id, expected_path, expected_payload in (
                 ("#qa-discover", "/api/ops/discover", {"source_mode": "all", "dry_run": False}),
                 ("#qa-tailor", "/api/ops/run-agent", {"max_jobs": 4, "dry_run": False}),
@@ -556,11 +558,13 @@ def test_quick_actions_strip_subtitles_endpoints_navigation_and_spinners(tmp_pat
                 ("#qa-maintenance", "/api/ops/maintenance", {"task": "all", "dry_run": False}),
             ):
                 page.locator(tile_id).click()
+                assert "is-confirming" in (page.locator(tile_id).get_attribute("class") or "")
+                page.locator(tile_id).click()
                 page.wait_for_function(
                     f"() => document.querySelector('{tile_id}')?.classList.contains('is-loading')"
                 )
                 assert page.locator(f"{tile_id} .quick-action-spinner").is_visible()
-                assert page.locator(tile_id).is_disabled()
+                assert page.locator(tile_id).get_attribute("aria-busy") == "true"
                 assert (expected_path, expected_payload) in recorded_calls
 
                 # Mark task finished and wait for poll to clear loading state
@@ -572,10 +576,6 @@ def test_quick_actions_strip_subtitles_endpoints_navigation_and_spinners(tmp_pat
                 )
                 assert page.locator(f"{tile_id} .quick-action-spinner").is_hidden()
 
-            # Click Review Answers -> navigates to Answer Vault and selects "Auto" filter
-            page.locator("#qa-review-answers").click()
-            page.wait_for_selector("#tab-vault.active")
-            assert page.locator("#vault-source-filter").input_value() == "Auto"
             assert not errors
         finally:
             browser.close()
