@@ -19,6 +19,7 @@
     digest: null,
     sort: "fit_desc",
     resumeBank: null,
+    resumeBankLayoutIssues: [],
     rbSelectedProjectIdx: 0,
     rbPreviewUrl: null,
     rbPreviewActive: false,
@@ -1773,6 +1774,169 @@
     return state.resumeBank.skills;
   }
 
+  function syncRbTemplateFromDom() {
+    if (!state.resumeBank) return null;
+    const tplEl = el("rb-template-editor");
+    if (!tplEl) return state.resumeBank.template || null;
+    state.resumeBank.template = {
+      ...(state.resumeBank.template || { is_custom: false }),
+      content: tplEl.value,
+    };
+    return state.resumeBank.template;
+  }
+
+  function clearRbErrorEl(node) {
+    if (!node) return;
+    node.classList.remove("rb-field-error");
+    if (node.dataset.rbOrigTitle !== undefined) {
+      node.title = node.dataset.rbOrigTitle;
+      delete node.dataset.rbOrigTitle;
+    } else if (node.dataset.rbErrTitle) {
+      node.removeAttribute("title");
+    }
+    delete node.dataset.rbErrTitle;
+  }
+
+  function markRbErrorEl(node, detail) {
+    if (!node) return;
+    node.classList.add("rb-field-error");
+    if (detail) {
+      if (node.dataset.rbOrigTitle === undefined && node.title) {
+        node.dataset.rbOrigTitle = node.title;
+      }
+      node.dataset.rbErrTitle = "1";
+      node.title = node.dataset.rbErrTitle && node.title && node.title !== detail && !node.dataset.rbOrigTitle
+        ? `${node.title}\n${detail}`
+        : detail;
+    }
+  }
+
+  function applyResumeBankLayoutHighlights() {
+    const root = el("tab-resume-bank");
+    if (!root) return;
+
+    root.querySelectorAll(".rb-subtab-btn.rb-subtab-has-error").forEach((btn) => {
+      btn.classList.remove("rb-subtab-has-error");
+      if (btn.dataset.rbOrigTitle !== undefined) {
+        btn.title = btn.dataset.rbOrigTitle;
+        delete btn.dataset.rbOrigTitle;
+      } else if (btn.dataset.rbErrTitle) {
+        btn.removeAttribute("title");
+      }
+      delete btn.dataset.rbErrTitle;
+    });
+    root.querySelectorAll(".rb-field-error").forEach((node) => clearRbErrorEl(node));
+
+    const issues = Array.isArray(state.resumeBankLayoutIssues) ? state.resumeBankLayoutIssues : [];
+    for (const issue of issues) {
+      if (!issue || typeof issue !== "object") continue;
+      const subtab = issue.subtab || "";
+      const detail = issue.detail || "Resume layout overflow detected.";
+
+      if (subtab) {
+        root.querySelectorAll(".rb-subtab-btn").forEach((btn) => {
+          if (btn.dataset.rbSubtab === subtab) {
+            btn.classList.add("rb-subtab-has-error");
+            btn.dataset.rbErrTitle = "1";
+            btn.title = btn.title && btn.title !== detail ? `${btn.title}\n${detail}` : detail;
+          }
+        });
+      }
+
+      const targets = [];
+      if (issue.bullet_id) {
+        root.querySelectorAll("[data-rb-bullet-id]").forEach((node) => {
+          if (
+            node.dataset.rbBulletId === issue.bullet_id &&
+            (!subtab || node.dataset.rbSubtab === subtab)
+          ) {
+            targets.push(node);
+          }
+        });
+      } else if (issue.entry_id && issue.field) {
+        root.querySelectorAll("[data-rb-entry-id][data-rb-field]").forEach((node) => {
+          if (
+            node.dataset.rbSubtab === subtab &&
+            node.dataset.rbEntryId === issue.entry_id &&
+            node.dataset.rbField === issue.field
+          ) {
+            targets.push(node);
+          }
+        });
+      } else if (issue.field) {
+        root.querySelectorAll("[data-rb-field]").forEach((node) => {
+          if (
+            (!subtab || node.dataset.rbSubtab === subtab || issue.kind === "page_overflow") &&
+            node.dataset.rbField === issue.field
+          ) {
+            if (issue.kind === "page_overflow" && node.dataset.pinnedSection && node.dataset.pinnedSection !== subtab) {
+              return;
+            }
+            targets.push(node);
+          }
+        });
+      }
+
+      if (issue.kind === "page_overflow" && subtab) {
+        const pinnedCb = root.querySelector(`input[data-pinned-section="${CSS.escape(subtab)}"]`);
+        if (pinnedCb) targets.push(pinnedCb.closest("label") || pinnedCb);
+        root.querySelectorAll("[data-rb-pinned='true']").forEach((card) => {
+          if (card.dataset.rbSubtab === subtab) targets.push(card);
+        });
+      }
+
+      for (const target of targets) {
+        markRbErrorEl(target, detail);
+        const leWrap = target.closest ? target.closest(".le-wrap") : null;
+        if (leWrap) markRbErrorEl(leWrap, detail);
+      }
+    }
+  }
+
+  async function saveAllResumeBankSections(actionLabel, triggerBtn) {
+    if (!state.resumeBank) return null;
+    syncRbHeaderFromDom();
+    syncRbSkillsRulesFromDom();
+    syncRbTemplateFromDom();
+
+    const tplContent = state.resumeBank.template?.content;
+    if (typeof tplContent === "string" && !tplContent.trim()) {
+      showToast("template.tex cannot be empty.", "error");
+      return null;
+    }
+
+    const activeProjId =
+      (state.resumeBank.projects || [])[state.rbSelectedProjectIdx]?.id || null;
+
+    return await runWithBtnSpinner(triggerBtn, async () => {
+      try {
+        const res = await apiFetch("/api/resume-bank/all", {
+          method: "PUT",
+          body: JSON.stringify({
+            bank: state.resumeBank.bank,
+            experiences: state.resumeBank.experiences,
+            educations: state.resumeBank.educations,
+            publications: state.resumeBank.publications || [],
+            skills: state.resumeBank.skills,
+            projects: state.resumeBank.projects || [],
+            template: state.resumeBank.template,
+          }),
+        });
+        if (activeProjId && Array.isArray(res.projects)) {
+          const nextIdx = res.projects.findIndex((p) => p.id === activeProjId);
+          if (nextIdx >= 0) state.rbSelectedProjectIdx = nextIdx;
+        }
+        applyLoadedResumeBank(res);
+        showRbResetFeedback(actionLabel || "Saved Resume Bank.", res);
+        await afterResumeBankMutation();
+        return res;
+      } catch (err) {
+        showToast(`Save Resume Bank failed: ${err.message}`, "error");
+        return null;
+      }
+    }, "Saving...");
+  }
+
   function attachLatexField(inputEl, opts) {
     if (window.LatexEditor && typeof window.LatexEditor.attach === "function") {
       window.LatexEditor.attach(inputEl, opts);
@@ -1780,7 +1944,7 @@
     return inputEl;
   }
 
-  function renderRbBulletCards(container, bullets, onMutate) {
+  function renderRbBulletCards(container, bullets, onMutate, subtab, entryId) {
     container.innerHTML = "";
     bullets.forEach((b, idx) => {
       const card = document.createElement("div");
@@ -1853,6 +2017,10 @@
       const textIn = document.createElement("textarea");
       textIn.rows = 2;
       textIn.placeholder = "Bullet text (LaTeX special chars auto-escaped, or toggle Raw)...";
+      if (subtab) textIn.dataset.rbSubtab = subtab;
+      if (entryId) textIn.dataset.rbEntryId = entryId;
+      textIn.dataset.rbField = "bullets";
+      textIn.dataset.rbBulletId = b.id || "";
       textIn.value = b.text || "";
       textIn.addEventListener("input", () => {
         b.text = textIn.value;
@@ -1910,10 +2078,22 @@
     const hdr = bank.header;
 
     const fullNameEl = el("rb-full-name");
+    fullNameEl.dataset.rbSubtab = "header";
+    fullNameEl.dataset.rbField = "full_name";
     fullNameEl.value = hdr.full_name || "";
+    if (!fullNameEl.dataset.rbBound) {
+      fullNameEl.dataset.rbBound = "1";
+      fullNameEl.addEventListener("input", () => {
+        if (state.resumeBank?.bank?.header) {
+          state.resumeBank.bank.header.full_name = fullNameEl.value;
+        }
+      });
+    }
     attachLatexField(fullNameEl, { defaultMode: "rich", inline: true });
 
     const contactsWrap = el("rb-contact-items-list");
+    contactsWrap.dataset.rbSubtab = "header";
+    contactsWrap.dataset.rbField = "contact_items";
     contactsWrap.innerHTML = "";
     (hdr.contact_items || []).forEach((item, idx) => {
       const row = document.createElement("div");
@@ -2037,6 +2217,23 @@
     el("rb-limit-skills").value = String(lim.max_skills_per_category ?? 10);
     el("rb-limit-pubs").value = String(lim.max_publications ?? 2);
     el("rb-limit-fill").value = String(lim.min_page_fill_ratio ?? 0.9);
+    for (const limId of [
+      "rb-limit-exp",
+      "rb-limit-exp-bullets",
+      "rb-limit-proj",
+      "rb-limit-proj-bullets",
+      "rb-limit-skills",
+      "rb-limit-pubs",
+      "rb-limit-fill",
+    ]) {
+      const limEl = el(limId);
+      if (limEl && !limEl.dataset.rbBound) {
+        limEl.dataset.rbBound = "1";
+        limEl.addEventListener("input", () => {
+          syncRbHeaderFromDom();
+        });
+      }
+    }
 
     if (window.ProfilePublications) {
       window.ProfilePublications.renderPinnedSections(bank, el("rb-pinned-sections-list"));
@@ -2060,6 +2257,9 @@
     exps.forEach((exp, idx) => {
       const card = document.createElement("div");
       card.className = "rb-entry-card";
+      card.dataset.rbSubtab = "experience";
+      card.dataset.rbEntryId = exp.id || "";
+      card.dataset.rbPinned = exp.pinned ? "true" : "false";
 
       const head = document.createElement("div");
       head.className = "rb-row";
@@ -2071,6 +2271,10 @@
       idIn.value = exp.id || "";
       idIn.addEventListener("input", () => {
         exp.id = idIn.value;
+        card.dataset.rbEntryId = exp.id;
+        card.querySelectorAll("[data-rb-entry-id]").forEach((elNode) => {
+          elNode.dataset.rbEntryId = exp.id;
+        });
       });
       head.appendChild(idIn);
 
@@ -2078,6 +2282,9 @@
       compIn.type = "text";
       compIn.placeholder = "Company";
       compIn.className = "rb-row-grow";
+      compIn.dataset.rbSubtab = "experience";
+      compIn.dataset.rbEntryId = exp.id || "";
+      compIn.dataset.rbField = "company";
       compIn.value = exp.company || "";
       compIn.addEventListener("input", () => {
         exp.company = compIn.value;
@@ -2092,6 +2299,7 @@
       pinCb.checked = Boolean(exp.pinned);
       pinCb.addEventListener("change", () => {
         exp.pinned = pinCb.checked;
+        card.dataset.rbPinned = exp.pinned ? "true" : "false";
       });
       pinLbl.appendChild(pinCb);
       const pinTxt = document.createElement("span");
@@ -2150,6 +2358,9 @@
         inp.type = "text";
         inp.placeholder = ph;
         if (cls) inp.className = cls;
+        inp.dataset.rbSubtab = "experience";
+        inp.dataset.rbEntryId = exp.id || "";
+        inp.dataset.rbField = key;
         inp.value = exp[key] || "";
         inp.addEventListener("input", () => {
           exp[key] = inp.value;
@@ -2189,7 +2400,10 @@
       const bulletsWrap = document.createElement("div");
       bulletsWrap.className = "rb-stack";
       exp.bullets = exp.bullets || [];
-      renderRbBulletCards(bulletsWrap, exp.bullets, renderRbExperienceSection);
+      renderRbBulletCards(bulletsWrap, exp.bullets, () => {
+        renderRbExperienceSection();
+        applyResumeBankLayoutHighlights();
+      }, "experience", exp.id);
       card.appendChild(bulletsWrap);
 
       wrap.appendChild(card);
@@ -2213,6 +2427,9 @@
     edus.forEach((ed, idx) => {
       const card = document.createElement("div");
       card.className = "rb-entry-card";
+      card.dataset.rbSubtab = "education";
+      card.dataset.rbEntryId = ed.id || "";
+      card.dataset.rbPinned = ed.pinned ? "true" : "false";
 
       const head = document.createElement("div");
       head.className = "rb-row";
@@ -2223,6 +2440,10 @@
       idIn.value = ed.id || "";
       idIn.addEventListener("input", () => {
         ed.id = idIn.value;
+        card.dataset.rbEntryId = ed.id;
+        card.querySelectorAll("[data-rb-entry-id]").forEach((elNode) => {
+          elNode.dataset.rbEntryId = ed.id;
+        });
       });
       head.appendChild(idIn);
 
@@ -2230,6 +2451,9 @@
       instIn.type = "text";
       instIn.placeholder = "Institution";
       instIn.className = "rb-row-grow";
+      instIn.dataset.rbSubtab = "education";
+      instIn.dataset.rbEntryId = ed.id || "";
+      instIn.dataset.rbField = "institution";
       instIn.value = ed.institution || "";
       instIn.addEventListener("input", () => {
         ed.institution = instIn.value;
@@ -2244,6 +2468,7 @@
       pinCb.checked = Boolean(ed.pinned);
       pinCb.addEventListener("change", () => {
         ed.pinned = pinCb.checked;
+        card.dataset.rbPinned = ed.pinned ? "true" : "false";
       });
       pinLbl.appendChild(pinCb);
       const pinTxt = document.createElement("span");
@@ -2275,6 +2500,9 @@
         inp.type = "text";
         inp.placeholder = ph;
         if (cls) inp.className = cls;
+        inp.dataset.rbSubtab = "education";
+        inp.dataset.rbEntryId = ed.id || "";
+        inp.dataset.rbField = key;
         inp.value = ed[key] || "";
         inp.addEventListener("input", () => {
           ed[key] = inp.value;
@@ -2293,6 +2521,9 @@
       const notesArea = document.createElement("textarea");
       notesArea.rows = 2;
       notesArea.placeholder = "Add note lines (Enter creates a new note bullet)...";
+      notesArea.dataset.rbSubtab = "education";
+      notesArea.dataset.rbEntryId = ed.id || "";
+      notesArea.dataset.rbField = "notes";
       notesArea.value = (ed.notes || []).join("\n");
       notesArea.addEventListener("input", () => {
         ed.notes = notesArea.value.split("\n").map((s) => s.trim()).filter(Boolean);
@@ -2385,14 +2616,27 @@
     const rb = state.resumeBank;
     if (!rb) return;
     const skData = rb.skills;
-    el("rb-skills-max-tier3").value = String(skData.rules?.max_tier3_total ?? 2);
-    el("rb-skills-prefer-substantiated").checked = Boolean(skData.rules?.prefer_substantiated ?? true);
+    const maxTierEl = el("rb-skills-max-tier3");
+    const prefSubEl = el("rb-skills-prefer-substantiated");
+    maxTierEl.value = String(skData.rules?.max_tier3_total ?? 2);
+    prefSubEl.checked = Boolean(skData.rules?.prefer_substantiated ?? true);
+    if (!maxTierEl.dataset.rbBound) {
+      maxTierEl.dataset.rbBound = "1";
+      maxTierEl.addEventListener("input", () => syncRbSkillsRulesFromDom());
+    }
+    if (!prefSubEl.dataset.rbBound) {
+      prefSubEl.dataset.rbBound = "1";
+      prefSubEl.addEventListener("change", () => syncRbSkillsRulesFromDom());
+    }
 
     const catWrap = el("rb-skill-categories-list");
     catWrap.innerHTML = "";
     (skData.categories || []).forEach((cat, idx) => {
       const row = document.createElement("div");
       row.className = "rb-row";
+      row.dataset.rbSubtab = "skills";
+      row.dataset.rbEntryId = cat.id || "";
+      row.dataset.rbField = "skills";
 
       const idIn = document.createElement("input");
       idIn.type = "text";
@@ -2447,6 +2691,11 @@
       row.className = "rb-bullet-card rb-skill-card";
       row.dataset.tier = String(tierVal);
       row.dataset.catIdx = String(catIdx);
+      if (sk.always_include) {
+        row.dataset.rbSubtab = "skills";
+        row.dataset.rbEntryId = sk.category || "";
+        row.dataset.rbField = "skills";
+      }
 
       const r1 = document.createElement("div");
       r1.className = "rb-row";
@@ -2605,6 +2854,7 @@
       btn.addEventListener("click", () => {
         state.rbSelectedProjectIdx = idx;
         renderRbProjectsSection();
+        applyResumeBankLayoutHighlights();
       });
       sidebar.appendChild(btn);
     });
@@ -2621,41 +2871,7 @@
     saveBtn.className = "btn btn-primary btn-sm";
     saveBtn.textContent = isNew ? "Create Project File" : "Save Project";
     saveBtn.addEventListener("click", async () => {
-      await runWithBtnSpinner(saveBtn, async () => {
-        try {
-          const bodyPayload = {
-            id: proj.id,
-            name: proj.name,
-            url: proj.url || null,
-            dates: proj.dates || null,
-            pinned: Boolean(proj.pinned),
-            tags: proj.tags || [],
-            skills: proj.skills || [],
-            bullets: proj.bullets || [],
-          };
-          let res;
-          if (isNew) {
-            res = await apiFetch("/api/resume-bank/projects", {
-              method: "POST",
-              body: JSON.stringify(bodyPayload),
-            });
-          } else {
-            const targetId = encodeURIComponent(proj._savedId || proj.id);
-            res = await apiFetch(`/api/resume-bank/projects/${targetId}`, {
-              method: "PUT",
-              body: JSON.stringify(bodyPayload),
-            });
-          }
-          applyLoadedResumeBank(res);
-          const newIdx = (state.resumeBank.projects || []).findIndex((p) => p.id === proj.id);
-          if (newIdx >= 0) state.rbSelectedProjectIdx = newIdx;
-          renderRbProjectsSection();
-          showRbResetFeedback(`Saved project '${proj.name}'.`, res);
-          await afterResumeBankMutation();
-        } catch (err) {
-          showToast(`Save project failed: ${err.message}`, "error");
-        }
-      }, "Saving...");
+      await saveAllResumeBankSections("Saved Resume Bank.", saveBtn);
     });
     actions.appendChild(saveBtn);
 
@@ -2730,6 +2946,9 @@
     idIn.value = proj.id || "";
     idIn.addEventListener("input", () => {
       proj.id = idIn.value;
+      editor.querySelectorAll("[data-rb-entry-id]").forEach((elNode) => {
+        elNode.dataset.rbEntryId = proj.id;
+      });
     });
     headRow.appendChild(idIn);
 
@@ -2737,6 +2956,9 @@
     nameIn.type = "text";
     nameIn.placeholder = "Project Name";
     nameIn.className = "rb-row-grow";
+    nameIn.dataset.rbSubtab = "projects";
+    nameIn.dataset.rbEntryId = proj.id || "";
+    nameIn.dataset.rbField = "name";
     nameIn.value = proj.name || "";
     nameIn.addEventListener("input", () => {
       proj.name = nameIn.value;
@@ -2775,6 +2997,9 @@
     const datesIn = document.createElement("input");
     datesIn.type = "text";
     datesIn.placeholder = "Dates (optional)";
+    datesIn.dataset.rbSubtab = "projects";
+    datesIn.dataset.rbEntryId = proj.id || "";
+    datesIn.dataset.rbField = "dates";
     datesIn.value = proj.dates || "";
     datesIn.addEventListener("input", () => {
       proj.dates = datesIn.value.trim() || null;
@@ -2834,7 +3059,10 @@
     const bulletsWrap = document.createElement("div");
     bulletsWrap.className = "rb-stack";
     proj.bullets = proj.bullets || [];
-    renderRbBulletCards(bulletsWrap, proj.bullets, renderRbProjectsSection);
+    renderRbBulletCards(bulletsWrap, proj.bullets, () => {
+      renderRbProjectsSection();
+      applyResumeBankLayoutHighlights();
+    }, "projects", proj.id);
     editor.appendChild(bulletsWrap);
   }
 
@@ -2846,7 +3074,20 @@
     badge.textContent = tpl.is_custom ? "Custom template.tex" : "Default template";
     badge.className = tpl.is_custom ? "badge badge-accent" : "badge badge-neutral";
     const tplEl = el("rb-template-editor");
+    tplEl.dataset.rbSubtab = "template";
+    tplEl.dataset.rbField = "content";
     tplEl.value = tpl.content || "";
+    if (!tplEl.dataset.rbBound) {
+      tplEl.dataset.rbBound = "1";
+      tplEl.addEventListener("input", () => {
+        if (state.resumeBank) {
+          state.resumeBank.template = {
+            ...(state.resumeBank.template || { is_custom: false }),
+            content: tplEl.value,
+          };
+        }
+      });
+    }
     attachLatexField(tplEl, {
       defaultMode: "raw",
       multiline: true,
@@ -2858,6 +3099,13 @@
 
   function applyLoadedResumeBank(data) {
     state.resumeBank = data;
+    if (data && data.layout_check && Array.isArray(data.layout_check.issues)) {
+      state.resumeBankLayoutIssues = data.layout_check.issues;
+    } else if (Array.isArray(data?.issues)) {
+      state.resumeBankLayoutIssues = data.issues;
+    } else {
+      state.resumeBankLayoutIssues = [];
+    }
     if (!Array.isArray(state.resumeBank.publications)) {
       state.resumeBank.publications = [];
     }
@@ -2899,6 +3147,7 @@
     renderRbSkillsSection();
     renderRbProjectsSection();
     renderRbTemplateSection();
+    applyResumeBankLayoutHighlights();
   }
 
   async function loadResumeBank() {
@@ -3006,7 +3255,11 @@
         } else if (tab === "vault") {
           loadVault().catch((e) => showToast(e.message, "error"));
         } else if (tab === "resume-bank") {
-          loadResumeBank().catch((e) => showToast(e.message, "error"));
+          if (!state.resumeBank) {
+            loadResumeBank().catch((e) => showToast(e.message, "error"));
+          } else {
+            applyResumeBankLayoutHighlights();
+          }
         }
       });
     });
@@ -3439,22 +3692,7 @@
     });
 
     el("rb-save-bank-btn").addEventListener("click", async () => {
-      const bank = syncRbHeaderFromDom();
-      if (!bank) return;
-      const btn = el("rb-save-bank-btn");
-      await runWithBtnSpinner(btn, async () => {
-        try {
-          const res = await apiFetch("/api/resume-bank/bank", {
-            method: "PUT",
-            body: JSON.stringify(bank),
-          });
-          applyLoadedResumeBank(res);
-          showRbResetFeedback("Saved bank.yaml.", res);
-          await afterResumeBankMutation();
-        } catch (err) {
-          showToast(`Save bank.yaml failed: ${err.message}`, "error");
-        }
-      }, "Saving...");
+      await saveAllResumeBankSections("Saved Resume Bank.", el("rb-save-bank-btn"));
     });
 
     el("rb-preview-unsaved-bank-btn").addEventListener("click", async () => {
@@ -3499,21 +3737,7 @@
     });
 
     el("rb-save-exp-btn").addEventListener("click", async () => {
-      if (!state.resumeBank) return;
-      const btn = el("rb-save-exp-btn");
-      await runWithBtnSpinner(btn, async () => {
-        try {
-          const res = await apiFetch("/api/resume-bank/experience", {
-            method: "PUT",
-            body: JSON.stringify({ experiences: state.resumeBank.experiences }),
-          });
-          applyLoadedResumeBank(res);
-          showRbResetFeedback("Saved experience.yaml.", res);
-          await afterResumeBankMutation();
-        } catch (err) {
-          showToast(`Save experience.yaml failed: ${err.message}`, "error");
-        }
-      }, "Saving...");
+      await saveAllResumeBankSections("Saved Resume Bank.", el("rb-save-exp-btn"));
     });
 
     el("rb-preview-unsaved-exp-btn").addEventListener("click", async () => {
@@ -3549,21 +3773,7 @@
     });
 
     el("rb-save-edu-btn").addEventListener("click", async () => {
-      if (!state.resumeBank) return;
-      const btn = el("rb-save-edu-btn");
-      await runWithBtnSpinner(btn, async () => {
-        try {
-          const res = await apiFetch("/api/resume-bank/education", {
-            method: "PUT",
-            body: JSON.stringify({ educations: state.resumeBank.educations }),
-          });
-          applyLoadedResumeBank(res);
-          showRbResetFeedback("Saved education.yaml.", res);
-          await afterResumeBankMutation();
-        } catch (err) {
-          showToast(`Save education.yaml failed: ${err.message}`, "error");
-        }
-      }, "Saving...");
+      await saveAllResumeBankSections("Saved Resume Bank.", el("rb-save-edu-btn"));
     });
 
     el("rb-preview-unsaved-edu-btn").addEventListener("click", async () => {
@@ -3584,6 +3794,8 @@
         getResumeBank: () => state.resumeBank,
         apiFetch,
         applyLoadedResumeBank,
+        applyResumeBankLayoutHighlights,
+        saveAllResumeBankSections,
         renderRbHeaderSection,
         showRbResetFeedback,
         afterResumeBankMutation,
@@ -3621,22 +3833,7 @@
     });
 
     el("rb-save-skills-btn").addEventListener("click", async () => {
-      const skillsPayload = syncRbSkillsRulesFromDom();
-      if (!skillsPayload) return;
-      const btn = el("rb-save-skills-btn");
-      await runWithBtnSpinner(btn, async () => {
-        try {
-          const res = await apiFetch("/api/resume-bank/skills", {
-            method: "PUT",
-            body: JSON.stringify(skillsPayload),
-          });
-          applyLoadedResumeBank(res);
-          showRbResetFeedback("Saved skills.yaml.", res);
-          await afterResumeBankMutation();
-        } catch (err) {
-          showToast(`Save skills.yaml failed: ${err.message}`, "error");
-        }
-      }, "Saving...");
+      await saveAllResumeBankSections("Saved Resume Bank.", el("rb-save-skills-btn"));
     });
 
     el("rb-preview-unsaved-skills-btn").addEventListener("click", async () => {
@@ -3682,28 +3879,7 @@
     });
 
     el("rb-save-template-btn").addEventListener("click", async () => {
-      const tplText = el("rb-template-editor").value;
-      if (!tplText.trim()) {
-        showToast("template.tex cannot be empty.", "error");
-        return;
-      }
-      const btn = el("rb-save-template-btn");
-      await runWithBtnSpinner(btn, async () => {
-        try {
-          const res = await apiFetch("/api/resume-bank/template", {
-            method: "PUT",
-            body: JSON.stringify({ content: tplText }),
-          });
-          if (state.resumeBank) {
-            state.resumeBank.template = { is_custom: res.is_custom, content: res.content };
-            renderRbTemplateSection();
-          }
-          showRbResetFeedback("Saved custom template.tex.", res);
-          await afterResumeBankMutation();
-        } catch (err) {
-          showToast(`Save template failed: ${err.message}`, "error");
-        }
-      }, "Saving...");
+      await saveAllResumeBankSections("Saved Resume Bank.", el("rb-save-template-btn"));
     });
 
     el("rb-reset-template-btn").addEventListener("click", async () => {

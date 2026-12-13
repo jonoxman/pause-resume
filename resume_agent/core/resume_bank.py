@@ -2427,6 +2427,150 @@ def reset_template_tex(bank_dir: Path) -> ResumeBank:
     return load_resume_bank(resolved_bank, validate_latex=True)
 
 
+def save_all_resume_bank(
+    bank_dir: Path,
+    *,
+    bank_payload: Optional[Mapping[str, Any]] = None,
+    experiences_payload: Optional[Sequence[Mapping[str, Any]] | Mapping[str, Any]] = None,
+    educations_payload: Optional[Sequence[Mapping[str, Any]] | Mapping[str, Any]] = None,
+    publications_payload: Optional[Sequence[Mapping[str, Any]] | Mapping[str, Any]] = None,
+    skills_payload: Optional[Mapping[str, Any]] = None,
+    projects_payload: Optional[Sequence[Mapping[str, Any]]] = None,
+    template_payload: Optional[Mapping[str, Any] | str] = None,
+) -> ResumeBank:
+    """Validates all supplied Resume Bank sections together in a staging directory and writes atomically."""
+    resolved_bank = Path(bank_dir).resolve()
+    if not resolved_bank.is_dir():
+        raise FileNotFoundError(f"Resume bank directory not found: {resolved_bank}")
+
+    overrides: dict[str, str] = {}
+    deletions: list[str] = []
+
+    if bank_payload is not None:
+        norm_bank = dict(bank_payload)
+        if isinstance(norm_bank.get("pinned_sections"), dict):
+            norm_bank["pinned_sections"] = [
+                str(k) for k, v in norm_bank["pinned_sections"].items() if v
+            ]
+        overrides["bank.yaml"] = _dump_yaml_str(_normalize_bank_payload(norm_bank))
+
+    if experiences_payload is not None:
+        exp_body = (
+            experiences_payload
+            if isinstance(experiences_payload, Mapping)
+            else {"experiences": list(experiences_payload)}
+        )
+        overrides["experience.yaml"] = _dump_yaml_str(_normalize_experience_payload(exp_body))
+
+    if educations_payload is not None:
+        edu_body = (
+            educations_payload
+            if isinstance(educations_payload, Mapping)
+            else {"educations": list(educations_payload)}
+        )
+        overrides["education.yaml"] = _dump_yaml_str(_normalize_education_payload(edu_body))
+
+    if publications_payload is not None:
+        pub_body = (
+            publications_payload
+            if isinstance(publications_payload, Mapping)
+            else {"publications": list(publications_payload)}
+        )
+        overrides["publications.yaml"] = _dump_yaml_str(_normalize_publications_payload(pub_body))
+
+    if skills_payload is not None:
+        overrides["skills.yaml"] = _dump_yaml_str(_normalize_skills_payload(skills_payload))
+
+    if projects_payload is not None:
+        projects_dir = (resolved_bank / "projects").resolve()
+        existing_files = (
+            sorted(projects_dir.glob("*.yaml")) + sorted(projects_dir.glob("*.yml"))
+            if projects_dir.is_dir()
+            else []
+        )
+        id_to_file: dict[str, Path] = {}
+        stem_to_file: dict[str, Path] = {}
+        for pfile in existing_files:
+            resolved_p = pfile.resolve()
+            if not resolved_p.is_relative_to(projects_dir) or resolved_p == projects_dir:
+                continue
+            stem_to_file[resolved_p.stem] = resolved_p
+            try:
+                raw_p = yaml.safe_load(resolved_p.read_text(encoding="utf-8"))
+            except yaml.YAMLError:
+                raw_p = None
+            if isinstance(raw_p, dict) and raw_p.get("id"):
+                id_to_file[str(raw_p["id"]).strip()] = resolved_p
+
+        used_names: set[str] = set()
+        for proj_item in projects_payload:
+            if not isinstance(proj_item, Mapping):
+                raise ResumeBankValidationError("Each project entry must be a mapping.")
+            norm_proj = _normalize_project_payload(proj_item)
+            raw_target = str(proj_item.get("_savedId") or proj_item.get("id") or "").strip()
+            matched_file: Optional[Path] = None
+            if not proj_item.get("_isNew") and raw_target:
+                cand = id_to_file.get(raw_target) or stem_to_file.get(raw_target)
+                if cand is not None and cand.name not in used_names:
+                    matched_file = cand
+            if matched_file is not None:
+                target_name = matched_file.name
+            else:
+                raw_stem = str(norm_proj.get("id") or norm_proj.get("name") or "")
+                stem = sanitize_project_stem(raw_stem)
+                if stem.startswith("proj_") and len(stem) > 5:
+                    stem = stem[5:]
+                target_name = f"{stem}.yaml"
+                idx = 2
+                while target_name in used_names or (projects_dir / target_name).exists():
+                    if target_name not in used_names and target_name in {f.name for f in existing_files}:
+                        break
+                    target_name = f"{stem}_{idx}.yaml"
+                    idx += 1
+            used_names.add(target_name)
+            overrides[f"projects/{target_name}"] = _dump_yaml_str(norm_proj)
+
+        for pfile in existing_files:
+            if pfile.name not in used_names:
+                deletions.append(f"projects/{pfile.name}")
+
+    if template_payload is not None:
+        if isinstance(template_payload, str):
+            tpl_content = template_payload
+            is_custom = True
+        else:
+            tpl_content = str(template_payload.get("content") or "")
+            is_custom = template_payload.get("is_custom")
+        if tpl_content.strip():
+            default_content = (
+                DEFAULT_TEMPLATE_PATH.read_text(encoding="utf-8")
+                if DEFAULT_TEMPLATE_PATH.is_file()
+                else ""
+            )
+            if is_custom is False and tpl_content == default_content:
+                if (resolved_bank / "template.tex").is_file():
+                    deletions.append("template.tex")
+            else:
+                validate_template_tex(tpl_content)
+                overrides["template.tex"] = tpl_content
+
+    _stage_and_validate_bank(resolved_bank, overrides=overrides, deletions=deletions)
+
+    for rel_del in deletions:
+        target = (resolved_bank / rel_del).resolve()
+        if target.is_relative_to(resolved_bank) and target != resolved_bank and target.is_file():
+            target.unlink()
+
+    for rel_path, content in overrides.items():
+        target = (resolved_bank / rel_path).resolve()
+        if not target.is_relative_to(resolved_bank) or target == resolved_bank:
+            raise ResumeBankValidationError(f"Invalid destination path: {rel_path!r}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write_text(target, content)
+
+    return load_resume_bank(resolved_bank, validate_latex=True)
+
+
 def preview_staged_bank(
     bank_dir: Path,
     *,

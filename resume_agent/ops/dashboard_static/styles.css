@@ -788,7 +788,7 @@ input:focus, select:focus, textarea:focus {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  bottom: 10px;
+  bottom: 24px;
   z-index: 8;
   appearance: none;
   border: 1px solid var(--accent-border);
@@ -1591,6 +1591,36 @@ tbody tr.selected {
   border-color: var(--accent-border);
   color: var(--accent);
   box-shadow: 0 1px 4px var(--accent-glow);
+}
+
+.rb-subtab-btn.rb-subtab-has-error {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.rb-subtab-btn.rb-subtab-has-error::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  vertical-align: middle;
+}
+
+.rb-field-error,
+.le-wrap.rb-field-error {
+  border-color: var(--danger) !important;
+  background-color: var(--danger-soft) !important;
+  box-shadow: 0 0 0 2px var(--danger-soft);
+}
+
+.le-wrap.rb-field-error .le-rich,
+.le-wrap.rb-field-error textarea,
+.le-wrap.rb-field-error input {
+  border-color: var(--danger) !important;
+  background-color: var(--danger-soft) !important;
 }
 
 .rb-checkbox-label {
