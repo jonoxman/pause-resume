@@ -668,7 +668,7 @@ def test_format_publication_authors_for_line_dynamic_truncation_and_latex_macros
     )
     assert short == "Jane Doe, John Smith, Alex Lee"
 
-    # 2. Long list with LaTeX bolding on a middle author truncates dynamically to max k
+    # 2. Long list with LaTeX bolding on a middle author shortens to initials and keeps first, user, last
     many = (
         "Alice Johnson, Bob Williams, \\textbf{Jane Doe}, Carol Davis, "
         "David Miller, Emily Wilson, Frank Moore, Grace Taylor"
@@ -677,14 +677,19 @@ def test_format_publication_authors_for_line_dynamic_truncation_and_latex_macros
         many,
         venue="ICML 2025",
         format_label="Conference",
+        user_full_name="Jane Doe",
         max_line_units=75.0,
     )
-    assert truncated.endswith(r", \textit{et al.}")
-    # Order preserved and \textbf{Jane Doe} group intact
-    assert r"\textbf{Jane Doe}" in truncated
-    assert truncated.index("Alice Johnson") < truncated.index("Bob Williams") < truncated.index(r"\textbf{Jane Doe}")
+    assert r"\textit{et al.}" in truncated
+    assert "A. Johnson" in truncated
+    assert r"\textbf{J. Doe}" in truncated
+    assert "G. Taylor" in truncated
+    assert (
+        truncated.index("A. Johnson")
+        < truncated.index(r"\textbf{J. Doe}")
+        < truncated.index("G. Taylor")
+    )
     assert "Frank Moore" not in truncated
-    assert "Grace Taylor" not in truncated
     # Visual width + venue + gap fits within max_line_units
     visual_authors = len(resume_bank.clean_latex_inline(truncated))
     visual_venue = len(resume_bank.clean_latex_inline("ICML 2025 (Conference)"))
@@ -696,8 +701,9 @@ def test_format_publication_authors_for_line_dynamic_truncation_and_latex_macros
         venue="ACL 2025",
         max_line_units=36.0,
     )
-    assert grouped.startswith(r"\textbf{Doe, Jane}")
-    assert grouped.endswith(r", \textit{et al.}")
+    assert grouped.startswith(r"\textbf{Doe, J.}")
+    assert r"\textit{et al.}" in grouped
+    assert grouped.endswith("Alex")
 
 
 def test_publication_latex_rendering_truncates_many_authors_cleanly(tmp_path: Path):

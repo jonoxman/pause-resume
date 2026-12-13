@@ -786,7 +786,7 @@ def run_headless_agent(
         role = _clean_str(headers.get("role"), "Unknown", 120)
         job_id = _clean_str(headers.get("job_id"), "NoID", 80)
         score = headers.get("fit_score")
-        reason = _clean_str(headers.get("fit_reason"), "Selected via resume bank.", 180)
+        reason = fit_scorer._clean_fit_reason(headers.get("fit_reason"), "Selected via resume bank.", 1200)
 
         raw_selection: Optional[dict[str, Any]] = preselected
         last_err: Optional[Exception] = None
@@ -853,7 +853,7 @@ def run_headless_agent(
         if headers.get("job_id") is None and raw_selection.get("job_id"):
             job_id = _clean_str(raw_selection.get("job_id"), job_id, 80)
         if headers.get("fit_reason") is None and raw_selection.get("reason"):
-            reason = _clean_str(raw_selection.get("reason"), reason, 180)
+            reason = fit_scorer._clean_fit_reason(raw_selection.get("reason"), reason, 1200)
         if score is None:
             try:
                 score = max(1, min(10, int(raw_selection.get("score", min_score))))
@@ -1119,7 +1119,11 @@ def tailor_single_job(
     company = _clean_str(job.get("company") or raw_selection.get("company"), "Unknown", 120)
     role = _clean_str(job.get("role") or raw_selection.get("role"), "Unknown", 120)
     external_job_id = _clean_str(job.get("external_job_id") or raw_selection.get("job_id"), "NoID", 80)
-    reason = _clean_str(raw_selection.get("reason") or job.get("fit_reason"), "Selected via resume bank.", 180)
+    reason = fit_scorer._clean_fit_reason(
+        raw_selection.get("reason") or job.get("fit_reason"),
+        "Selected via resume bank.",
+        1200,
+    )
     try:
         score = max(1, min(10, int(raw_selection.get("score") or job.get("fit_score") or 6)))
     except (TypeError, ValueError):

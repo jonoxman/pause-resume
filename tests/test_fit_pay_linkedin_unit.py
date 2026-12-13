@@ -123,6 +123,97 @@ def test_clean_fit_reason_preserves_long_multi_sentence_and_clips_at_boundary():
     assert "should be omitted" not in clipped
 
 
+def test_run_agent_preserves_long_fit_reason_without_180_char_clipping(tmp_path: Path):
+    import shutil
+    from resume_agent.core import config_loader, resume_bank
+    from resume_agent.tailoring import run_agent
+
+    db_path = tmp_path / "jobs.db"
+    db.init_db(db_path)
+    queue_dir = tmp_path / "queue"
+    out_dir = tmp_path / "tailored"
+    bank_dir = tmp_path / "resume_bank"
+    shutil.copytree(config_loader.TEMPLATES_DIR / "resume_bank", bank_dir)
+    _write_filter_context(queue_dir, min_score=7)
+
+    long_reason = (
+        "Strong overlap with your Python, FastAPI, and PyTorch production services experience. "
+        "The role explicitly emphasizes distributed ETL pipelines, model evaluation harnesses, "
+        "and containerized deployment in Toronto, matching your Civic Data Lab and Example Corp work."
+    )
+    assert len(long_reason) > 220
+
+    jid, _ = db.upsert_job(
+        raw_text="We build distributed ML platforms in Python and PyTorch.",
+        canonical_url="https://boards.greenhouse.io/acme/jobs/9001",
+        company="Acme AI",
+        role="ML Platform Engineer",
+        location="Toronto, ON",
+        ats_type="greenhouse",
+        db_path=db_path,
+    )
+
+    job_file = queue_dir / f"job_{jid}.txt"
+    job_file.write_text(
+        "\n".join(
+            [
+                "COMPANY: Acme AI",
+                "ROLE: ML Platform Engineer",
+                "JOB_ID: 9001",
+                "FIT_SCORE: 9",
+                f"FIT_REASON: {long_reason}",
+                f"DB_ID: {jid}",
+                "URL: https://boards.greenhouse.io/acme/jobs/9001",
+                "",
+                "We build distributed ML platforms in Python and PyTorch.",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    bank = resume_bank.load_resume_bank(bank_dir, validate_latex=False)
+    all_sel = resume_bank.build_all_selection(bank)
+    preselected_payload = {
+        "company": "Acme AI",
+        "role": "ML Platform Engineer",
+        "job_id": "9001",
+        "score": 9,
+        "reason": long_reason,
+        "selected_experience_ids": list(all_sel.experience_ids),
+        "selected_bullets": {k: list(v) for k, v in all_sel.selected_bullets.items()},
+        "selected_education_ids": list(all_sel.education_ids),
+        "selected_project_ids": list(all_sel.project_ids),
+        "selected_publication_ids": list(all_sel.publication_ids),
+        "selected_skill_ids": [sid for sids in all_sel.selected_skills_by_cat.values() for sid in sids],
+    }
+
+    class _FakeCompileResult:
+        ok = True
+        pages = 1
+        fill_ratio = 0.85
+        pdf_bytes = b"%PDF-1.4\n%fake\n"
+        error = None
+        diagnostics = ""
+
+    class _FakeLLMClient:
+        def invoke(self, _prompt: str, **_kwargs: Any) -> str:
+            return json.dumps([{**preselected_payload, "job_file": job_file.name}])
+
+    rc = run_agent.run_headless_agent(
+        resume_bank_dir=bank_dir,
+        queue_dir=queue_dir,
+        db_path=db_path,
+        output_dir=out_dir,
+        skip_fit_prepass=True,
+        tailor_llm_client=_FakeLLMClient(),
+        compile_fn=lambda _tex: _FakeCompileResult(),
+    )
+    assert rc == 0
+    row = db.get_job(jid, db_path=db_path)
+    assert row is not None
+    assert row["fit_reason"] == long_reason
+
+
 def test_fit_scorer_and_recalculator_preserve_long_multi_sentence_reason(tmp_path: Path):
     db_path = tmp_path / "jobs.db"
     db.init_db(db_path)
