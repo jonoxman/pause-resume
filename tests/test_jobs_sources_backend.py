@@ -121,13 +121,13 @@ def test_db_idempotent_column_migration_and_helpers(tmp_path: Path) -> None:
     # LLM fit upgrade when previously rejected and score >= threshold
     up_job, upgraded = db.update_llm_fit(1, 8, "Strong match", fit_threshold=7, db_path=db_file)
     assert upgraded is True
-    assert up_job["status"] == "PREFILTER_PASSED"
+    assert up_job["status"] == "AI_FILTER_PASSED"
     assert up_job["fit_score"] == 8
 
-    # Never downgrade PREFILTER_PASSED even if score drops
+    # Never downgrade AI_FILTER_PASSED even if score drops
     kept_job, downgraded_flag = db.update_llm_fit(1, 3, "Lower score", fit_threshold=7, db_path=db_file)
     assert downgraded_flag is False
-    assert kept_job["status"] == "PREFILTER_PASSED"
+    assert kept_job["status"] == "AI_FILTER_PASSED"
     assert kept_job["fit_score"] == 3
 
     # Notes & follow_up_date
@@ -190,7 +190,7 @@ def test_fit_recalculator_deterministic_and_llm_status_rules(tmp_path: Path) -> 
     assert det_res["job"]["fit_score"] == 4
     assert det_res["job"]["fit_reason"] == "Old low score"
 
-    # 2. LLM fit promotes REJECTED_LLM -> PREFILTER_PASSED when score >= 7
+    # 2. LLM fit promotes REJECTED_LLM -> AI_FILTER_PASSED when score >= 7
     fake_llm_up = _FakeLLM(
         json.dumps([{"db_id": jid_rej, "company": "TensorLab", "role": "ML Engineer", "job_id": "NoID", "score": 8, "reason": "Strong PyTorch and FastAPI alignment."}])
     )
@@ -207,7 +207,7 @@ def test_fit_recalculator_deterministic_and_llm_status_rules(tmp_path: Path) -> 
     )
     assert llm_res_up["fit_score"] == 8
     assert llm_res_up["status_upgraded"] is True
-    assert llm_res_up["job"]["status"] == "PREFILTER_PASSED"
+    assert llm_res_up["job"]["status"] == "AI_FILTER_PASSED"
 
     # 3. LLM fit NEVER downgrades TAILORED job even if new score is 2
     fake_llm_down = _FakeLLM(
@@ -303,14 +303,14 @@ def test_routes_jobs_sources_and_prompts_end_to_end(tmp_path: Path) -> None:
     assert "BM25=" in d_det["deterministic_fit_reason"]
     assert d_det["job"]["fit_score"] == 5  # untouched
 
-    # 2. LLM fit endpoint (promotes REJECTED_LLM -> PREFILTER_PASSED)
+    # 2. LLM fit endpoint (promotes REJECTED_LLM -> AI_FILTER_PASSED)
     r_llm = client.post(f"/api/jobs/{j1}/fit/llm")
     assert r_llm.status_code == 200
     d_llm = r_llm.json()
     assert d_llm["ok"] is True
     assert d_llm["fit_score"] == 9
     assert d_llm["status_upgraded"] is True
-    assert d_llm["job"]["status"] == "PREFILTER_PASSED"
+    assert d_llm["job"]["status"] == "AI_FILTER_PASSED"
 
     assert client.post("/api/jobs/999999/fit/deterministic").status_code == 404
     assert client.post("/api/jobs/999999/fit/llm").status_code == 404

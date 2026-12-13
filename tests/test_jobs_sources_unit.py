@@ -409,11 +409,11 @@ def test_recalculate_llm_fit_upgrades_rejected_job_at_or_above_threshold(
     assert data["fit_score"] == new_score
     assert data["fit_reason"] == "Upgraded fit"
     assert data["status_upgraded"] is True
-    assert data["job"]["status"] == "PREFILTER_PASSED"
+    assert data["job"]["status"] == "AI_FILTER_PASSED"
 
     detail = db.get_job_detail(jid, db_path=env["db_path"])
     assert detail is not None
-    assert any(ev["old_status"] == initial_status and ev["new_status"] == "PREFILTER_PASSED" for ev in detail["events"])
+    assert any(ev["old_status"] == initial_status and ev["new_status"] == "AI_FILTER_PASSED" for ev in detail["events"])
 
 
 @pytest.mark.parametrize("initial_status", ["REJECTED_LLM", "REJECTED_RULES"])
@@ -446,7 +446,7 @@ def test_recalculate_llm_fit_rejected_below_threshold_stays_rejected(
 @pytest.mark.parametrize(
     "accepted_status",
     [
-        "PREFILTER_PASSED",
+        "AI_FILTER_PASSED",
         "READY_FOR_REVIEW",
         "TAILORED",
         "SUBMITTED",
@@ -499,7 +499,8 @@ def test_recalculate_llm_fit_parsing_clamping_and_error_paths(tmp_path: Path) ->
         config={"resume_bank_dir": env["bank_dir"], "llm_client": fenced},
     )
     assert res_high["fit_score"] == 10
-    assert res_high["status_upgraded"] is False
+    assert res_high["status_upgraded"] is True
+    assert res_high["job"]["status"] == "AI_FILTER_PASSED"
 
     # Score < 1 clamped to 1
     low_llm = _FakeLLM(json.dumps([{"db_id": jid, "score": -3, "reason": "Clamped low"}]))

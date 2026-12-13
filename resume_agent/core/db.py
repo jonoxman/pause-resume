@@ -26,6 +26,7 @@ ALLOWED_STATUSES = (
     "DISCOVERED",
     "REJECTED_RULES",
     "PREFILTER_PASSED",
+    "AI_FILTER_PASSED",
     "REJECTED_LLM",
     "TAILORED",
     "READY_FOR_REVIEW",
@@ -41,6 +42,7 @@ ALLOWED_STATUSES = (
 
 RESETTABLE_JOB_STATUSES = (
     "PREFILTER_PASSED",
+    "AI_FILTER_PASSED",
     "REJECTED_RULES",
     "REJECTED_LLM",
     "TAILORED",
@@ -79,6 +81,7 @@ ALLOWED_PIPELINE_RUN_STATUSES = (
 FUNNEL_STAGES = (
     "DISCOVERED",
     "PREFILTER_PASSED",
+    "AI_FILTER_PASSED",
     "TAILORED",
     "SUBMITTED",
     "SCREENING",
@@ -817,6 +820,7 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
                     or "'linkedin_easy_apply'" not in table_sql
                     or "'CLOSED_OR_SKIPPED'" not in table_sql
                     or "'GHOSTED'" not in table_sql
+                    or "'AI_FILTER_PASSED'" not in table_sql
                 ):
                     _migrate_jobs_check_constraint(conn)
 
@@ -833,7 +837,11 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
             ).fetchone()
             if je_row is not None:
                 je_sql = je_row["sql"] or ""
-                if "'CLOSED_OR_SKIPPED'" not in je_sql or "'GHOSTED'" not in je_sql:
+                if (
+                    "'CLOSED_OR_SKIPPED'" not in je_sql
+                    or "'GHOSTED'" not in je_sql
+                    or "'AI_FILTER_PASSED'" not in je_sql
+                ):
                     _migrate_job_events_check_constraint(conn)
 
             aa_row = conn.execute(
@@ -3059,6 +3067,7 @@ def list_jobs(
 
 _UPGRADEABLE_REJECTED_STATUSES = frozenset(
     {
+        "PREFILTER_PASSED",
         "REJECTED_LLM",
         "REJECTED_RULES",
         "FIT_REJECTED",
@@ -3172,8 +3181,8 @@ def update_llm_fit(
 ) -> tuple[dict[str, Any], bool]:
     """
     Updates LLM `fit_score` and `fit_reason` for a job.
-    Promotes status to PREFILTER_PASSED ONLY if the job was previously rejected
-    (`REJECTED_LLM`/`REJECTED_RULES`) and `fit_score >= fit_threshold`. Never downgrades.
+    Promotes status to AI_FILTER_PASSED ONLY if the job was previously rejected
+    (`REJECTED_LLM`/`REJECTED_RULES`) or `PREFILTER_PASSED` and `fit_score >= fit_threshold`. Never downgrades.
     Returns `(updated_job_dict, status_upgraded)`.
     """
     clean_score = max(1, min(10, int(fit_score)))
@@ -3186,7 +3195,7 @@ def update_llm_fit(
         existing = _fetch_job_row_on_conn(active_conn, jid)
         old_status = str(existing.get("status") or "")
         upgraded = old_status in _UPGRADEABLE_REJECTED_STATUSES and clean_score >= threshold
-        next_status = "PREFILTER_PASSED" if upgraded else old_status
+        next_status = "AI_FILTER_PASSED" if upgraded else old_status
 
         active_conn.execute(
             """
@@ -3361,7 +3370,7 @@ def get_dashboard_summary(db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, An
               JOIN jobs j ON a.job_db_id = j.id
              WHERE (a.answer_text IS NULL OR TRIM(a.answer_text) = '')
                AND a.job_db_id IS NOT NULL
-               AND j.status IN ('PREFILTER_PASSED', 'TAILORED', 'READY_FOR_REVIEW')
+               AND j.status IN ('PREFILTER_PASSED', 'AI_FILTER_PASSED', 'TAILORED', 'READY_FOR_REVIEW')
             """
         ).fetchone()
         jobs_with_unanswered_count = int(row["jobs_cnt"] or 0)
@@ -3369,9 +3378,46 @@ def get_dashboard_summary(db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, An
     finally:
         conn.close()
 
+    eligible_counts = {
+        "discover": int(board_counts.get("active", 0)),
+        "prefilter": sum(
+            int(status_counts.get(s, 0))
+            for s in (
+                "DISCOVERED",
+                "PREFILTER_PASSED",
+                "REJECTED_RULES",
+                "REJECTED_LLM",
+                "AI_FILTER_PASSED",
+            )
+        ),
+        "ai_filter": int(status_counts.get("PREFILTER_PASSED", 0)),
+        "tailor": int(status_counts.get("AI_FILTER_PASSED", 0)),
+        "tailor_with_override": (
+            int(status_counts.get("AI_FILTER_PASSED", 0))
+            + int(status_counts.get("PREFILTER_PASSED", 0))
+        ),
+        "batch_apply": (
+            int(status_counts.get("TAILORED", 0))
+            + int(status_counts.get("READY_FOR_REVIEW", 0))
+        ),
+        "maintenance": sum(
+            int(status_counts.get(s, 0))
+            for s in (
+                "TAILORED",
+                "READY_FOR_REVIEW",
+                "SUBMITTED",
+                "SCREENING",
+                "INTERVIEWING",
+                "PREFILTER_PASSED",
+                "AI_FILTER_PASSED",
+            )
+        ),
+    }
+
     return {
         "total_jobs": sum(status_counts.values()),
         "status_counts": status_counts,
+        "eligible_counts": eligible_counts,
         "ats_counts": ats_counts,
         "board_counts": board_counts,
         "recent_discovery_runs": recent_runs,
@@ -3428,14 +3474,15 @@ _FUNNEL_STAGE_RANK = {
     "CLOSED_OR_SKIPPED": 0,
     "PREFILTER_PASSED": 1,
     "REJECTED_LLM": 1,
-    "TAILORED": 2,
-    "READY_FOR_REVIEW": 2,
-    "SUBMITTED": 3,
-    "REJECTED": 3,
-    "GHOSTED": 3,
-    "SCREENING": 4,
-    "INTERVIEWING": 5,
-    "OFFER": 6,
+    "AI_FILTER_PASSED": 2,
+    "TAILORED": 3,
+    "READY_FOR_REVIEW": 3,
+    "SUBMITTED": 4,
+    "REJECTED": 4,
+    "GHOSTED": 4,
+    "SCREENING": 5,
+    "INTERVIEWING": 6,
+    "OFFER": 7,
 }
 
 
@@ -3807,17 +3854,17 @@ def get_funnel_analytics(db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, Any
 
         rank = _FUNNEL_STAGE_RANK.get(cur_status, 0)
         if jr["applied_at"] and str(jr["applied_at"]).strip():
-            rank = max(rank, 3)
+            rank = max(rank, 4)
         rank = max(rank, event_max_rank.get(jid, 0))
 
         for idx, stage in enumerate(FUNNEL_STAGES):
             if rank >= idx:
                 funnel_counts[stage] += 1
 
-        is_tailored = int(rank >= 2)
-        is_submitted = int(rank >= 3)
-        is_interviewing = int(rank >= 5)
-        is_offer = int(rank >= 6)
+        is_tailored = int(rank >= 3)
+        is_submitted = int(rank >= 4)
+        is_interviewing = int(rank >= 6)
+        is_offer = int(rank >= 7)
 
         ats_key = (jr["ats_type"] or "unknown").strip().lower() or "unknown"
         ats_stats = by_ats.setdefault(
@@ -4019,7 +4066,7 @@ def get_attention_items(
               JOIN jobs j ON a.job_db_id = j.id
              WHERE (a.answer_text IS NULL OR TRIM(a.answer_text) = '')
                AND a.job_db_id IS NOT NULL
-               AND j.status IN ('PREFILTER_PASSED', 'TAILORED', 'READY_FOR_REVIEW')
+               AND j.status IN ('PREFILTER_PASSED', 'AI_FILTER_PASSED', 'TAILORED', 'READY_FOR_REVIEW')
             """
         ).fetchone()
     finally:

@@ -616,6 +616,7 @@ def _load_pipeline_runtime_defaults(
     defaults: dict[str, Any] = {
         "tailor_max_workers": DEFAULT_TAILOR_WORKERS,
         "tailor_batch_size": 3,
+        "tailor_timeout_sec": DEFAULT_TAILOR_TIMEOUT_SEC,
         "fit_batch_size": fit_scorer.DEFAULT_BATCH_SIZE,
         "fit_max_workers": fit_scorer.DEFAULT_FIT_MAX_WORKERS,
         "fit_model": DEFAULT_FIT_MODEL,
@@ -631,6 +632,7 @@ def _load_pipeline_runtime_defaults(
         llm_cfg = settings_cfg.get("llm") or {}
         defaults["tailor_max_workers"] = int(pipe.get("tailor_max_workers", DEFAULT_TAILOR_WORKERS))
         defaults["tailor_batch_size"] = int(pipe.get("tailor_batch_size", 3))
+        defaults["tailor_timeout_sec"] = float(pipe.get("tailor_timeout_sec", DEFAULT_TAILOR_TIMEOUT_SEC))
         defaults["fit_batch_size"] = int(pipe.get("fit_batch_size", fit_scorer.DEFAULT_BATCH_SIZE))
         defaults["fit_max_workers"] = int(pipe.get("fit_max_workers", fit_scorer.DEFAULT_FIT_MAX_WORKERS))
         defaults["fit_model"] = str(pipe.get("fit_model") or DEFAULT_FIT_MODEL)
@@ -656,7 +658,8 @@ def run_headless_agent(
     tailor_model: Optional[str] = None,
     tailor_fallback_model: Optional[str] = None,
     fit_model: Optional[str] = None,
-    skip_fit_prepass: bool = False,
+    skip_fit_prepass: bool = True,
+    run_fit_prepass: bool = False,
     resume_bank_dir: Optional[Path | str] = None,
     queue_dir: Optional[Path | str] = None,
     db_path: Optional[Path | str] = None,
@@ -668,7 +671,7 @@ def run_headless_agent(
     settings_path: Optional[Path | str] = None,
     operations_path: Optional[Path | str] = None,
     retry_base_delay_sec: float = 2.0,
-    timeout_sec: int | float = DEFAULT_TAILOR_TIMEOUT_SEC,
+    timeout_sec: Optional[int | float] = None,
     fit_llm_client: Optional[Any] = None,
     tailor_llm_client: Optional[Any] = None,
     fallback_llm_client: Optional[Any] = None,
@@ -729,9 +732,15 @@ def run_headless_agent(
         int(fit_max_workers) if fit_max_workers is not None else int(runtime_defaults["fit_max_workers"]),
     )
 
+    effective_timeout = (
+        float(timeout_sec)
+        if timeout_sec is not None
+        else float(runtime_defaults["tailor_timeout_sec"])
+    )
+
     bank = resume_bank.load_resume_bank(resolved_bank_dir)
 
-    if not skip_fit_prepass:
+    if run_fit_prepass or (not skip_fit_prepass):
         fit_scorer.score_staged_queue(
             queue_dir=resolved_queue_dir,
             db_path=resolved_db_path,
@@ -765,14 +774,14 @@ def run_headless_agent(
     primary_client = tailor_llm_client if tailor_llm_client is not None else LLMClient(
         cli_command=effective_cli,
         model=primary_model,
-        timeout_sec=timeout_sec,
+        timeout_sec=effective_timeout,
     )
     fb_client = None
     if effective_fallback_model and effective_fallback_model.strip() and effective_fallback_model.strip() != primary_model:
         fb_client = fallback_llm_client if fallback_llm_client is not None else LLMClient(
             cli_command=effective_cli,
             model=effective_fallback_model.strip(),
-            timeout_sec=timeout_sec,
+            timeout_sec=effective_timeout,
         )
 
     active_compile_fn = compile_fn or (
@@ -1104,17 +1113,18 @@ def tailor_single_job(
             f"Location: {job.get('location') or 'Unknown'}\n"
         )
 
+    effective_timeout = float(runtime_defaults["tailor_timeout_sec"])
     primary_client = tailor_llm_client if tailor_llm_client is not None else LLMClient(
         cli_command=effective_cli,
         model=primary_model,
-        timeout_sec=DEFAULT_TAILOR_TIMEOUT_SEC,
+        timeout_sec=effective_timeout,
     )
     fb_client = None
     if effective_fallback and effective_fallback.strip() and effective_fallback.strip() != primary_model:
         fb_client = fallback_llm_client if fallback_llm_client is not None else LLMClient(
             cli_command=effective_cli,
             model=effective_fallback.strip(),
-            timeout_sec=DEFAULT_TAILOR_TIMEOUT_SEC,
+            timeout_sec=effective_timeout,
         )
 
     cooldown = _WorkerRateCooldown()
@@ -1216,9 +1226,14 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         help=f"Model for batched JSON fit-scoring pre-pass (default: settings.yaml or {DEFAULT_FIT_MODEL})",
     )
     parser.add_argument(
+        "--run-fit-prepass",
+        action="store_true",
+        help="Run the batched LLM fit-scoring pre-pass before tailoring (disabled by default)",
+    )
+    parser.add_argument(
         "--skip-fit-prepass",
         action="store_true",
-        help="Skip the batched fit-scoring pre-pass before tailoring",
+        help="Accepted no-op for backwards compatibility; tailoring-only is the default",
     )
     parser.add_argument(
         "--workers",
@@ -1314,7 +1329,8 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         tailor_model=args.tailor_model,
         tailor_fallback_model=args.tailor_fallback_model,
         fit_model=args.fit_model,
-        skip_fit_prepass=args.skip_fit_prepass,
+        skip_fit_prepass=not args.run_fit_prepass,
+        run_fit_prepass=args.run_fit_prepass,
         workers=args.workers,
         batch_size=args.batch_size,
         resume_bank_dir=args.resume_bank_dir,

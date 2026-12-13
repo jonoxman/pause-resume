@@ -192,14 +192,14 @@ def test_task_runner_cancel_terminates_tree_and_releases_stale_lock(tmp_path: Pa
 def test_ops_run_agent_discover_pipeline_maintenance_batch_apply_and_tasks(tmp_path: Path):
     ws = _setup_isolated_workspace(tmp_path)
 
-    # Seed 3 PREFILTER_PASSED jobs (one from PreferredCo)
+    # Seed 3 AI_FILTER_PASSED jobs (one from PreferredCo)
     j1, _ = db.upsert_job(
         raw_text="Python Backend Engineer at RegularCo",
         canonical_url="https://boards.greenhouse.io/reg/1",
         company="RegularCo",
         role="Backend Engineer",
         ats_type="greenhouse",
-        status="PREFILTER_PASSED",
+        status="AI_FILTER_PASSED",
         posted_at="2026-12-01T10:00:00+00:00",
         db_path=ws["db_path"],
     )
@@ -209,7 +209,7 @@ def test_ops_run_agent_discover_pipeline_maintenance_batch_apply_and_tasks(tmp_p
         company="PreferredCo",
         role="Systems Engineer",
         ats_type="greenhouse",
-        status="PREFILTER_PASSED",
+        status="AI_FILTER_PASSED",
         posted_at="2026-11-20T10:00:00+00:00",
         db_path=ws["db_path"],
     )
@@ -219,7 +219,7 @@ def test_ops_run_agent_discover_pipeline_maintenance_batch_apply_and_tasks(tmp_p
         company="OtherCo",
         role="Analyst",
         ats_type="greenhouse",
-        status="PREFILTER_PASSED",
+        status="AI_FILTER_PASSED",
         posted_at="2026-11-10T10:00:00+00:00",
         db_path=ws["db_path"],
     )
