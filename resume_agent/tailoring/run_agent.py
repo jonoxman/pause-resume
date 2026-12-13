@@ -440,23 +440,34 @@ def fit_and_compile_selection(
     initial_selection: resume_bank.ResolvedSelection,
     *,
     compile_fn: Callable[[str], build_resume.CompileResult] = build_resume.compile_tex_source,
+    max_pages: Optional[int] = None,
 ) -> tuple[str, build_resume.CompileResult, resume_bank.ResolvedSelection]:
     """
     Renders and compiles `initial_selection`, deterministically trimming lowest-priority
-    optional content when `pages > 1` and promoting backup bullets / `generic_fill` skills
-    when `fill_ratio < bank.selection_limits.min_page_fill_ratio`.
+    optional content when `pages > effective_max_pages` and promoting backup bullets /
+    `generic_fill` skills when `pages == effective_max_pages` and
+    `fill_ratio < bank.selection_limits.min_page_fill_ratio`.
     """
+    if max_pages is None:
+        try:
+            settings_cfg = config_loader.load_settings(missing_ok=True)
+            effective_max_pages = config_loader.get_effective_max_resume_pages(settings_cfg)
+        except Exception:
+            effective_max_pages = 1
+    else:
+        effective_max_pages = max(1, int(max_pages))
+
     sel = initial_selection.copy()
     tex = resume_bank.render_resume_tex(bank, sel)
     res = compile_fn(tex)
     if not res.ok:
         return tex, res, sel
 
-    # 1. Deterministic overflow trimming (pages > 1)
-    if res.pages > 1:
+    # 1. Deterministic overflow trimming (pages > effective_max_pages)
+    if res.pages > effective_max_pages:
         # 1a. Drop lowest-priority optional bullets first (never required bullets, keep >= 1 per entry)
         for _kind, entry_id, bullet_id in sel.optional_bullet_priority:
-            if res.pages <= 1:
+            if res.pages <= effective_max_pages:
                 break
             if _remove_bullet_from_selection(sel, entry_id, bullet_id):
                 cand_tex = resume_bank.render_resume_tex(bank, sel)
@@ -467,7 +478,7 @@ def fit_and_compile_selection(
 
         # 1b. Drop lowest-priority optional coursework
         for edu_id, cw_id in sel.optional_coursework_priority:
-            if res.pages <= 1:
+            if res.pages <= effective_max_pages:
                 break
             cws = sel.selected_coursework.get(edu_id)
             if cws and cw_id in cws:
@@ -481,7 +492,7 @@ def fit_and_compile_selection(
         # 1c. Drop lowest-priority optional non-always_include skills
         skill_map = bank.skill_by_id()
         for sid in sel.optional_skill_priority:
-            if res.pages <= 1:
+            if res.pages <= effective_max_pages:
                 break
             sk = skill_map.get(sid)
             if sk and sid in sel.selected_skills_by_cat.get(sk.category, []):
@@ -495,7 +506,7 @@ def fit_and_compile_selection(
         # 1d. Drop lowest-priority non-pinned project (keep >= 1 if section is pinned)
         proj_sec_pinned = "projects" in bank.pinned_sections
         for pid in sel.optional_project_priority:
-            if res.pages <= 1:
+            if res.pages <= effective_max_pages:
                 break
             if proj_sec_pinned and len(sel.project_ids) <= 1:
                 break
@@ -510,7 +521,7 @@ def fit_and_compile_selection(
         # 1e. Drop lowest-priority non-pinned publication (keep >= 1 if section is pinned)
         pub_sec_pinned = "publications" in bank.pinned_sections
         for pid in sel.optional_publication_priority:
-            if res.pages <= 1:
+            if res.pages <= effective_max_pages:
                 break
             if pub_sec_pinned and len(sel.publication_ids) <= 1:
                 break
@@ -524,9 +535,9 @@ def fit_and_compile_selection(
 
         return tex, res, sel
 
-    # 2. Deterministic underfill promotion (pages == 1 and fill_ratio < threshold)
+    # 2. Deterministic underfill promotion (pages == effective_max_pages and fill_ratio < threshold)
     min_fill = bank.selection_limits.min_page_fill_ratio
-    if res.pages == 1 and res.fill_ratio is not None and res.fill_ratio < min_fill:
+    if res.pages == effective_max_pages and res.fill_ratio is not None and res.fill_ratio < min_fill:
         exp_map = bank.experience_by_id()
         proj_map = bank.project_by_id()
 
@@ -562,7 +573,7 @@ def fit_and_compile_selection(
             trial_sel.selected_bullets[entry_id] = [b.id for b in entry.bullets if b.id in trial_ids]
             trial_tex = resume_bank.render_resume_tex(bank, trial_sel)
             trial_res = compile_fn(trial_tex)
-            if trial_res.ok and trial_res.pages == 1:
+            if trial_res.ok and 1 <= trial_res.pages <= effective_max_pages:
                 sel, tex, res = trial_sel, trial_tex, trial_res
 
         # 2b. Promote backup generic_fill skills (respecting max_tier3_total and max_skills_per_category)
@@ -590,7 +601,7 @@ def fit_and_compile_selection(
             trial_sel.selected_skills_by_cat.setdefault(sk.category, []).append(sid)
             trial_tex = resume_bank.render_resume_tex(bank, trial_sel)
             trial_res = compile_fn(trial_tex)
-            if trial_res.ok and trial_res.pages == 1:
+            if trial_res.ok and 1 <= trial_res.pages <= effective_max_pages:
                 sel, tex, res = trial_sel, trial_tex, trial_res
 
     return tex, res, sel
@@ -611,6 +622,7 @@ def _load_pipeline_runtime_defaults(
         "tailor_model": DEFAULT_AGENT_MODEL,
         "tailor_fallback_model": DEFAULT_TAILOR_FALLBACK_MODEL,
         "cli_command": "agy",
+        "max_resume_pages": 1,
     }
     try:
         resolved_cfg = settings_path if settings_path is not None else operations_path
@@ -627,6 +639,7 @@ def _load_pipeline_runtime_defaults(
             pipe.get("tailor_fallback_model") or DEFAULT_TAILOR_FALLBACK_MODEL
         )
         defaults["cli_command"] = str(llm_cfg.get("cli_command") or "agy")
+        defaults["max_resume_pages"] = config_loader.get_effective_max_resume_pages(settings_cfg)
     except Exception:
         pass
     return defaults
@@ -660,6 +673,7 @@ def run_headless_agent(
     tailor_llm_client: Optional[Any] = None,
     fallback_llm_client: Optional[Any] = None,
     compile_fn: Optional[Callable[[str], build_resume.CompileResult]] = None,
+    max_pages: Optional[int] = None,
 ) -> int:
     if workers is not None and (isinstance(workers, bool) or int(workers) < 1):
         raise ValueError(f"--workers must be an integer >= 1, got {workers!r}.")
@@ -683,6 +697,11 @@ def run_headless_agent(
     )
     effective_settings_path = settings_path if settings_path is not None else operations_path
     runtime_defaults = _load_pipeline_runtime_defaults(effective_settings_path)
+    effective_max_pages = (
+        max(1, int(max_pages))
+        if max_pages is not None
+        else int(runtime_defaults["max_resume_pages"])
+    )
     primary_model = (tailor_model or model or runtime_defaults["tailor_model"]).strip()
     effective_fallback_model = (
         tailor_fallback_model
@@ -882,6 +901,7 @@ def run_headless_agent(
             bank,
             resolved,
             compile_fn=active_compile_fn,
+            max_pages=effective_max_pages,
         )
 
         if not compile_res.ok or compile_res.pdf_bytes is None:
@@ -903,8 +923,11 @@ def run_headless_agent(
             reporter.advance(1, detail=f"{job_path.name} -> FAILED ({err_reason[:50]})")
             return 1
 
-        if compile_res.pages > 1:
-            ov_reason = f"OVERFLOW: Compiled PDF is {compile_res.pages} pages after trimming optional items"
+        if compile_res.pages < 1 or compile_res.pages > effective_max_pages:
+            ov_reason = (
+                f"OVERFLOW: Compiled PDF is {compile_res.pages} pages "
+                f"(limit {effective_max_pages}) after trimming optional items"
+            )
             with db_sync_lock:
                 build_resume.mark_tailoring_failed(
                     db_id=db_id,
@@ -1030,8 +1053,9 @@ def tailor_single_job(
     tailor_llm_client: Optional[Any] = None,
     fallback_llm_client: Optional[Any] = None,
     compile_fn: Optional[Callable[[str], build_resume.CompileResult]] = None,
+    max_pages: Optional[int] = None,
 ) -> dict[str, Any]:
-    """Tailors and compiles a 1-page resume for a single DB job ID without touching queue/."""
+    """Tailors and compiles a resume within the configured page limit for a single DB job ID."""
     resolved_db = Path(db_path).resolve() if db_path is not None else (PROJECT_ROOT / "data" / "jobs.db")
     resolved_output = (
         Path(output_dir).resolve() if output_dir is not None else (PROJECT_ROOT / "tailored_resumes")
@@ -1051,6 +1075,11 @@ def tailor_single_job(
         raise SubmittedJobConfirmationError(job_id=job_id, current_status=current_status or "SUBMITTED")
 
     runtime_defaults = _load_pipeline_runtime_defaults(settings_path)
+    effective_max_pages = (
+        max(1, int(max_pages))
+        if max_pages is not None
+        else int(runtime_defaults["max_resume_pages"])
+    )
     primary_model = (model or runtime_defaults["tailor_model"]).strip()
     effective_fallback = (
         tailor_fallback_model
@@ -1137,9 +1166,19 @@ def tailor_single_job(
         bank,
         resolved_sel,
         compile_fn=active_compile_fn,
+        max_pages=effective_max_pages,
     )
-    if not compile_res.ok or compile_res.pages != 1 or not compile_res.pdf_bytes:
-        raise RuntimeError(f"LATEX_COMPILE_ERROR: {compile_res.error or 'compile failed'}")
+    if (
+        not compile_res.ok
+        or not (1 <= compile_res.pages <= effective_max_pages)
+        or not compile_res.pdf_bytes
+    ):
+        err_detail = compile_res.error or (
+            f"Compiled PDF is {compile_res.pages} pages (limit {effective_max_pages})"
+            if compile_res.ok
+            else "compile failed"
+        )
+        raise RuntimeError(f"LATEX_COMPILE_ERROR: {err_detail}")
 
     build_resume.save_compiled_resume(
         tex_source=rendered_tex,

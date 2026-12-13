@@ -412,3 +412,19 @@ def test_architecture_doc_invariants() -> None:
     lines = content.splitlines()
     assert len(lines) < 120, f"ARCHITECTURE.md has {len(lines)} lines (must be < 120)"
     assert "\u2014" not in content, "ARCHITECTURE.md must contain zero em-dashes"
+
+
+def test_settings_multipage_resume_controls_and_event(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    resp = client.get("/static/settings_tab.js")
+    assert resp.status_code == 200
+    js = resp.text.replace("\r\n", "\n")
+
+    assert '"Allow multi-page resumes"' in js
+    assert "pipe.allow_multi_page_resume" in js
+    assert '"Maximum Resume Pages"' in js
+    assert "pipe.max_resume_pages" in js
+    assert 'min: 2' in js
+    assert 'max: 5' in js
+    assert 'step: 1' in js
+    assert 'new CustomEvent("pr:settings-saved")' in js

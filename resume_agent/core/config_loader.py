@@ -3,7 +3,7 @@ import math
 import os
 import re
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 import yaml
 
 from resume_agent import PROJECT_ROOT
@@ -1812,6 +1812,33 @@ _SETTINGS_LLM_SPECS: dict[str, tuple[Any, Any]] = {
     "custom_site_assist_model": (None, _validate_optional_str),
 }
 
+def _validate_max_resume_pages(val: Any, path_label: str) -> int:
+    if not _is_int_not_bool(val) or not (2 <= val <= 5):
+        raise ConfigValidationError(
+            f"{path_label}: expected integer between 2 and 5 inclusive, got {val!r}."
+        )
+    return val
+
+
+def get_effective_max_resume_pages(settings_cfg: Optional[Mapping[str, Any]]) -> int:
+    """Returns effective max resume pages: max_resume_pages (2..5) when multi-page is enabled, else 1."""
+    if not isinstance(settings_cfg, Mapping):
+        return 1
+    pipe = settings_cfg.get("pipeline")
+    if not isinstance(pipe, Mapping):
+        return 1
+    if not bool(pipe.get("allow_multi_page_resume", False)):
+        return 1
+    raw_max = pipe.get("max_resume_pages", 2)
+    try:
+        if isinstance(raw_max, bool):
+            return 2
+        val = int(raw_max)
+    except (TypeError, ValueError):
+        return 2
+    return max(2, min(5, val))
+
+
 _SETTINGS_PIPELINE_SPECS: dict[str, tuple[Any, Any]] = {
     "max_tailor_per_run": (5, _require_nonneg_int),
     "tailor_batch_size": (3, _require_pos_int),
@@ -1819,6 +1846,8 @@ _SETTINGS_PIPELINE_SPECS: dict[str, tuple[Any, Any]] = {
     "tailor_max_workers": (3, _require_pos_int),
     "fit_batch_size": (10, _require_pos_int),
     "fit_max_workers": (2, _require_pos_int),
+    "allow_multi_page_resume": (False, _require_bool),
+    "max_resume_pages": (2, _validate_max_resume_pages),
     "run_stale_check_before_tailor": (True, _require_bool),
     "run_answer_drafting": (True, _require_bool),
     "lockfile_path": ("data/pipeline.lock", _require_str),
