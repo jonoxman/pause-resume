@@ -1026,3 +1026,114 @@ def test_resume_bank_default_preview_enforces_page_limit_deterministically(
     assert r_all.headers["x-resume-preview-pages"] == "2"
     assert len(compiled_tex_history) == 1
     assert "Optional Overflow Corp" in compiled_tex_history[0]
+
+
+def test_get_resume_bank_includes_layout_check(tmp_path: Path):
+    fx = _seed_resume_bank_fixture(tmp_path)
+    bank_data = yaml.safe_load((fx["bank_dir"] / "bank.yaml").read_text(encoding="utf-8"))
+    bank_data["header"]["full_name"] = "A" * 60
+    (fx["bank_dir"] / "bank.yaml").write_text(yaml.safe_dump(bank_data, sort_keys=False), encoding="utf-8")
+
+    client = _make_client(fx, tmp_path)
+    res = client.get("/api/resume-bank")
+    assert res.status_code == 200
+    body = res.json()
+    assert "layout_check" in body
+    assert body["layout_check"]["ok"] is False
+    assert any(
+        i.get("subtab") == "header" and i.get("field") == "full_name"
+        for i in body["layout_check"]["issues"]
+    )
+
+
+def test_put_resume_bank_all_atomic_and_syncs_profile(tmp_path: Path):
+    fx = _seed_resume_bank_fixture(tmp_path)
+    profile_path = tmp_path / "user_data" / "config" / "profile.yaml"
+    profile_path.parent.mkdir(parents=True, exist_ok=True)
+    profile_tpl = Path("templates/config/profile.example.yaml").read_text(encoding="utf-8")
+    profile_data = yaml.safe_load(profile_tpl)
+    profile_data["work_authorization"]["willing_to_relocate"] = "Yes"
+    profile_data["eeo_defaults"]["veteran_status"] = "No"
+    profile_path.write_text(yaml.safe_dump(profile_data, sort_keys=False), encoding="utf-8")
+
+    app = dashboard.create_app(
+        db_path=fx["db_path"],
+        apply_config_path=fx["apply_cfg_path"],
+        operations_path=fx["ops_cfg_path"],
+        resume_bank_dir=fx["bank_dir"],
+        profile_path=profile_path,
+        tailored_dir=fx["tailored_dir"],
+        queue_dir=fx["queue_dir"],
+        csv_path=fx["csv_path"],
+        digest_dir=fx["digest_dir"],
+        backup_dir=fx["backup_dir"],
+        project_root=tmp_path,
+    )
+    client = TestClient(app)
+    loaded = client.get("/api/resume-bank").json()
+
+    # Invalid staged payload must 422 and leave disk untouched
+    bad_payload = {
+        "bank": {**loaded["bank"], "header": {**loaded["bank"]["header"], "full_name": "Should Not Persist"}},
+        "template": {"is_custom": True, "content": "invalid template without markers"},
+    }
+    bad_res = client.put("/api/resume-bank/all", json=bad_payload)
+    assert bad_res.status_code == 422
+    assert client.get("/api/resume-bank").json()["bank"]["header"]["full_name"] == loaded["bank"]["header"]["full_name"]
+
+    # Valid multi-section update persists atomically and syncs profile.yaml without clobbering EEO/work_auth
+    good_bank = copy.deepcopy(loaded["bank"])
+    good_bank["header"]["full_name"] = "Ada Lovelace"
+    good_exps = copy.deepcopy(loaded["experiences"])
+    good_exps[0]["company"] = "Analytical Engine Co"
+    good_res = client.put(
+        "/api/resume-bank/all",
+        json={
+            "bank": good_bank,
+            "experiences": good_exps,
+            "educations": loaded["educations"],
+            "publications": loaded["publications"],
+            "skills": loaded["skills"],
+            "projects": loaded["projects"],
+            "template": loaded["template"],
+        },
+    )
+    assert good_res.status_code == 200, good_res.text
+    gbody = good_res.json()
+    assert gbody["profile_outdated_notified"] is True
+    assert gbody["layout_check"]["ok"] is True
+    assert gbody["bank"]["header"]["full_name"] == "Ada Lovelace"
+    assert gbody["experiences"][0]["company"] == "Analytical Engine Co"
+
+    synced_profile = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
+    assert synced_profile["personal"]["full_name"] == "Ada Lovelace"
+    assert synced_profile["work_authorization"]["willing_to_relocate"] == "Yes"
+    assert synced_profile["eeo_defaults"]["veteran_status"] == "No"
+
+    # Also succeeds cleanly when profile.yaml does not exist
+    profile_path.unlink()
+    no_prof_res = client.put("/api/resume-bank/all", json={"bank": good_bank})
+    assert no_prof_res.status_code == 200
+    assert no_prof_res.json()["profile_synced"] is False
+
+
+def test_profile_cache_highlights_and_jump_top_frontend_contract(tmp_path: Path):
+    fx = _seed_resume_bank_fixture(tmp_path)
+    client = _make_client(fx, tmp_path)
+
+    css_res = client.get("/static/styles.css")
+    assert css_res.status_code == 200
+    css = css_res.text
+    assert "bottom: 24px;" in css
+    assert ".rb-field-error" in css
+    assert ".rb-subtab-btn.rb-subtab-has-error" in css
+
+    app_js = client.get("/static/app.js").text
+    assert "/api/resume-bank/all" in app_js
+    assert "applyResumeBankLayoutHighlights" in app_js
+    assert "data-rb-subtab" in app_js or "dataset.rbSubtab" in app_js
+
+    pub_js = client.get("/static/profile_publications.js").text
+    assert "saveAllResumeBankSections" in pub_js
+    assert "dataset.rbSubtab" in pub_js
+>>>>>>> test/profile-cache-highlights

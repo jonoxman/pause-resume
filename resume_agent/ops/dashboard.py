@@ -201,6 +201,16 @@ class ResumeBankPreviewRequest(BaseModel):
     project_target_id: Optional[str] = None
 
 
+class ResumeBankAllUpdateRequest(BaseModel):
+    bank: Optional[dict[str, Any]] = None
+    experiences: Optional[list[dict[str, Any]] | dict[str, Any]] = None
+    educations: Optional[list[dict[str, Any]] | dict[str, Any]] = None
+    publications: Optional[list[dict[str, Any]] | dict[str, Any]] = None
+    skills: Optional[dict[str, Any]] = None
+    projects: Optional[list[dict[str, Any]]] = None
+    template: Optional[dict[str, Any] | str] = None
+
+
 def validate_loopback_host(host: str) -> str:
     """Validates that the dashboard binds strictly to 127.0.0.1 or localhost."""
     if not isinstance(host, str):
@@ -1996,6 +2006,24 @@ def create_app(
             pass
         return result
 
+    def _sync_profile_from_resume_bank(bank: resume_bank.ResumeBank) -> bool:
+        """Safely syncs derived fields from Resume Bank into profile.yaml without clobbering EEO/work auth."""
+        if not resolved_profile.is_file():
+            return False
+        try:
+            from resume_agent.ops import init_workspace
+
+            parsed = resume_bank.bank_to_profile_sync_dict(bank)
+            return bool(
+                init_workspace._sync_profile_from_parsed(
+                    resolved_profile,
+                    parsed,
+                    overwrite_existing=True,
+                )
+            )
+        except Exception:
+            return False
+
     @app.get("/api/resume-bank")
     def get_resume_bank_endpoint() -> dict[str, Any]:
         latex_warnings: list[str] = []
@@ -2013,7 +2041,35 @@ def create_app(
                 raise HTTPException(status_code=422, detail=str(inner)) from inner
         payload = resume_bank.serialize_bank_to_dict(bank)
         payload["latex_warnings"] = latex_warnings
+        payload["layout_check"] = _run_and_sync_layout_check()
         return payload
+
+    @app.put("/api/resume-bank/all")
+    def update_resume_bank_all(body: ResumeBankAllUpdateRequest) -> dict[str, Any]:
+        try:
+            bank = resume_bank.save_all_resume_bank(
+                resolved_bank_dir,
+                bank_payload=body.bank,
+                experiences_payload=body.experiences,
+                educations_payload=body.educations,
+                publications_payload=body.publications,
+                skills_payload=body.skills,
+                projects_payload=body.projects,
+                template_payload=body.template,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except resume_bank.ResumeBankValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        profile_synced = _sync_profile_from_resume_bank(bank)
+        notify_info = _notify_profile_outdated("Resume bank updated via dashboard")
+        layout_check = _run_and_sync_layout_check()
+        return {
+            **resume_bank.serialize_bank_to_dict(bank),
+            **notify_info,
+            "layout_check": layout_check,
+            "profile_synced": profile_synced,
+        }
 
     @app.put("/api/resume-bank/bank")
     def update_resume_bank_config(body: ResumeBankConfigUpdateRequest) -> dict[str, Any]:
@@ -2030,6 +2086,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _sync_profile_from_resume_bank(bank)
         notify_info = _notify_profile_outdated("Resume bank config (bank.yaml) updated via dashboard")
         layout_check = _run_and_sync_layout_check()
         return {**resume_bank.serialize_bank_to_dict(bank), **notify_info, "layout_check": layout_check}
@@ -2057,6 +2114,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _sync_profile_from_resume_bank(bank)
         notify_info = _notify_profile_outdated("Resume bank header settings restored to defaults")
         layout_check = _run_and_sync_layout_check()
         serialized = resume_bank.serialize_bank_to_dict(bank)
@@ -2077,6 +2135,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _sync_profile_from_resume_bank(bank)
         notify_info = _notify_profile_outdated("Resume bank experience.yaml updated via dashboard")
         layout_check = _run_and_sync_layout_check()
         return {**resume_bank.serialize_bank_to_dict(bank), **notify_info, "layout_check": layout_check}
@@ -2089,6 +2148,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _sync_profile_from_resume_bank(bank)
         notify_info = _notify_profile_outdated("Resume bank education.yaml updated via dashboard")
         layout_check = _run_and_sync_layout_check()
         return {**resume_bank.serialize_bank_to_dict(bank), **notify_info, "layout_check": layout_check}
@@ -2101,6 +2161,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _sync_profile_from_resume_bank(bank)
         notify_info = _notify_profile_outdated("Resume bank skills.yaml updated via dashboard")
         layout_check = _run_and_sync_layout_check()
         return {**resume_bank.serialize_bank_to_dict(bank), **notify_info, "layout_check": layout_check}
@@ -2113,6 +2174,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _sync_profile_from_resume_bank(bank)
         notify_info = _notify_profile_outdated("Resume bank publications.yaml updated via dashboard")
         layout_check = _run_and_sync_layout_check()
         return {**resume_bank.serialize_bank_to_dict(bank), **notify_info, "layout_check": layout_check}
@@ -2125,6 +2187,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _sync_profile_from_resume_bank(bank)
         notify_info = _notify_profile_outdated(
             f"Resume bank project '{created_path.name}' created via dashboard"
         )
@@ -2154,6 +2217,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _sync_profile_from_resume_bank(bank)
         notify_info = _notify_profile_outdated(
             f"Resume bank project '{updated_path.name}' updated via dashboard"
         )
@@ -2179,6 +2243,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _sync_profile_from_resume_bank(bank)
         notify_info = _notify_profile_outdated(
             f"Resume bank project '{project_id}' deleted via dashboard"
         )
@@ -2217,6 +2282,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _sync_profile_from_resume_bank(bank)
         notify_info = _notify_profile_outdated("Resume bank custom template.tex updated via dashboard")
         layout_check = _run_and_sync_layout_check()
         return {
@@ -2234,6 +2300,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except resume_bank.ResumeBankValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _sync_profile_from_resume_bank(bank)
         notify_info = _notify_profile_outdated("Resume bank template reset to default via dashboard")
         layout_check = _run_and_sync_layout_check()
         return {
@@ -2301,6 +2368,7 @@ def create_app(
                     old_p.unlink()
 
         bank = resume_bank.load_resume_bank(resolved_bank_dir, validate_latex=True)
+        _sync_profile_from_resume_bank(bank)
         notify_info = _notify_profile_outdated("Resume bank imported from pasted .tex via dashboard")
         layout_check = _run_and_sync_layout_check()
         return {

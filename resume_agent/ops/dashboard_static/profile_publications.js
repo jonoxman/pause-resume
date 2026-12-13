@@ -58,6 +58,8 @@
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.dataset.pinnedSection = key;
+      cb.dataset.rbSubtab = "header";
+      cb.dataset.rbField = "pinned_sections";
       cb.checked = Boolean(pinned[key]);
       cb.addEventListener("change", () => {
         bank.pinned_sections[key] = cb.checked;
@@ -107,6 +109,8 @@
     pubs.forEach((pub, idx) => {
       const card = document.createElement("div");
       card.className = "rb-entry-card rb-pub-card";
+      card.dataset.rbSubtab = "publications";
+      card.dataset.rbEntryId = pub.id || "";
 
       const head = document.createElement("div");
       head.className = "rb-row";
@@ -116,15 +120,15 @@
       idIn.placeholder = "Publication ID";
       idIn.className = "mono";
       idIn.value = pub.id || "";
-      idIn.addEventListener("input", () => {
-        pub.id = idIn.value;
-      });
       head.appendChild(idIn);
 
       const titleIn = document.createElement("input");
       titleIn.type = "text";
       titleIn.placeholder = "Title (name of publication)";
       titleIn.className = "rb-row-grow";
+      titleIn.dataset.rbSubtab = "publications";
+      titleIn.dataset.rbEntryId = pub.id || "";
+      titleIn.dataset.rbField = "title";
       titleIn.value = pub.title || "";
       titleIn.addEventListener("input", () => {
         pub.title = titleIn.value;
@@ -163,6 +167,9 @@
       const authorsIn = document.createElement("input");
       authorsIn.type = "text";
       authorsIn.placeholder = "e.g., Jane Doe, John Smith, Alex Lee (comma-separated, in order)";
+      authorsIn.dataset.rbSubtab = "publications";
+      authorsIn.dataset.rbEntryId = pub.id || "";
+      authorsIn.dataset.rbField = "authors";
       authorsIn.value = pub.authors || "";
       authorsIn.addEventListener("input", () => {
         pub.authors = authorsIn.value;
@@ -173,12 +180,23 @@
       const venueIn = document.createElement("input");
       venueIn.type = "text";
       venueIn.placeholder = "Venue / Journal";
+      venueIn.dataset.rbSubtab = "publications";
+      venueIn.dataset.rbEntryId = pub.id || "";
+      venueIn.dataset.rbField = "venue";
       venueIn.value = pub.venue || "";
       venueIn.addEventListener("input", () => {
         pub.venue = venueIn.value;
       });
       row2.appendChild(createLabeledField("Venue / Journal", venueIn, true));
       attachLatexField(venueIn, { defaultMode: "rich", inline: true });
+
+      idIn.addEventListener("input", () => {
+        pub.id = idIn.value;
+        card.dataset.rbEntryId = pub.id;
+        titleIn.dataset.rbEntryId = pub.id;
+        authorsIn.dataset.rbEntryId = pub.id;
+        venueIn.dataset.rbEntryId = pub.id;
+      });
 
       card.appendChild(row2);
 
@@ -286,6 +304,10 @@
       saveBtn.addEventListener("click", async () => {
         const rb = getResumeBank();
         if (!rb) return;
+        if (typeof ctx.saveAllResumeBankSections === "function") {
+          await ctx.saveAllResumeBankSections("Saved Resume Bank.", saveBtn);
+          return;
+        }
         await runWithSpinner(saveBtn, async () => {
           try {
             const res = await apiFetch("/api/resume-bank/publications", {

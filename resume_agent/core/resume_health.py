@@ -213,17 +213,37 @@ def _map_tex_line_to_subtab(tex_source: str, line_no: Optional[int], bank: resum
     return current if current in VALID_SUBTABS else "template"
 
 
-def _check_single_line_overflows(bank: resume_bank.ResumeBank) -> list[dict[str, str]]:
+def _check_single_line_overflows(bank: resume_bank.ResumeBank) -> list[dict[str, Any]]:
     """Checks all bank items (pinned or unpinned) for single-line width overflow."""
-    issues: list[dict[str, str]] = []
+    issues: list[dict[str, Any]] = []
 
-    def add(subtab: str, detail: str) -> None:
-        issues.append({"subtab": subtab, "kind": "line_overflow", "detail": detail})
+    def add(
+        subtab: str,
+        detail: str,
+        *,
+        entry_id: Optional[str] = None,
+        field: Optional[str] = None,
+        bullet_id: Optional[str] = None,
+    ) -> None:
+        item: dict[str, Any] = {
+            "subtab": subtab,
+            "kind": "line_overflow",
+            "detail": detail,
+            "entry_id": entry_id,
+            "field": field,
+        }
+        if bullet_id is not None:
+            item["bullet_id"] = bullet_id
+        issues.append(item)
 
     # Header
     name_len = _visual_len(bank.header.full_name)
     if name_len > _MAX_FULL_NAME_CHARS:
-        add("header", f"Full name ({name_len} chars) may wrap past 1 line.")
+        add(
+            "header",
+            f"Full name ({name_len} chars) may wrap past 1 line.",
+            field="full_name",
+        )
 
     contact_parts = [_visual_len(c) for c in bank.header.contact_items] + [
         _visual_len(ln.label) for ln in bank.header.links
@@ -234,21 +254,30 @@ def _check_single_line_overflows(bank: resume_bank.ResumeBank) -> list[dict[str,
             add(
                 "header",
                 f"Combined contact/links line ({contact_line_len} chars) exceeds 1-line budget ({_MAX_CONTACT_LINE_CHARS}).",
+                field="contact_items",
             )
 
     # Experience
     for entry in bank.experiences:
-        top_len = _visual_len(entry.company) + _visual_len(entry.location) + 4
+        comp_len = _visual_len(entry.company)
+        loc_len = _visual_len(entry.location)
+        top_len = comp_len + loc_len + 4
         if top_len > _MAX_HEADER_PAIR_CHARS:
             add(
                 "experience",
                 f"Experience '{entry.id}' company + location ({top_len} chars) exceeds 1 line.",
+                entry_id=entry.id,
+                field="company" if comp_len >= loc_len else "location",
             )
-        sub_len = _visual_len(entry.title) + _visual_len(entry.dates) + 4
+        title_len = _visual_len(entry.title)
+        dates_len = _visual_len(entry.dates)
+        sub_len = title_len + dates_len + 4
         if sub_len > _MAX_HEADER_PAIR_CHARS:
             add(
                 "experience",
                 f"Experience '{entry.id}' title + dates ({sub_len} chars) exceeds 1 line.",
+                entry_id=entry.id,
+                field="title" if title_len >= dates_len else "dates",
             )
         for bullet in entry.bullets:
             blen = _visual_len(bullet.text)
@@ -256,22 +285,33 @@ def _check_single_line_overflows(bank: resume_bank.ResumeBank) -> list[dict[str,
                 add(
                     "experience",
                     f"Experience '{entry.id}' bullet '{bullet.id}' ({blen} chars) exceeds 5 lines.",
+                    entry_id=entry.id,
+                    field="bullets",
+                    bullet_id=bullet.id,
                 )
 
     # Education
     for entry in bank.educations:
-        top_len = _visual_len(entry.institution) + _visual_len(entry.dates) + 4
+        inst_len = _visual_len(entry.institution)
+        dates_len = _visual_len(entry.dates)
+        top_len = inst_len + dates_len + 4
         if top_len > _MAX_HEADER_PAIR_CHARS:
             add(
                 "education",
                 f"Education '{entry.id}' institution + dates ({top_len} chars) exceeds 1 line.",
+                entry_id=entry.id,
+                field="institution" if inst_len >= dates_len else "dates",
             )
         deg_text = f"{entry.degree} in {entry.field}".strip() if entry.field else entry.degree
-        sub_len = _visual_len(deg_text) + _visual_len(entry.location) + 4
+        deg_len = _visual_len(deg_text)
+        loc_len = _visual_len(entry.location)
+        sub_len = deg_len + loc_len + 4
         if sub_len > _MAX_HEADER_PAIR_CHARS:
             add(
                 "education",
                 f"Education '{entry.id}' degree + location ({sub_len} chars) exceeds 1 line.",
+                entry_id=entry.id,
+                field="degree" if deg_len >= loc_len else "location",
             )
 
     # Publications
@@ -282,12 +322,16 @@ def _check_single_line_overflows(bank: resume_bank.ResumeBank) -> list[dict[str,
             add(
                 "publications",
                 f"Publication '{pub.id}' title/format ({title_len} chars) exceeds 1 line.",
+                entry_id=pub.id,
+                field="title",
             )
         venue_len = _visual_len(pub.venue) + fmt_extra
         if venue_len > _MAX_PUB_VENUE_CHARS:
             add(
                 "publications",
                 f"Publication '{pub.id}' venue ({venue_len} chars) may wrap/collide on the venue line.",
+                entry_id=pub.id,
+                field="venue",
             )
 
     # Skills (always_include per category)
@@ -301,15 +345,21 @@ def _check_single_line_overflows(bank: resume_bank.ResumeBank) -> list[dict[str,
                 add(
                     "skills",
                     f"Skills category '{cat.label}' always-include row ({row_len} chars) exceeds 1 line.",
+                    entry_id=cat.id,
+                    field="skills",
                 )
 
     # Projects
     for proj in bank.projects:
-        proj_len = _visual_len(proj.name) + (_visual_len(proj.dates or "") + 4 if proj.dates else 0)
+        name_len = _visual_len(proj.name)
+        dates_len = _visual_len(proj.dates or "")
+        proj_len = name_len + (dates_len + 4 if proj.dates else 0)
         if proj_len > _MAX_HEADER_PAIR_CHARS:
             add(
                 "projects",
                 f"Project '{proj.id}' name + dates ({proj_len} chars) exceeds 1 line.",
+                entry_id=proj.id,
+                field="name" if name_len >= dates_len else "dates",
             )
 
     return issues
@@ -337,7 +387,7 @@ def evaluate_resume_layout(
     """
     resolved_max_pages = max(1, int(max_pages))
     resolved_dir = Path(bank_dir)
-    issues: list[dict[str, str]] = []
+    issues: list[dict[str, Any]] = []
     minimal_pages: Optional[int] = None
 
     try:
@@ -345,7 +395,15 @@ def evaluate_resume_layout(
     except (resume_bank.ResumeBankValidationError, FileNotFoundError, OSError) as exc:
         msg = str(exc)
         subtab = "template" if "template" in msg.lower() else "header"
-        issues.append({"subtab": subtab, "kind": "compile_error", "detail": msg})
+        issues.append(
+            {
+                "subtab": subtab,
+                "kind": "compile_error",
+                "detail": msg,
+                "entry_id": None,
+                "field": "content" if subtab == "template" else None,
+            }
+        )
         return {
             "ok": False,
             "max_pages": resolved_max_pages,
@@ -361,7 +419,15 @@ def evaluate_resume_layout(
         tex_source = resume_bank.render_resume_tex(bank, minimal_selection)
     except Exception as exc:
         msg = f"Failed to render resume LaTeX: {exc}"
-        issues.append({"subtab": "template", "kind": "compile_error", "detail": msg})
+        issues.append(
+            {
+                "subtab": "template",
+                "kind": "compile_error",
+                "detail": msg,
+                "entry_id": None,
+                "field": "content",
+            }
+        )
         return {
             "ok": False,
             "max_pages": resolved_max_pages,
@@ -394,6 +460,8 @@ def evaluate_resume_layout(
                     "subtab": "template",
                     "kind": "compile_error",
                     "detail": c_error or "LaTeX compilation failed for minimal pinned resume.",
+                    "entry_id": None,
+                    "field": "content",
                 }
             )
     else:
@@ -413,6 +481,8 @@ def evaluate_resume_layout(
                     f"Minimal pinned resume takes {minimal_pages} page(s), exceeding "
                     f"the {resolved_max_pages}-page limit (heaviest pinned section: {top_section})."
                 ),
+                "entry_id": None,
+                "field": "pinned_sections",
             }
         )
 
@@ -428,6 +498,8 @@ def evaluate_resume_layout(
                         "subtab": subtab,
                         "kind": "line_overflow",
                         "detail": f"LaTeX Overfull \\hbox ({pts:.1f}pt too wide) in {subtab}.",
+                        "entry_id": None,
+                        "field": "content" if subtab == "template" else None,
                     }
                 )
 

@@ -199,3 +199,39 @@ def test_dashboard_save_hooks_raise_and_clear_layout_notification(
     settings_put = client.put("/api/settings", json=settings_data)
     assert settings_put.status_code == 200
     assert settings_put.json()["layout_check"]["ok"] is True
+
+
+def test_evaluate_resume_layout_issues_include_structured_locators(tmp_path: Path):
+    bank_dir = _copy_template_bank(tmp_path)
+
+    # Overflow header full_name
+    bank_data = yaml.safe_load((bank_dir / "bank.yaml").read_text(encoding="utf-8"))
+    bank_data["header"]["full_name"] = "A" * 60
+    (bank_dir / "bank.yaml").write_text(yaml.safe_dump(bank_data, sort_keys=False), encoding="utf-8")
+
+    # Overflow experience bullet and company
+    exp_data = yaml.safe_load((bank_dir / "experience.yaml").read_text(encoding="utf-8"))
+    exp_id = exp_data["experiences"][0]["id"]
+    bullet_id = exp_data["experiences"][0]["bullets"][0]["id"]
+    exp_data["experiences"][0]["company"] = "C" * 105
+    exp_data["experiences"][0]["bullets"][0]["text"] = "B" * 500
+    (bank_dir / "experience.yaml").write_text(yaml.safe_dump(exp_data, sort_keys=False), encoding="utf-8")
+
+    result = resume_health.evaluate_resume_layout(
+        bank_dir,
+        max_pages=1,
+        compile_fn=lambda _src: {"ok": True, "pages": 1, "error": "", "log_text": ""},
+    )
+    assert result["ok"] is False
+    issues = result["issues"]
+    assert all("entry_id" in i and "field" in i for i in issues)
+
+    name_issue = next(i for i in issues if i["subtab"] == "header" and i["field"] == "full_name")
+    assert name_issue["entry_id"] is None
+
+    comp_issue = next(i for i in issues if i["subtab"] == "experience" and i["field"] == "company")
+    assert comp_issue["entry_id"] == exp_id
+
+    bullet_issue = next(i for i in issues if i["subtab"] == "experience" and i["field"] == "bullets")
+    assert bullet_issue["entry_id"] == exp_id
+    assert bullet_issue["bullet_id"] == bullet_id

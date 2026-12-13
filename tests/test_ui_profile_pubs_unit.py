@@ -64,7 +64,8 @@ def test_publications_subtab_strictly_between_education_and_skills(tmp_path: Pat
 
 def test_publications_card_ui_editors_plain_inputs_no_bullets_and_crud(tmp_path: Path) -> None:
     def check(page, _fx):
-        page.click('button.tab-btn[data-tab="resume-bank"]')
+        with page.expect_response(lambda r: r.url.endswith("/api/resume-bank") and r.request.method == "GET"):
+            page.click('button.tab-btn[data-tab="resume-bank"]')
         page.wait_for_selector("#rb-panel-header.active")
         page.click('button.rb-subtab-btn[data-rb-section="publications"]')
         page.wait_for_selector("#rb-panel-publications.active")
@@ -172,13 +173,13 @@ def test_publications_card_ui_editors_plain_inputs_no_bullets_and_crud(tmp_path:
                 body=json.dumps(merged),
             )
 
-        page.route("**/api/resume-bank/publications", handle_save_pubs)
+        page.route("**/api/resume-bank/all", handle_save_pubs)
         page.evaluate("() => { window.__pubSavedEvents = 0; window.addEventListener('pr:profile-saved', () => { window.__pubSavedEvents += 1; }); }")
-        with page.expect_response("**/api/resume-bank/publications") as save_resp:
+        with page.expect_response("**/api/resume-bank/all") as save_resp:
             page.click("#rb-save-pub-btn")
         assert save_resp.value.status == 200
         page.wait_for_timeout(300)
-        page.unroute("**/api/resume-bank/publications", handle_save_pubs)
+        page.unroute("**/api/resume-bank/all", handle_save_pubs)
 
         assert page.evaluate("() => window.__pubSavedEvents") >= 1
         assert len(captured_pubs) == 1
@@ -322,24 +323,24 @@ def test_pinned_sections_defaults_persistence_and_normalize_helper(tmp_path: Pat
             captured_bank.append(route.request.post_data_json)
             route.continue_()
 
-        page.route("**/api/resume-bank/bank", handle_save_bank)
+        page.route("**/api/resume-bank/all", handle_save_bank)
         page.evaluate("() => { window.__bankSavedEvents = 0; window.addEventListener('pr:profile-saved', () => { window.__bankSavedEvents += 1; }); }")
-        with page.expect_response("**/api/resume-bank/bank") as save_resp:
+        with page.expect_response("**/api/resume-bank/all") as save_resp:
             page.click("#rb-save-bank-btn")
         assert save_resp.value.status == 200
         page.wait_for_timeout(300)
-        page.unroute("**/api/resume-bank/bank", handle_save_bank)
+        page.unroute("**/api/resume-bank/all", handle_save_bank)
 
         assert page.evaluate("() => window.__bankSavedEvents") >= 1
         assert len(captured_bank) == 1
-        assert captured_bank[0]["pinned_sections"] == {
+        assert captured_bank[0]["bank"]["pinned_sections"] == {
             "experience": False,
             "education": True,
             "publications": True,
             "skills": True,
             "projects": False,
         }
-        assert captured_bank[0]["selection_limits"]["max_publications"] == 4
+        assert captured_bank[0]["bank"]["selection_limits"]["max_publications"] == 4
 
     _with_dashboard_page(tmp_path, check)
 
@@ -360,7 +361,7 @@ def test_restore_defaults_api_cancel_and_fallback_preserve_personal_info(tmp_pat
                 surface.dispatchEvent(new Event('input', { bubbles: true }));
             }"""
         )
-        with page.expect_response("**/api/resume-bank/bank") as save_name_resp:
+        with page.expect_response("**/api/resume-bank/all") as save_name_resp:
             page.click("#rb-save-bank-btn")
         assert save_name_resp.value.status == 200
         page.wait_for_timeout(150)
