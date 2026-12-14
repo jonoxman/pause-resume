@@ -393,7 +393,7 @@ def test_settings_tab_js_subtabs_scheduler_and_ai_prompts(tmp_path: Path) -> Non
     ]
     assert re.findall(r'label:\s*"([^"]+)"', subtabs_src) == [
         "Pipeline",
-        "AI Instructions",
+        "AI Settings",
         "Browser",
         "Detection",
         "System",

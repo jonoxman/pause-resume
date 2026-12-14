@@ -106,7 +106,7 @@ def test_settings_tab_js_served_and_valid(tmp_path: Path) -> None:
     assert 'activeSubtab: "ai-pipeline"' in js
     for label in (
         '"Pipeline"',
-        '"AI Instructions"',
+        '"AI Settings"',
         '"Browser"',
         '"Detection"',
         '"System"',
@@ -147,9 +147,10 @@ def test_settings_tab_js_served_and_valid(tmp_path: Path) -> None:
         '"badge badge-neutral"',
         '"settings-inline-notice"',
         '"settings-sticky-save-bar"',
-        "settings-banner settings-banner-",
+        "showToast(",
     ):
         assert cls in js
+    assert "settings-banner-success" not in js
 
     # Legacy grid/chip classes removed
     for legacy in (
@@ -424,3 +425,67 @@ def test_settings_multipage_resume_controls_and_event(tmp_path: Path) -> None:
     assert 'max: 5' in js
     assert 'step: 1' in js
     assert 'new CustomEvent("pr:settings-saved")' in js
+
+
+def test_settings_reorg_pipeline_ai_settings_and_system_paths(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    resp = client.get("/static/settings_tab.js")
+    assert resp.status_code == 200
+    js = resp.text.replace("\r\n", "\n")
+
+    # 1. Pipeline sections match Quick Actions in exact order
+    pipe_fn = _extract_js_block(js, "function renderAiPipeline(container, s)")
+    section_titles = [
+        "Find Jobs",
+        "Pre-Filter",
+        "Filter (AI)",
+        "Tailor",
+        "Apply",
+        "Maintenance",
+    ]
+    indices = [pipe_fn.find(f'"{title}"') for title in section_titles]
+    assert all(i != -1 for i in indices), f"Missing pipeline sections: {indices}"
+    assert indices == sorted(indices), f"Pipeline sections out of order: {indices}"
+
+    # New Find Jobs & Pre-Filter fields
+    for key in (
+        "pipe.discover_max_new_jobs",
+        "pipe.discover_max_runtime_sec",
+        "pipe.ingested_cache_ttl_days",
+        "pipe.status_stale_days",
+        "pipe.prefilter_batch_size",
+        "pipe.status_many_candidates_threshold",
+        "pipe.run_stale_check_before_tailor",
+        "pipe.run_answer_drafting",
+        '"Run AI Answer Drafting"',
+        "apply.limit",
+        "apply.parallel_tabs",
+    ):
+        assert key in pipe_fn, f"Missing {key} in renderAiPipeline"
+
+    # Paths & LLM models moved out of renderAiPipeline
+    assert "pipe.lockfile_path" not in pipe_fn
+    assert "pipe.digest_dir" not in pipe_fn
+    assert "llm.fit_model" not in pipe_fn
+    assert "llm.tailor_model" not in pipe_fn
+
+    # 2. System subtab holds lockfile_path & digest_dir
+    sys_fn = _extract_js_block(js, "function renderSystemScheduler(container, s)")
+    assert "pipe.lockfile_path" in sys_fn
+    assert "pipe.digest_dir" in sys_fn
+    assert "pipe.run_stale_check_before_tailor" not in sys_fn
+    assert "pipe.run_answer_drafting" not in sys_fn
+
+    # 3. AI Settings holds LLM config + Answer Drafting
+    ai_fn = _extract_js_block(js, "function renderAiSettingsConfig(container, s)")
+    for key in (
+        "llm.default_model",
+        "llm.cli_command",
+        "llm.fit_model",
+        "llm.tailor_model",
+        "llm.tailor_fallback_model",
+        "llm.answer_drafting_model",
+        "llm.custom_site_assist_model",
+        "draft.enabled",
+    ):
+        assert key in ai_fn, f"Missing {key} in renderAiSettingsConfig"

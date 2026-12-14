@@ -67,35 +67,46 @@ def test_settings_pipeline_subtab_and_distinct_sections(tmp_path: Path) -> None:
     assert "AI & Pipeline" not in subtabs_src
 
     body = _extract_js_block(js, "function renderAiPipeline(container, s)")
-    ai_idx = body.find('createFieldGroup(\n      "AI Filtering"')
-    tailor_idx = body.find('createFieldGroup(\n      "Tailoring"')
-    pipe_idx = body.find('createFieldGroup(\n      "Pipeline Execution & Paths"')
-    assert ai_idx != -1 and tailor_idx != -1 and pipe_idx != -1
-    assert ai_idx < tailor_idx < pipe_idx
+    find_idx = body.find('createFieldGroup(\n      "Find Jobs"')
+    pre_idx = body.find('createFieldGroup(\n      "Pre-Filter"')
+    ai_idx = body.find('createFieldGroup(\n      "Filter (AI)"')
+    tailor_idx = body.find('createFieldGroup(\n      "Tailor"')
+    apply_idx = body.find('createFieldGroup(\n      "Apply"')
+    maint_idx = body.find('createFieldGroup(\n      "Maintenance"')
+    assert all(
+        i != -1 for i in (find_idx, pre_idx, ai_idx, tailor_idx, apply_idx, maint_idx)
+    )
+    assert find_idx < pre_idx < ai_idx < tailor_idx < apply_idx < maint_idx
 
     ai_section = body[ai_idx:tailor_idx]
     for key in (
-        "llm.fit_model",
         "pipe.ai_filter_max_jobs",
         "pipe.fit_batch_size",
         "pipe.fit_max_workers",
         "pipe.fit_timeout_sec",
     ):
-        assert key in ai_section, f"Missing {key} in AI Filtering section"
+        assert key in ai_section, f"Missing {key} in Filter (AI) section"
 
-    tailor_section = body[tailor_idx:pipe_idx]
+    tailor_section = body[tailor_idx:apply_idx]
     for key in (
-        "llm.tailor_model",
-        "llm.tailor_fallback_model",
         "pipe.max_tailor_per_run",
         "pipe.tailor_batch_size",
         "pipe.tailor_max_workers",
         "pipe.tailor_timeout_sec",
         "pipe.allow_tailor_without_ai_filter",
+        "pipe.run_stale_check_before_tailor",
         "pipe.allow_multi_page_resume",
         "pipe.max_resume_pages",
     ):
-        assert key in tailor_section, f"Missing {key} in Tailoring section"
+        assert key in tailor_section, f"Missing {key} in Tailor section"
+
+    ai_cfg_body = _extract_js_block(js, "function renderAiSettingsConfig(container, s)")
+    for key in (
+        "llm.fit_model",
+        "llm.tailor_model",
+        "llm.tailor_fallback_model",
+    ):
+        assert key in ai_cfg_body, f"Missing {key} in AI Settings config"
 
 
 def test_operations_tab_ordered_steps_and_endpoints(tmp_path: Path) -> None:
@@ -339,9 +350,14 @@ def test_browser_settings_pipeline_ai_filtering_and_tailoring_cards(tmp_path: Pa
             assert subtab_btn.inner_text().strip() == "Pipeline"
 
             titles = page.locator("#tab-ops section.card .card-header h2").all_inner_texts()
-            assert "AI Filtering" in titles
-            assert "Tailoring" in titles
-            assert titles.index("AI Filtering") < titles.index("Tailoring")
+            assert titles == [
+                "Find Jobs",
+                "Pre-Filter",
+                "Filter (AI)",
+                "Tailor",
+                "Apply",
+                "Maintenance",
+            ]
 
             def fill_field(label_text: str, value: str) -> None:
                 row = page.locator("#tab-ops .setting-row", has=page.locator("label", has_text=label_text)).first
@@ -351,14 +367,11 @@ def test_browser_settings_pipeline_ai_filtering_and_tailoring_cards(tmp_path: Pa
                 row = page.locator("#tab-ops .setting-row", has=page.locator("label", has_text=label_text)).first
                 row.locator('input[type="checkbox"]').check()
 
-            fill_field("AI Filter Fit Model (Optional)", "claude-haiku")
             fill_field("Max Jobs per AI Filter Run", "25")
             fill_field("AI Filter Batch Size", "8")
             fill_field("AI Filter Workers", "4")
             fill_field("AI Filter Timeout (sec)", "420")
 
-            fill_field("Tailor Model (Optional)", "claude-sonnet")
-            fill_field("Tailor Fallback Model (Optional)", "gpt-5.4")
             fill_field("Max Jobs per Tailor Run", "15")
             fill_field("Tailor Batch Size", "5")
             fill_field("Tailor Workers", "3")
@@ -367,8 +380,14 @@ def test_browser_settings_pipeline_ai_filtering_and_tailoring_cards(tmp_path: Pa
             check_field("Allow multi-page resumes")
             fill_field("Maximum Resume Pages", "3")
 
+            page.click('#settings-subtabs-bar [data-subtab="ai-prompts"]')
+            page.wait_for_selector('#settings-subtabs-bar [data-subtab="ai-prompts"].active')
+            fill_field("AI Filter Fit Model (Optional)", "claude-haiku")
+            fill_field("Tailor Model (Optional)", "claude-sonnet")
+            fill_field("Tailor Fallback Model (Optional)", "gpt-5.4")
+
             page.click("#settings-save-btn")
-            page.wait_for_selector("#tab-ops .settings-banner-success")
+            page.wait_for_selector("#toast.toast.success")
 
             put_calls = [body for m, p, body in recorded_calls if m == "PUT" and p == "/api/settings"]
             assert len(put_calls) == 1
