@@ -57,11 +57,6 @@
   </header>
 
   <main class="container">
-    <div id="toast" class="toast hidden" role="status" aria-live="polite">
-      <span id="toast-message" class="notify-text"></span>
-      <button type="button" id="toast-dismiss-btn" class="notify-close" aria-label="Dismiss notification">&times;</button>
-    </div>
-
     <section class="summary-strip" aria-label="Pipeline Summary">
       <article class="kpi-card kpi-card-clickable" data-kpi-status="TAILORED" data-filter-status="TAILORED" tabindex="0" role="button">
         <span class="kpi-label">Tailored</span>
@@ -175,6 +170,11 @@
       </div>
       <button type="button" id="topbar-quota-refresh-btn" class="quota-refresh-btn" aria-label="Refresh AI Quota" title="Refresh AI Quota">&#x21bb;</button>
     </section>
+
+    <div id="action-notice-bar" class="action-notice-bar is-empty" role="status" aria-live="polite">
+      <span id="action-notice-message" class="notify-text"></span>
+      <button type="button" id="action-notice-dismiss" class="notify-close hidden" aria-label="Dismiss notification">&times;</button>
+    </div>
 
     <section id="tab-home" class="tab-panel active">
       <div class="card">
@@ -862,10 +862,6 @@
         </div>
       </div>
 
-      <div id="rb-status-banner" class="rb-status-banner notify-bar hidden" role="status">
-        <span id="rb-status-banner-text" class="notify-text"></span>
-        <button type="button" id="rb-status-banner-dismiss" class="notify-close" aria-label="Dismiss status message">&times;</button>
-      </div>
       <div id="rb-latex-warnings" class="rb-error-box notify-bar hidden" role="alert">
         <span id="rb-latex-warnings-text" class="notify-text"></span>
         <button type="button" id="rb-latex-warnings-dismiss" class="notify-close" aria-label="Dismiss LaTeX warning">&times;</button>
@@ -1254,7 +1250,6 @@
               </div>
             </div>
 
-            <p id="ops-action-status-msg" class="muted mono" aria-live="polite"></p>
           </div>
         </div>
 
@@ -1359,7 +1354,6 @@
               <button type="button" id="reset-answer-pool-btn" class="btn btn-danger">Reset Answer Pool</button>
             </div>
           </div>
-          <p id="danger-zone-status-msg" class="muted mono" aria-live="polite"></p>
         </div>
       </div>
     </section>

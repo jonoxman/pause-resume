@@ -17,7 +17,6 @@
     effective: {},
     loading: false,
     saving: false,
-    banner: null,
   };
 
   function defaultProfile() {
@@ -63,9 +62,7 @@
     const showToast =
       typeof pr.showToast === "function"
         ? pr.showToast
-        : (msg, type) => {
-            setBanner(type === "error" ? "error" : "success", msg);
-          };
+        : () => {};
     const apiFetch =
       typeof pr.apiFetch === "function"
         ? pr.apiFetch
@@ -95,38 +92,6 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
-  }
-
-  function setBanner(type, message) {
-    state.banner = message ? { type: type || "info", message } : null;
-    renderBanner();
-  }
-
-  function renderBanner() {
-    const { el } = getShell();
-    const bannerEl = el("ap-status-banner");
-    if (!bannerEl) return;
-    if (!state.banner) {
-      bannerEl.style.display = "none";
-      bannerEl.innerHTML = "";
-      return;
-    }
-    const cls =
-      state.banner.type === "error"
-        ? "ap-banner ap-banner-error"
-        : state.banner.type === "success"
-        ? "ap-banner ap-banner-success"
-        : "ap-banner";
-    bannerEl.className = cls;
-    bannerEl.style.display = "flex";
-    bannerEl.innerHTML = `
-      <span>${escHtml(state.banner.message)}</span>
-      <button type="button" id="ap-dismiss-banner-btn" class="btn btn-secondary btn-sm">Dismiss</button>
-    `;
-    const dismissBtn = el("ap-dismiss-banner-btn");
-    if (dismissBtn) {
-      dismissBtn.addEventListener("click", () => setBanner(null, ""));
-    }
   }
 
   function normalizeProfile(raw) {
@@ -180,7 +145,8 @@
       state.effective = data.effective || {};
       render();
     } catch (err) {
-      setBanner("error", `Failed to load application profile: ${err.message}`);
+      const { showToast } = getShell();
+      showToast(`Failed to load application profile: ${err.message}`, "error");
     } finally {
       state.loading = false;
     }
@@ -200,13 +166,11 @@
       state.profile = normalizeProfile(data.profile);
       state.inherited = data.inherited || state.inherited;
       state.effective = data.effective || state.effective;
-      setBanner("success", "Application profile saved.");
       showToast("Application profile saved.", "success");
       render();
     } catch (err) {
       const msg =
         err?.data?.detail || err?.message || "Failed to save application profile.";
-      setBanner("error", `Save failed: ${msg}`);
       showToast(`Save failed: ${msg}`, "error");
     } finally {
       state.saving = false;
@@ -323,7 +287,6 @@
           <button type="button" id="ap-save-btn" class="btn btn-primary btn-sm">Save</button>
         </div>
       </div>
-      <div id="ap-status-banner" style="display:none;"></div>
       <div class="rb-panel-body">
         <div class="rb-subsection">
           <div class="section-row">
@@ -557,7 +520,6 @@
     `;
 
     bindEvents(panel);
-    renderBanner();
     renderSaveButton();
   }
 

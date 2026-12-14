@@ -242,10 +242,7 @@ def test_danger_zone_html_structure_and_copy(tmp_path: Path) -> None:
         assert "danger-zone-card" in btn["ancestors"]
         assert "".join(btn["text_parts"]).strip() == expected_label
 
-    status_msg = tracker.by_id("danger-zone-status-msg")
-    assert status_msg is not None
-    assert "danger-zone-card" in status_msg["ancestors"]
-    assert status_msg["attrs"].get("aria-live") == "polite"
+    assert tracker.by_id("danger-zone-status-msg") is None
 
 
 def test_danger_zone_light_and_dark_css_tokens_and_rules(tmp_path: Path) -> None:
@@ -296,7 +293,7 @@ def test_danger_zone_light_and_dark_css_tokens_and_rules(tmp_path: Path) -> None
     assert "var(--danger-soft)" in btn_hover_rule
     assert "var(--danger)" in btn_hover_rule
 
-    assert "#danger-zone-status-msg:empty" in css
+    assert ".action-notice-bar" in css
 
 
 def _extract_js_block(js: str, signature: str) -> str:
@@ -360,8 +357,7 @@ def test_danger_zone_reset_buttons_confirm_endpoints_and_refresh_wiring(tmp_path
     assert "if (!window.confirm(opts.confirmText)) return;" in fn_body
     assert "b.disabled = true;" in fn_body
     assert "b.disabled = false;" in fn_body
-    assert 'el("danger-zone-status-msg")' in fn_body
-    assert "statusEl.textContent = opts.pendingText;" in fn_body
+    assert "showToast(opts.pendingText" in fn_body
     assert "apiFetch(opts.endpoint" in fn_body
     assert 'method: "POST"' in fn_body
     assert "JSON.stringify({ confirm: true })" in fn_body

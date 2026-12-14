@@ -306,37 +306,53 @@ h1, h2, h3, p {
   box-sizing: border-box;
 }
 
-/* Toast & Dismissible Notifications */
-.toast {
-  position: fixed;
-  top: 68px;
-  right: 20px;
-  z-index: 120;
-  max-width: min(480px, calc(100vw - 40px));
-  padding: 10px 14px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border-strong);
-  background: var(--surface-elevated);
-  color: var(--text);
-  box-shadow: var(--shadow-float);
-  font-weight: 500;
+/* Dedicated Global Action Confirmation Bar */
+.action-notice-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  transition: opacity 150ms ease, transform 150ms ease;
+  min-height: 36px;
+  padding: 7px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 
-.toast.error {
-  border-color: var(--danger-border);
-  background: var(--danger-soft);
-  color: var(--danger);
+.action-notice-bar.is-empty {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--border);
+  color: var(--text-muted);
 }
 
-.toast.success {
+.action-notice-bar.info {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.action-notice-bar.success {
   border-color: var(--success-border);
   background: var(--success-soft);
   color: var(--success);
+}
+
+.action-notice-bar.warn {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.action-notice-bar.error {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .notify-bar {
@@ -1420,10 +1436,6 @@ tbody tr.selected {
   flex-shrink: 0;
 }
 
-#danger-zone-status-msg:empty {
-  display: none;
-}
-
 .override-add-row {
   display: flex;
   flex-wrap: wrap;
@@ -1610,17 +1622,45 @@ tbody tr.selected {
 }
 
 .rb-field-error,
-.le-wrap.rb-field-error {
+.le-wrap.rb-field-error,
+.le-root.rb-field-error {
   border-color: var(--danger) !important;
   background-color: var(--danger-soft) !important;
   box-shadow: 0 0 0 2px var(--danger-soft);
 }
 
-.le-wrap.rb-field-error .le-rich,
+.le-wrap.le-inline.rb-field-error,
+.le-root.le-inline.rb-field-error {
+  border: none !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+
+.le-wrap.rb-field-error .le-rich-surface,
+.le-root.rb-field-error .le-rich-surface,
 .le-wrap.rb-field-error textarea,
-.le-wrap.rb-field-error input {
+.le-root.rb-field-error textarea,
+.le-wrap.rb-field-error input,
+.le-root.rb-field-error input {
   border-color: var(--danger) !important;
   background-color: var(--danger-soft) !important;
+}
+
+.le-wrap.le-inline.rb-field-error .le-rich-surface,
+.le-root.le-inline.rb-field-error .le-rich-surface,
+.le-wrap.le-inline.rb-field-error > .le-editor-body > input,
+.le-root.le-inline.rb-field-error > .le-editor-body > input {
+  border-color: var(--danger) !important;
+  background-color: var(--danger-soft) !important;
+  box-shadow: 0 0 0 2px var(--danger-soft) !important;
+}
+
+.rb-field-error-msg {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--danger);
+  margin-top: 3px;
+  padding: 0 2px;
 }
 
 .rb-checkbox-label {
@@ -1630,15 +1670,6 @@ tbody tr.selected {
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-}
-
-.rb-status-banner {
-  padding: 10px 14px;
-  border-radius: var(--radius);
-  border: 1px solid var(--success-border);
-  background: var(--success-soft);
-  color: var(--success);
-  font-weight: 600;
 }
 
 .rb-error-box {

@@ -623,18 +623,17 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
             page.click('.rb-subtab-btn[data-rb-subtab="app-profile"]')
             page.wait_for_selector("#ap-save-btn")
             assert_spinner_lifecycle(page, "#ap-save-btn", "Saving...")
-            ap_banner_text = page.locator("#ap-status-banner").inner_text()
-            assert "Application profile saved." in ap_banner_text
-            assert "DISCOVERED" not in ap_banner_text
+            ap_notice_text = page.locator("#action-notice-message").inner_text()
+            assert "Application profile saved." in ap_notice_text
+            assert "DISCOVERED" not in ap_notice_text
 
             page.click('.rb-subtab-btn[data-rb-subtab="header"]')
             page.wait_for_selector("#rb-save-bank-btn")
             page.wait_for_function("() => document.querySelector('#rb-full-name')?.value === 'Jane Doe'")
             assert_spinner_lifecycle(page, "#rb-save-bank-btn", "Saving...")
-            rb_banner_text = page.locator("#rb-status-banner").inner_text()
-            assert "Profile saved. Run Filter in Jobs to refresh job scores and resumes." in rb_banner_text
-            assert "DISCOVERED" not in rb_banner_text
-            assert "DISCOVERED" not in page.locator("#toast-message").inner_text()
+            rb_notice_text = page.locator("#action-notice-message").inner_text()
+            assert "Profile saved. Run Filter in Jobs to refresh job scores and resumes." in rb_notice_text
+            assert "DISCOVERED" not in rb_notice_text
 
             # 3. Q&A (Vault) tab spinner
             page.click('.tab-btn[data-tab="vault"]')

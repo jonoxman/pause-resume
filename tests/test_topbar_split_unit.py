@@ -558,10 +558,10 @@ def test_ui_ai_filter_confirm_outside_cancel_lock_and_quota_refresh(tmp_path: Pa
             for other_id in ("#qa-discover", "#qa-refilter", "#qa-tailor", "#qa-batch-apply", "#qa-maintenance"):
                 assert "is-blocked" in (page.locator(other_id).get_attribute("class") or "")
 
-            # Clicking a blocked tile shows error toast and does not arm confirmation
+            # Clicking a blocked tile shows error notice and does not arm confirmation
             page.locator("#qa-tailor").click()
             assert page.locator(".quick-action-tile.is-confirming").count() == 0
-            assert "error" in (page.locator("#toast").get_attribute("class") or "")
+            assert "error" in (page.locator("#action-notice-bar").get_attribute("class") or "")
 
             # 4) Finishing ai-filter refreshes AI quota
             with page.expect_request("**/api/ops/quota/refresh", timeout=5000):

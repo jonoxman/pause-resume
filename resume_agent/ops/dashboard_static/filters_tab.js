@@ -53,8 +53,6 @@
     selectedProfile: "",
     profiles: {},
     defaultResumeSkills: [],
-    bannerError: "",
-    bannerSuccess: "",
   };
 
   function getContainer() {
@@ -98,11 +96,6 @@
       state.selectedProfile = names[0] || "";
     }
     return state.profiles[state.selectedProfile] || null;
-  }
-
-  function clearBanner() {
-    state.bannerError = "";
-    state.bannerSuccess = "";
   }
 
   function renderChipEditor(label, fieldKey, preset, placeholder, extraHeader) {
@@ -215,21 +208,17 @@
     if (name === null) return;
     const trimmed = name.trim();
     if (!trimmed) {
-      state.bannerError = "Preset name cannot be empty.";
-      render();
+      showToast("Preset name cannot be empty.", "error");
       return;
     }
     if (!/^[a-zA-Z0-9_-]+$/.test(trimmed)) {
-      state.bannerError = "Preset name may only contain letters, numbers, hyphens, and underscores.";
-      render();
+      showToast("Preset name may only contain letters, numbers, hyphens, and underscores.", "error");
       return;
     }
     if (state.profiles[trimmed]) {
-      state.bannerError = `Preset "${trimmed}" already exists.`;
-      render();
+      showToast(`Preset "${trimmed}" already exists.`, "error");
       return;
     }
-    clearBanner();
     const base = getCurrentPreset();
     state.profiles[trimmed] = ensurePresetShape(clonePreset(base));
     state.selectedProfile = trimmed;
@@ -246,13 +235,11 @@
     if (state.activeProfile === target) {
       state.activeProfile = state.selectedProfile;
     }
-    clearBanner();
     render();
   }
 
   async function handleSave() {
     if (state.saving) return;
-    clearBanner();
     state.saving = true;
     render();
 
@@ -268,14 +255,15 @@
         body: JSON.stringify(payload),
       });
       applyLoadedData(data);
-      state.bannerSuccess = "Filters saved to filters.yaml. Click Refilter in the Jobs tab whenever you want to re-check existing jobs.";
-      showToast("Filters saved", "success");
+      showToast(
+        "Filters saved to filters.yaml. Click Refilter in the Jobs tab whenever you want to re-check existing jobs.",
+        "success"
+      );
       if (typeof PR.loadFiltersMeta === "function") {
         Promise.resolve(PR.loadFiltersMeta()).catch(() => {});
       }
     } catch (err) {
       const msg = err && err.message ? err.message : "Failed to save filters.";
-      state.bannerError = msg;
       showToast(msg, "error");
     } finally {
       state.saving = false;
@@ -301,14 +289,13 @@
   async function loadFilters(force) {
     if (state.loading || (state.loaded && !force)) return;
     state.loading = true;
-    clearBanner();
     render();
     try {
       const apiFetch = getApiFetch();
       const data = await apiFetch("/api/filters");
       applyLoadedData(data);
     } catch (err) {
-      state.bannerError = err && err.message ? err.message : "Failed to load filters.";
+      showToast(err && err.message ? err.message : "Failed to load filters.", "error");
     } finally {
       state.loading = false;
       render();
@@ -325,46 +312,6 @@
     const preset = getCurrentPreset();
     const isActive = state.selectedProfile && state.selectedProfile === state.activeProfile;
 
-    const banner = state.bannerError
-      ? el(
-          "div",
-          {
-            className: "card",
-            role: "alert",
-            style: "border-color:var(--danger, #e53e3e);background:rgba(229,62,62,0.1);padding:10px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:12px;",
-          },
-          el("span", { textContent: state.bannerError }),
-          el("button", {
-            type: "button",
-            className: "btn btn-secondary",
-            textContent: "Dismiss",
-            onClick: () => {
-              state.bannerError = "";
-              render();
-            },
-          })
-        )
-      : state.bannerSuccess
-      ? el(
-          "div",
-          {
-            className: "card",
-            role: "status",
-            style: "border-color:var(--success, #38a169);background:rgba(56,161,105,0.1);padding:10px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:12px;",
-          },
-          el("span", { textContent: state.bannerSuccess }),
-          el("button", {
-            type: "button",
-            className: "btn btn-secondary",
-            textContent: "Dismiss",
-            onClick: () => {
-              state.bannerSuccess = "";
-              render();
-            },
-          })
-        )
-      : null;
-
     const presetSelect = el(
       "select",
       {
@@ -372,7 +319,6 @@
         "aria-label": "Select Preset",
         onChange: (e) => {
           state.selectedProfile = e.target.value;
-          clearBanner();
           render();
         },
       },
@@ -455,7 +401,7 @@
 
     if (!preset) {
       container.appendChild(
-        el("div", { className: "card" }, toolbar, banner, el("div", { className: "rb-panel-body muted", textContent: "No filter presets found." }))
+        el("div", { className: "card" }, toolbar, el("div", { className: "rb-panel-body muted", textContent: "No filter presets found." }))
       );
       return;
     }
@@ -463,7 +409,6 @@
     const body = el(
       "div",
       { className: "rb-panel-body" },
-      banner,
 
       el(
         "div",

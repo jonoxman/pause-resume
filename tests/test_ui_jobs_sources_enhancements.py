@@ -965,7 +965,7 @@ def test_jobs_and_sources_enhancements_browser_flow(tmp_path: Path) -> None:
             page.click("#recalc-llm-fit-btn")
             page.wait_for_timeout(120)
             assert page.locator("#detail-llm-fit-score").inner_text() == "8/10"
-            assert "Status upgraded to PREFILTER_PASSED" in page.locator("#toast-message").inner_text()
+            assert "Status upgraded to PREFILTER_PASSED" in page.locator("#action-notice-message").inner_text()
 
             # Save Notes & Follow-Up
             page.fill("#job-user-notes", "Reached out to Alice")
