@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import logging
+import sqlite3
 import sys
 from typing import Any, Optional
 
@@ -10,6 +12,7 @@ from fastapi import APIRouter, Body, HTTPException
 
 from resume_agent import PROJECT_ROOT
 from resume_agent.core import db
+from resume_agent.core.models import TasksCurrentPayload
 from resume_agent.discovery import prefilter, prep_queue
 from resume_agent.ops import daily_pipeline
 from resume_agent.ops.dashboard_context import DashboardContext
@@ -27,6 +30,8 @@ from resume_agent.ops.task_runner import (
     TaskAlreadyRunningError,
     normalize_action,
 )
+
+logger = logging.getLogger(__name__)
 
 _ALLOWED_SOURCE_MODES = frozenset({"all", "ats", "jobspy", "feeds", "aggregators"})
 _MAINTENANCE_TASK_FLAGS = {
@@ -521,8 +526,8 @@ def create_ops_tasks_router(ctx: DashboardContext) -> APIRouter:
             )
             try:
                 db.record_action_run("maintenance", "completed", db_path=ctx.db_path)
-            except Exception:
-                pass
+            except sqlite3.Error as exc:
+                logger.warning("Failed to record maintenance action run: %s", exc)
             links = summary.get("links") or {}
             ghosted = summary.get("ghosted") or {}
             backup = summary.get("backup") or {}
@@ -686,7 +691,7 @@ def create_ops_tasks_router(ctx: DashboardContext) -> APIRouter:
         }
 
     @router.get("/api/ops/tasks/current")
-    def get_current_task_endpoint() -> dict[str, Any]:
+    def get_current_task_endpoint() -> TasksCurrentPayload:
         status = ctx.task_runner.get_status()
         if "log_id" not in status:
             status["log_id"] = getattr(ctx.task_runner, "_log_id", None)

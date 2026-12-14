@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import re
 import subprocess
@@ -14,6 +15,8 @@ import yaml
 
 from resume_agent import PROJECT_ROOT
 from resume_agent.core.config_loader import USER_DATA_ENV_VAR, resolve_project_path
+
+logger = logging.getLogger(__name__)
 
 USER_PROFILE_PATH_RE = re.compile(
     r"(?:[A-Za-z]:[/\\]Users[/\\][A-Za-z0-9._-]+|/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/)"
@@ -134,7 +137,8 @@ def extract_personal_tokens(
     if profile_path.is_file():
         try:
             data = yaml.safe_load(profile_path.read_text(encoding="utf-8")) or {}
-        except Exception:
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            logger.warning("Failed to load profile %s for PII scan: %s", profile_path, exc)
             data = {}
         if isinstance(data, dict):
             personal = data.get("personal") or {}
@@ -152,7 +156,8 @@ def extract_personal_tokens(
     if bank_path.is_file():
         try:
             bank_data = yaml.safe_load(bank_path.read_text(encoding="utf-8")) or {}
-        except Exception:
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            logger.warning("Failed to load resume bank %s for PII scan: %s", bank_path, exc)
             bank_data = {}
         if isinstance(bank_data, dict):
             header = bank_data.get("header") or {}

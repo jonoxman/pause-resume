@@ -9,8 +9,11 @@ from pathlib import Path
 from typing import Sequence
 
 from resume_agent.core import resume_bank
+from resume_agent.core.latex_text import (
+    clean_latex_inline as _core_clean_latex_inline,
+    unescape_latex as _core_unescape_latex,
+)
 
-_HREF_RE = re.compile(r"\\href\{[^}]*\}\{([^}]*)\}")
 _DECORATIVE_COMMENT_RE = re.compile(r"^\s*%+\s*={3,}.*={3,}\s*%*\s*$")
 _HEADER_RE = re.compile(r"\\header\{([^}]+)\}", re.IGNORECASE)
 _TOKEN_RE = re.compile(r"[a-z0-9]+(?:[+#._/-][a-z0-9]+)*|[a-z0-9]+[+#]*")
@@ -84,37 +87,12 @@ def _uncomment_project_lines(tex_text: str) -> str:
 
 
 def _unescape_latex(text: str) -> str:
-    replacements = (
-        (r"\&", "&"),
-        (r"\%", "%"),
-        (r"\_", "_"),
-        (r"\#", "#"),
-        (r"\$", "$"),
-        ("~", " "),
-    )
-    out = text
-    for src, dst in replacements:
-        out = out.replace(src, dst)
-    return out
+    return _core_unescape_latex(text, include_tilde=True)
 
 
 def _clean_latex_inline(text: str) -> str:
     """Strips LaTeX formatting commands while preserving readable text."""
-    out = re.sub(r"\\\\(?:\[[^\]]*\])?", " ", text)
-    out = _HREF_RE.sub(r"\1", out)
-    out = re.sub(
-        r"\\(?:documentclass|usepackage|setlist|pagestyle|raggedright|newcommand|renewcommand|def|hfill|vspace|hspace|begin|end)(?:\[[^\]]*\])?(?:\{[^}]*\})*",
-        " ",
-        out,
-    )
-    out = re.sub(
-        r"\\(?:Huge|LARGE|Large|large|huge|normalsize|small|scshape|textsc|bfseries|textbf|textit|emph|underline|item|cdot)\b",
-        " ",
-        out,
-    )
-    out = out.replace("{", " ").replace("}", " ").replace("&", " ")
-    out = _unescape_latex(out)
-    return re.sub(r"\s+", " ", out).strip()
+    return _core_clean_latex_inline(text)
 
 
 def tokenize_text(text: str) -> list[str]:

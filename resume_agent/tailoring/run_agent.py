@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import logging
 import os
 import random
 import re
@@ -12,6 +13,8 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
+
+import yaml
 
 from resume_agent import PROJECT_ROOT
 from resume_agent.core.llm_client import LLMClient, LLMClientError, invoke_llm
@@ -28,6 +31,8 @@ from resume_agent.tailoring.prompt_builder import (
     build_batch_selection_prompt,
     build_selection_prompt,
 )
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_FIT_MODEL = "gemini-4-hydrogen-low"
 DEFAULT_AGENT_MODEL = os.environ.get("RESUME_AGENT_MODEL", "gemini-4-hydrogen-low")
@@ -271,8 +276,8 @@ def _load_pipeline_runtime_defaults(
         )
         defaults["cli_command"] = str(llm_cfg.get("cli_command") or "agy")
         defaults["max_resume_pages"] = config_loader.get_effective_max_resume_pages(settings_cfg)
-    except Exception:
-        pass
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+        logger.debug("Optional pipeline defaults load skipped: %s", exc)
     return defaults
 
 

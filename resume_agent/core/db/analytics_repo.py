@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+from resume_agent.core.models import DashboardSummaryPayload
+
 from .answer_pool_repo import get_answer_pool_counts
 from .boards_repo import get_board_counts
 from .connection import (
@@ -259,7 +261,7 @@ def get_dashboard_summary(
     status_many_candidates_threshold: int = 20,
     allow_tailor_without_ai_filter: bool = False,
     workspace_initialized: Optional[bool] = None,
-) -> dict[str, Any]:
+) -> DashboardSummaryPayload:
     """Returns aggregate job, ATS, board, discovery run, and unanswered-question metrics."""
     status_counts = get_status_counts(db_path=db_path)
     ats_counts = get_ats_counts(db_path=db_path)

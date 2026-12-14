@@ -14,9 +14,12 @@ import time
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+import yaml
+
 from resume_agent import PROJECT_ROOT
 from resume_agent.core.llm_client import LLMClient, LLMClientError, invoke_llm
 from resume_agent.core import config_loader, db, resume_bank
+from resume_agent.core.models import FilterResult
 from resume_agent.core.progress import ProgressReporter
 from resume_agent.discovery import pay_extractor
 from resume_agent.tailoring import build_resume
@@ -137,8 +140,8 @@ def _backfill_geo_context(
                         for c in (work_auth.get("authorized_countries") or ())
                         if isinstance(c, str) and str(c).strip().lower() not in _PLACEHOLDER_GEO
                     ]
-            except Exception:
-                pass
+            except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+                logger.debug("Optional geo backfill profile load skipped: %s", exc)
 
     if (filters_path is not None or is_live_workspace) and not result["allowed_locations"]:
         resolved_filters = (
@@ -158,8 +161,8 @@ def _backfill_geo_context(
                         for x in (active_prof.get("disallowed_locations") or ())
                         if str(x).strip()
                     ]
-            except Exception:
-                pass
+            except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+                logger.debug("Optional geo backfill filters load skipped: %s", exc)
 
 
 def parse_filter_context(
@@ -466,7 +469,7 @@ def score_staged_queue(
     cli_command: Optional[str] = None,
     progress: Optional[ProgressReporter] = None,
     retry_base_delay_sec: float = 2.0,
-) -> dict[str, Any]:
+) -> FilterResult:
     """
     Runs batched fit scoring on staged queue/job_*.txt files with bounded concurrency.
     Rejects jobs with score < MIN_LLM_FIT_SCORE via `build_resume.main(["skip", ...])`
@@ -703,7 +706,7 @@ def run_ai_filter(
     llm_client: Optional[Any] = None,
     project_root: Path = PROJECT_ROOT,
     progress: Optional[ProgressReporter] = None,
-) -> dict[str, Any]:
+) -> FilterResult:
     """
     Standalone AI fit-filtering runner:
     selects top PREFILTER_PASSED jobs, stages them, runs batched LLM fit scoring,
@@ -764,7 +767,8 @@ def run_ai_filter(
                 db_path=resolved_db,
             )
             preferred_companies = list(effective_profile.get("preferred_companies") or [])
-        except Exception:
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+            logger.debug("Optional effective filter profile load skipped: %s", exc)
             preferred_companies = []
 
     passed_jobs = (

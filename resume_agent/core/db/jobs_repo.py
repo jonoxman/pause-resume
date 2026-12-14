@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence, Tuple
 
 from resume_agent import PROJECT_ROOT
+from resume_agent.core.models import JobEventRecord, JobRecord
 
 from .answer_pool_repo import list_answers_for_job
 from .connection import (
@@ -493,7 +494,7 @@ def upsert_job(
     return _run_write_transaction(db_path, _tx)
 
 
-def get_job(job_db_id: int, db_path: Path | str = DEFAULT_DB_PATH) -> Optional[dict]:
+def get_job(job_db_id: int, db_path: Path | str = DEFAULT_DB_PATH) -> Optional[JobRecord]:
     """Fetches a single job row by integer ID."""
     _init_db(db_path)
     conn = _get_connection(db_path)
@@ -504,7 +505,7 @@ def get_job(job_db_id: int, db_path: Path | str = DEFAULT_DB_PATH) -> Optional[d
         conn.close()
 
 
-def get_job_by_dedupe_key(dedupe_key: str, db_path: Path | str = DEFAULT_DB_PATH) -> Optional[dict]:
+def get_job_by_dedupe_key(dedupe_key: str, db_path: Path | str = DEFAULT_DB_PATH) -> Optional[JobRecord]:
     """Fetches a single job row by dedupe_key."""
     _init_db(db_path)
     conn = _get_connection(db_path)
@@ -518,7 +519,7 @@ def get_job_by_dedupe_key(dedupe_key: str, db_path: Path | str = DEFAULT_DB_PATH
 def fetch_jobs_by_status(
     statuses: str | Sequence[str],
     db_path: Path | str = DEFAULT_DB_PATH,
-) -> list[dict]:
+) -> list[JobRecord]:
     """Returns jobs matching one or more statuses, ordered by id ASC."""
     if isinstance(statuses, str):
         status_list = [statuses]
@@ -543,7 +544,7 @@ def fetch_jobs_by_status(
         conn.close()
 
 
-def fetch_all_jobs(db_path: Path | str = DEFAULT_DB_PATH) -> list[dict]:
+def fetch_all_jobs(db_path: Path | str = DEFAULT_DB_PATH) -> list[JobRecord]:
     """Returns all jobs ordered by id ASC."""
     _init_db(db_path)
     conn = _get_connection(db_path)
@@ -554,7 +555,7 @@ def fetch_all_jobs(db_path: Path | str = DEFAULT_DB_PATH) -> list[dict]:
         conn.close()
 
 
-def fetch_job_events(job_db_id: int, db_path: Path | str = DEFAULT_DB_PATH) -> list[dict]:
+def fetch_job_events(job_db_id: int, db_path: Path | str = DEFAULT_DB_PATH) -> list[JobEventRecord]:
     """Returns audit trail events for a job ordered chronologically."""
     _init_db(db_path)
     conn = _get_connection(db_path)
@@ -1057,7 +1058,7 @@ _UPGRADEABLE_REJECTED_STATUSES = frozenset(
 
 
 
-def _fetch_job_row_on_conn(conn: sqlite3.Connection, job_db_id: int) -> dict[str, Any]:
+def _fetch_job_row_on_conn(conn: sqlite3.Connection, job_db_id: int) -> JobRecord:
     prev_factory = conn.row_factory
     conn.row_factory = sqlite3.Row
     try:
@@ -1076,7 +1077,7 @@ def update_deterministic_fit(
     *,
     db_path: Path | str = DEFAULT_DB_PATH,
     conn: Optional[sqlite3.Connection] = None,
-) -> dict[str, Any]:
+) -> JobRecord:
     """
     Persists deterministic `resume_match_score` and `deterministic_fit_reason` on `jobs`
     without overwriting LLM `fit_score`, `fit_reason`, or `status`.
@@ -1115,7 +1116,7 @@ def update_job_pay(
     *,
     db_path: Path | str = DEFAULT_DB_PATH,
     conn: Optional[sqlite3.Connection] = None,
-) -> dict[str, Any]:
+) -> JobRecord:
     """Persists extracted compensation fields on `jobs` without altering fit or status."""
     pay_display = str(pay_info.get("pay_display") or "").strip() or None
     pay_min = float(pay_info["pay_min"]) if pay_info.get("pay_min") is not None else None
@@ -1159,7 +1160,7 @@ def update_llm_fit(
     fit_threshold: int = 7,
     db_path: Path | str = DEFAULT_DB_PATH,
     conn: Optional[sqlite3.Connection] = None,
-) -> tuple[dict[str, Any], bool]:
+) -> tuple[JobRecord, bool]:
     """
     Updates LLM `fit_score` and `fit_reason` for a job.
     Promotes status to AI_FILTER_PASSED ONLY if the job was previously rejected
@@ -1220,7 +1221,7 @@ def update_job_notes(
     user_notes: Optional[str] = None,
     follow_up_date: Optional[str] = None,
     db_path: Path | str = DEFAULT_DB_PATH,
-) -> dict[str, Any]:
+) -> JobRecord:
     """Updates personal `user_notes` and/or `follow_up_date` (YYYY-MM-DD or empty) on `jobs`."""
     parsed_date: Optional[str] = None
     update_date = follow_up_date is not None
@@ -1323,7 +1324,7 @@ def bulk_delete_jobs(
 def get_job_detail(
     job_db_id: int,
     db_path: Path | str = DEFAULT_DB_PATH,
-) -> Optional[dict]:
+) -> Optional[JobRecord]:
     """Returns full job dict with 'events' and 'answers', or None if job does not exist."""
     job = get_job(int(job_db_id), db_path=db_path)
     if job is None:

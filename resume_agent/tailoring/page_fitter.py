@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Callable, Optional
+
+import yaml
 
 from resume_agent.core import config_loader, resume_bank
 from resume_agent.tailoring import build_resume
+
+logger = logging.getLogger(__name__)
 
 
 def _remove_bullet_from_selection(
@@ -37,7 +42,8 @@ def fit_and_compile_selection(
         try:
             settings_cfg = config_loader.load_settings(missing_ok=True)
             effective_max_pages = config_loader.get_effective_max_resume_pages(settings_cfg)
-        except Exception:
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+            logger.debug("Optional max_resume_pages load skipped: %s", exc)
             effective_max_pages = 1
     else:
         effective_max_pages = max(1, int(max_pages))

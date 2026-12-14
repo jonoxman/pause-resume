@@ -1,9 +1,12 @@
 import argparse
+import logging
 import re
 import shutil
 from pathlib import Path
 from typing import Iterable, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
+
+import yaml
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests
@@ -17,6 +20,7 @@ from resume_agent.core import http_client
 from resume_agent.discovery import prefilter
 
 from resume_agent import PROJECT_ROOT
+logger = logging.getLogger(__name__)
 DEFAULT_QUEUE_DIR = PROJECT_ROOT / "queue"
 MAX_CHARS_PER_JOB = 200_000
 MIN_EXTRACTED_CHARS = 120
@@ -221,7 +225,8 @@ def _load_optional_geo_profile(profile_path: Optional[Path | str] = None) -> tup
         return "", []
     try:
         prof = config_loader.load_profile(resolved)
-    except Exception:
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+        logger.debug("Optional geo profile load skipped: %s", exc)
         return "", []
 
     personal = prof.get("personal") or {}
