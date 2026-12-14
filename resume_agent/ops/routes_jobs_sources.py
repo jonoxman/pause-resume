@@ -15,7 +15,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from resume_agent import PROJECT_ROOT
-from resume_agent.apply.llm_client import LLMClientError
+from resume_agent.core.llm_client import LLMClientError
 from resume_agent.core import config_loader, db, resume_bank
 from resume_agent.discovery import ats_classifier, prep_queue
 from resume_agent.filtering import fit_recalculator

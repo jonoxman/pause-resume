@@ -1544,7 +1544,7 @@ def create_app(
                 },
             )
 
-        from resume_agent.apply.llm_client import LLMClientError
+        from resume_agent.core.llm_client import LLMClientError
         from resume_agent.tailoring import run_agent
 
         compile_fn = (
@@ -2355,7 +2355,7 @@ def create_app(
         if not tex_raw:
             raise HTTPException(status_code=422, detail="tex_content must be non-empty.")
 
-        from resume_agent.apply.llm_client import LLMClientError
+        from resume_agent.core.llm_client import LLMClientError
         from resume_agent.ops import import_resume
 
         with tempfile.TemporaryDirectory(prefix="rb_import_") as tmp_str:

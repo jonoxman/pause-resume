@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from resume_agent import PROJECT_ROOT
-from resume_agent.apply.llm_client import LLMClient, LLMClientError, invoke_llm
+from resume_agent.core.llm_client import LLMClient, LLMClientError, invoke_llm
 from resume_agent.core import config_loader, db
 from resume_agent.discovery import pay_extractor, prefilter, resume_parser
 from resume_agent.tailoring import fit_scorer

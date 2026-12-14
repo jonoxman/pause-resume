@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 import yaml
 
-from resume_agent.apply.llm_client import LLMClient, invoke_llm
+from resume_agent.core.llm_client import LLMClient, invoke_llm
 from resume_agent.core import config_loader, resume_bank
 
 _DECORATIVE_COMMENT_RE = re.compile(r"^\s*%+\s*={2,}.*={2,}\s*%*\s*$")
