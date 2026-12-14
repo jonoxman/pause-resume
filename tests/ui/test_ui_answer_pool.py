@@ -197,12 +197,12 @@ def test_answer_pool_tab_markup_and_tag_filter(tmp_path: Path) -> None:
 
 def test_answer_pool_crud_and_tag_badges_in_app_js(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
-    resp = client.get("/static/app.js")
+    resp = client.get("/static/qa_tab.js")
     assert resp.status_code == 200
     js = resp.text.replace("\r\n", "\n")
 
     # GET /api/answer-pool with q and tag query params
-    load_body = _extract_js_block(js, "async function loadVault()")
+    load_body = _extract_js_block(js, "async function loadAnswerPool()")
     assert 'el("vault-search").value.trim()' in load_body
     assert 'el("vault-source-filter").value.trim()' in load_body
     assert 'params.set("q", q)' in load_body
@@ -214,7 +214,7 @@ def test_answer_pool_crud_and_tag_badges_in_app_js(tmp_path: Path) -> None:
     assert "Human" in load_body and "Auto" in load_body
 
     # renderVaultList: badges, Auto highlight, review prompt, PUT update + reload, DELETE + reload
-    render_body = _extract_js_block(js, "function renderVaultList()")
+    render_body = _extract_js_block(js, "function renderAnswerPoolList()")
 
     assert 'const tag = ans.tag === "Auto" ? "Auto" : "Human";' in render_body
     assert 'const isAuto = tag === "Auto";' in render_body
@@ -231,7 +231,7 @@ def test_answer_pool_crud_and_tag_badges_in_app_js(tmp_path: Path) -> None:
     assert "question_text: qInput.value" in render_body
     assert "answer_text: aTextarea.value" in render_body
     assert 'isAuto ? "Saved answer and marked as Human." : "Answer Pool entry updated."' in render_body
-    assert "await Promise.all([loadVault(), loadSummary()]);" in render_body
+    assert "await Promise.all([loadAnswerPool(), getShell().loadSummary()]);" in render_body
 
     # Delete calls DELETE /api/answer-pool/{id} and reloads pool + summary
     assert 'method: "DELETE"' in render_body
@@ -243,7 +243,7 @@ def test_answer_pool_crud_and_tag_badges_in_app_js(tmp_path: Path) -> None:
     assert "question_text: qVal" in add_body
     assert "answer_text: aVal" in add_body
     assert 'tag: "Human"' in add_body
-    assert "await Promise.all([loadVault(), loadSummary()]);" in add_body
+    assert "await Promise.all([loadAnswerPool(), getShell().loadSummary()]);" in add_body
 
     # Legacy vault endpoint removed
     assert "/api/answer-vault" not in js
@@ -251,6 +251,10 @@ def test_answer_pool_crud_and_tag_badges_in_app_js(tmp_path: Path) -> None:
 
 def test_answer_pool_badges_and_auto_highlight_css_light_and_dark(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
+    tokens_resp = client.get("/static/tokens.css")
+    assert tokens_resp.status_code == 200
+    tokens_css = tokens_resp.text.replace("\r\n", "\n")
+
     resp = client.get("/static/styles.css")
     assert resp.status_code == 200
     css = resp.text.replace("\r\n", "\n")
@@ -264,25 +268,29 @@ def test_answer_pool_badges_and_auto_highlight_css_light_and_dark(tmp_path: Path
         "--warn-border:",
     )
 
-    light_root = _extract_css_block(css, ":root {")
+    light_root = _extract_css_block(tokens_css, ":root {")
     for var_name in required_vars:
         assert var_name in light_root
 
-    dark_media = _extract_css_block(css, "@media (prefers-color-scheme: dark)")
+    dark_media = _extract_css_block(tokens_css, "@media (prefers-color-scheme: dark)")
     assert ':root:not([data-theme="light"])' in dark_media
     for var_name in required_vars:
         assert var_name in dark_media
 
-    dark_attr = _extract_css_block(css, ':root[data-theme="dark"]')
+    dark_attr = _extract_css_block(tokens_css, ':root[data-theme="dark"]')
     for var_name in required_vars:
         assert var_name in dark_attr
 
-    human_badge = _extract_css_block(css, ".badge-human {")
+    base_resp = client.get("/static/base.css")
+    assert base_resp.status_code == 200
+    base_css = base_resp.text.replace("\r\n", "\n")
+
+    human_badge = _extract_css_block(base_css, ".badge-human {")
     assert "var(--success-soft)" in human_badge
     assert "var(--success)" in human_badge
     assert "var(--success-border)" in human_badge
 
-    auto_badge = _extract_css_block(css, ".badge-auto {")
+    auto_badge = _extract_css_block(base_css, ".badge-auto {")
     assert "var(--warn-soft)" in auto_badge
     assert "var(--warn)" in auto_badge
     assert "var(--warn-border)" in auto_badge
@@ -332,7 +340,8 @@ def test_per_job_answers_and_company_role_badges_removed(tmp_path: Path) -> None
     ):
         assert removed not in js
 
-    render_body = _extract_js_block(js, "function renderVaultList()")
+    qa_js = client.get("/static/qa_tab.js").text.replace("\r\n", "\n")
+    render_body = _extract_js_block(qa_js, "function renderAnswerPoolList()")
     assert "ans.company" not in render_body
     assert "ans.role" not in render_body
 
@@ -340,7 +349,7 @@ def test_per_job_answers_and_company_role_badges_removed(tmp_path: Path) -> None
 def test_sixth_kpi_card_wired_to_answer_pool_counts(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
     html = client.get("/").text
-    js = client.get("/static/app.js").text.replace("\r\n", "\n")
+    js = client.get("/static/shell.js").text.replace("\r\n", "\n")
 
     parser = _AnswerPoolDOMParser()
     parser.feed(html)
@@ -372,9 +381,10 @@ def test_sixth_kpi_card_wired_to_answer_pool_counts(tmp_path: Path) -> None:
     assert 'el("kpi-answer-pool-meta").textContent = `${poolAuto} Auto to review`;' in summary_body
 
     # KPI click jump handler opens vault tab and reloads pool
+    app_js = client.get("/static/app.js").text.replace("\r\n", "\n")
     assert 'document.querySelectorAll(".kpi-card[data-jump-tab]")' in js
     assert 'activateTab(tab);' in js
-    assert 'if (tab === "vault")' in js
+    assert 'if (tab === "vault")' in app_js
 
     for legacy in (
         "unanswered_questions_count",

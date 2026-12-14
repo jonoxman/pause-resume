@@ -122,6 +122,12 @@ def test_settings_tab_js_served_and_valid(tmp_path: Path) -> None:
     assert '"Save"' in js
     assert "Save Settings" not in js
 
+    sec_resp = client.get("/static/settings_sections.js")
+    assert sec_resp.status_code == 200
+    prompts_resp = client.get("/static/settings_prompts.js")
+    assert prompts_resp.status_code == 200
+    js = js + "\n" + sec_resp.text + "\n" + prompts_resp.text
+
     assert "tailor_batch_size" in js
     assert "max_tailor_per_run" in js
     assert "browser.headless" in js
@@ -248,22 +254,26 @@ def test_danger_zone_html_structure_and_copy(tmp_path: Path) -> None:
 
 def test_danger_zone_light_and_dark_css_tokens_and_rules(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
+    tokens_resp = client.get("/static/tokens.css")
+    assert tokens_resp.status_code == 200
+    tokens_css = tokens_resp.text
+
     resp = client.get("/static/styles.css")
     assert resp.status_code == 200
     css = resp.text
 
     # Light theme danger tokens in :root
-    light_root = _extract_css_block(css, ":root {")
+    light_root = _extract_css_block(tokens_css, ":root {")
     for token in ("--danger:", "--danger-soft:", "--danger-border:"):
         assert token in light_root
 
     # Dark theme danger tokens under both prefers-color-scheme and data-theme="dark"
-    dark_media = _extract_css_block(css, "@media (prefers-color-scheme: dark)")
+    dark_media = _extract_css_block(tokens_css, "@media (prefers-color-scheme: dark)")
     assert ':root:not([data-theme="light"])' in dark_media
     for token in ("--danger:", "--danger-soft:", "--danger-border:"):
         assert token in dark_media
 
-    dark_attr = _extract_css_block(css, ':root[data-theme="dark"]')
+    dark_attr = _extract_css_block(tokens_css, ':root[data-theme="dark"]')
     for token in ("--danger:", "--danger-soft:", "--danger-border:"):
         assert token in dark_attr
 
@@ -290,7 +300,11 @@ def test_danger_zone_light_and_dark_css_tokens_and_rules(tmp_path: Path) -> None
     row_rule = _extract_css_block(css, ".danger-zone-row {")
     assert "var(--danger-border)" in row_rule
 
-    btn_hover_rule = _extract_css_block(css, ".btn-danger:hover:not(:disabled) {")
+    base_resp = client.get("/static/base.css")
+    assert base_resp.status_code == 200
+    base_css = base_resp.text
+
+    btn_hover_rule = _extract_css_block(base_css, ".btn-danger:hover:not(:disabled) {")
     assert "var(--danger-soft)" in btn_hover_rule
     assert "var(--danger)" in btn_hover_rule
 
@@ -380,7 +394,7 @@ def test_danger_zone_reset_buttons_confirm_endpoints_and_refresh_wiring(tmp_path
 
 def test_settings_auto_draft_single_toggle_syncs_both_fields(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
-    resp = client.get("/static/settings_tab.js")
+    resp = client.get("/static/settings_prompts.js")
     assert resp.status_code == 200
     js = resp.text.replace("\r\n", "\n")
 
@@ -413,9 +427,11 @@ def test_architecture_doc_invariants() -> None:
 
 def test_settings_multipage_resume_controls_and_event(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
-    resp = client.get("/static/settings_tab.js")
-    assert resp.status_code == 200
-    js = resp.text.replace("\r\n", "\n")
+    tab_resp = client.get("/static/settings_tab.js")
+    sec_resp = client.get("/static/settings_sections.js")
+    assert tab_resp.status_code == 200
+    assert sec_resp.status_code == 200
+    js = (tab_resp.text + "\n" + sec_resp.text).replace("\r\n", "\n")
 
     assert '"Allow multi-page resumes"' in js
     assert "pipe.allow_multi_page_resume" in js
@@ -424,14 +440,18 @@ def test_settings_multipage_resume_controls_and_event(tmp_path: Path) -> None:
     assert 'min: 2' in js
     assert 'max: 5' in js
     assert 'step: 1' in js
-    assert 'new CustomEvent("pr:settings-saved")' in js
+    assert 'new CustomEvent("pr:settings-saved"' in js
 
 
 def test_settings_reorg_pipeline_ai_settings_and_system_paths(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
-    resp = client.get("/static/settings_tab.js")
+    resp = client.get("/static/settings_sections.js")
+    tab_resp = client.get("/static/settings_tab.js")
+    prompts_resp = client.get("/static/settings_prompts.js")
     assert resp.status_code == 200
-    js = resp.text.replace("\r\n", "\n")
+    assert tab_resp.status_code == 200
+    assert prompts_resp.status_code == 200
+    js = (resp.text + "\n" + tab_resp.text + "\n" + prompts_resp.text).replace("\r\n", "\n")
 
     # 1. Pipeline sections match Quick Actions in exact order
     pipe_fn = _extract_js_block(js, "function renderAiPipeline(container, s)")

@@ -604,9 +604,10 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
     fx = _seed_phase5_fixture(tmp_path)
     client = _make_client(fx, tmp_path)
 
+    static_dir = Path(__file__).resolve().parents[2] / "resume_agent" / "ops" / "dashboard_static"
     html = client.get("/").text
-    css = client.get("/static/styles.css").text
-    js = client.get("/static/app.js").text
+    css = "\n".join(client.get(f"/static/{p.name}").text for p in sorted(static_dir.glob("*.css")))
+    js = "\n".join(client.get(f"/static/{p.name}").text for p in sorted(static_dir.glob("*.js")))
 
     # Zero external CDN references
     for blob in (html, css, js):

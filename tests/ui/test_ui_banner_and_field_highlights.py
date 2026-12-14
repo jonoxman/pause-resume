@@ -39,10 +39,12 @@ def test_static_global_banner_and_no_floating_toast(tmp_path: Path) -> None:
     ):
         assert removed_id not in html
 
-    js = client.get("/static/app.js").text
-    assert "5500" not in js
-    assert re.search(r"function\s+showToast\b", js) is not None
-    assert "action-notice-bar" in js
+    common_js = client.get("/static/common.js").text
+    app_js = client.get("/static/app.js").text
+    assert "5500" not in common_js
+    assert "5500" not in app_js
+    assert re.search(r"function\s+showToast\b", common_js) is not None
+    assert "action-notice-bar" in common_js
 
 
 def test_global_action_notice_bar_and_profile_field_highlights_e2e(tmp_path: Path) -> None:

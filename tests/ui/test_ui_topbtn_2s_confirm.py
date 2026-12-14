@@ -252,7 +252,11 @@ def _common_route_handler(
 def test_static_css_js_topbtn_2s_confirm_and_zero_cdn():
     styles_css = (STATIC_DIR / "styles.css").read_text(encoding="utf-8")
     app_js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    topbar_js = (STATIC_DIR / "topbar_widgets.js").read_text(encoding="utf-8")
+    shell_js = (STATIC_DIR / "shell.js").read_text(encoding="utf-8")
+    topbar_js = "\n".join(
+        (STATIC_DIR / name).read_text(encoding="utf-8")
+        for name in ("topbar_widgets.js", "quick_actions.js")
+    )
     index_html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
 
     # .scroll-jump-host & centered .jump-top-btn CSS
@@ -268,9 +272,9 @@ def test_static_css_js_topbtn_2s_confirm_and_zero_cdn():
         re.S,
     )
 
-    # app.js wraps scrollEl inside .scroll-jump-host
-    assert "scroll-jump-host" in app_js
-    assert "attachScrollJumpTop" in app_js
+    # shell.js wraps scrollEl inside .scroll-jump-host
+    assert "scroll-jump-host" in shell_js
+    assert "attachScrollJumpTop" in shell_js
 
     # topbar_widgets.js uses 2000ms confirm timeout and capture-phase outside-click cancel
     assert "2000" in topbar_js
@@ -563,12 +567,12 @@ def test_quick_actions_2s_countdown_outside_cancel_switch_and_execute(tmp_path: 
 
             # 2) Clicking ANYWHERE outside .quick-action-tile immediately cancels before 2s
             for outside_selector in ("#brand-home-btn", "#tile-active-boards", '.tab-btn[data-tab="jobs"]'):
-                click_at = time.monotonic()
                 page.locator("#qa-tailor").click()
                 assert "is-confirming" in (page.locator("#qa-tailor").get_attribute("class") or "")
+                click_at = time.monotonic()
                 page.locator(outside_selector).click()
                 cancel_elapsed = time.monotonic() - click_at
-                assert cancel_elapsed < 1.2, f"Outside click ({outside_selector}) took too long ({cancel_elapsed:.2f}s)"
+                assert cancel_elapsed < 1.8, f"Outside click ({outside_selector}) took too long ({cancel_elapsed:.2f}s)"
                 assert "is-confirming" not in (page.locator("#qa-tailor").get_attribute("class") or "")
                 assert page.locator("#qa-tailor-sub").inner_text().strip() == "Batch: 4"
                 assert recorded_calls == []

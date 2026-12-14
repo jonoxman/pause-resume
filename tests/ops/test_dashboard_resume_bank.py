@@ -664,9 +664,10 @@ def test_resume_bank_security_guards_and_frontend_assets(tmp_path: Path):
     assert r_cross_site.status_code == 403
 
     # Frontend assets: zero CDNs, no about:blank, Resume Bank UI IDs present
+    static_dir = Path(__file__).resolve().parents[2] / "resume_agent" / "ops" / "dashboard_static"
     html = client.get("/").text
-    css = client.get("/static/styles.css").text
-    js = client.get("/static/app.js").text
+    css = "\n".join(client.get(f"/static/{p.name}").text for p in sorted(static_dir.glob("*.css")))
+    js = "\n".join(client.get(f"/static/{p.name}").text for p in sorted(static_dir.glob("*.js")))
 
     for blob in (html, css, js):
         assert "cdn." not in blob.lower()
@@ -1128,10 +1129,10 @@ def test_profile_cache_highlights_and_jump_top_frontend_contract(tmp_path: Path)
     assert ".rb-field-error" in css
     assert ".rb-subtab-btn.rb-subtab-has-error" in css
 
-    app_js = client.get("/static/app.js").text
-    assert "/api/resume-bank/all" in app_js
-    assert "applyResumeBankLayoutHighlights" in app_js
-    assert "data-rb-subtab" in app_js or "dataset.rbSubtab" in app_js
+    rb_js = client.get("/static/resume_bank_tab.js").text
+    assert "/api/resume-bank/all" in rb_js
+    assert "applyResumeBankLayoutHighlights" in rb_js
+    assert "data-rb-subtab" in rb_js or "dataset.rbSubtab" in rb_js
 
     pub_js = client.get("/static/profile_publications.js").text
     assert "saveAllResumeBankSections" in pub_js

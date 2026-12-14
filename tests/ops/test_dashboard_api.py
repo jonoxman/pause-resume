@@ -586,10 +586,10 @@ def test_dashboard_localhost_csrf_guard_blocks_cross_origin_and_rebinding(tmp_pa
     assert resp_ok.json()["status"] == "SUBMITTED"
 
     # Frontend apiFetch attaches X-Resume-Agent-CSRF header
-    app_js = (Path(__file__).resolve().parents[2] / "resume_agent" / "ops" / "dashboard_static" / "app.js").read_text(
-        encoding="utf-8"
-    )
-    assert '"X-Resume-Agent-CSRF": "1"' in app_js
+    common_js = (
+        Path(__file__).resolve().parents[2] / "resume_agent" / "ops" / "dashboard_static" / "common.js"
+    ).read_text(encoding="utf-8")
+    assert '"X-Resume-Agent-CSRF": "1"' in common_js
 
 
 def test_dashboard_settings_endpoints_and_dynamic_reload(tmp_path: Path, capsys):

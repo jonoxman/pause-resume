@@ -140,16 +140,24 @@ def test_dashboard_and_routes_ops_reference_new_bat_names() -> None:
     assert dashboard._format_launch_command(42, False) == "05_apply.bat --job-id 42"
     assert dashboard._format_launch_command(42, True) == "05_apply.bat --job-id 42 --enable-custom-ai"
 
-    dashboard_src = (PROJECT_ROOT / "resume_agent" / "ops" / "dashboard.py").read_text(encoding="utf-8")
-    routes_ops_src = (PROJECT_ROOT / "resume_agent" / "ops" / "routes_ops.py").read_text(encoding="utf-8")
+    ops_dir = PROJECT_ROOT / "resume_agent" / "ops"
+    dashboard_src = (ops_dir / "dashboard.py").read_text(encoding="utf-8")
+    routes_jobs_src = (ops_dir / "routes_jobs.py").read_text(encoding="utf-8")
+    routes_config_src = (ops_dir / "routes_config.py").read_text(encoding="utf-8")
+    routes_ops_src = (ops_dir / "routes_ops.py").read_text(encoding="utf-8")
+    routes_ops_admin_src = (ops_dir / "routes_ops_admin.py").read_text(encoding="utf-8")
+    routes_ops_tasks_src = (ops_dir / "routes_ops_tasks.py").read_text(encoding="utf-8")
 
-    assert "05_apply.bat" in dashboard_src
-    assert "run_pipeline.bat" in dashboard_src
-    assert r"scripts\\setup_scheduler.bat" in dashboard_src
-    assert "run_pipeline.bat" in routes_ops_src
+    assert "05_apply.bat" in routes_jobs_src
+    assert "run_pipeline.bat" in routes_ops_admin_src
+    assert r"scripts\\setup_scheduler.bat" in routes_config_src
 
     _assert_no_retired_bat_refs(dashboard_src, "dashboard.py")
+    _assert_no_retired_bat_refs(routes_jobs_src, "routes_jobs.py")
+    _assert_no_retired_bat_refs(routes_config_src, "routes_config.py")
     _assert_no_retired_bat_refs(routes_ops_src, "routes_ops.py")
+    _assert_no_retired_bat_refs(routes_ops_admin_src, "routes_ops_admin.py")
+    _assert_no_retired_bat_refs(routes_ops_tasks_src, "routes_ops_tasks.py")
 
 
 def test_architecture_doc_constraints_and_bat_filenames() -> None:

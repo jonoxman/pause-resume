@@ -18,7 +18,10 @@ STATIC_DIR = PROJECT_ROOT / "resume_agent" / "ops" / "dashboard_static"
 
 def test_quick_actions_and_quota_static_structure() -> None:
     index_html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    topbar_js = (STATIC_DIR / "topbar_widgets.js").read_text(encoding="utf-8")
+    topbar_js = "\n".join(
+        (STATIC_DIR / name).read_text(encoding="utf-8")
+        for name in ("topbar_widgets.js", "quick_actions.js")
+    )
     topbar_css = (STATIC_DIR / "topbar_widgets.css").read_text(encoding="utf-8")
 
     # Zero external CDN links
@@ -374,6 +377,12 @@ def test_quick_actions_overhaul_and_quota_bars(tmp_path: Path) -> None:
         assert page.locator("#qa-tailor").evaluate("el => el.classList.contains('is-loading')")
         assert page.locator("#qa-run-pipeline").evaluate("el => el.classList.contains('is-blocked')")
         assert page.locator("#qa-maintenance").evaluate("el => el.classList.contains('is-blocked')")
+
+        # Drain any prior queued notices (e.g. quick-settings saves) so the FIFO bar shows the new error
+        for _ in range(10):
+            if not page.locator("#action-notice-dismiss").is_visible():
+                break
+            page.locator("#action-notice-dismiss").click()
 
         # Click conflicting Maintenance -> error toast
         page.locator("#qa-maintenance").click()

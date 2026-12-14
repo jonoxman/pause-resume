@@ -138,6 +138,7 @@ def test_operations_ui_session_log_monitor_assets() -> None:
     html = (static_dir / "index.html").read_text(encoding="utf-8")
     js = (static_dir / "operations_tab.js").read_text(encoding="utf-8")
     css = (static_dir / "operations.css").read_text(encoding="utf-8")
+    shared_css = (static_dir / "styles.css").read_text(encoding="utf-8")
 
     assert 'id="ops-log-history-list"' in html
     assert 'id="ops-task-logs"' in html
@@ -146,6 +147,6 @@ def test_operations_ui_session_log_monitor_assets() -> None:
     assert "withButtonSpinner" in js
     assert ".ops-task-split" in css
     assert ".ops-log-sidebar" in css
-    assert ".btn-spinner" in css
-    for content in (html, js, css):
+    assert ".btn-spinner" in shared_css
+    for content in (html, js, css, shared_css):
         assert "cdn." not in content.lower()

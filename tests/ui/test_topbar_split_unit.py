@@ -592,6 +592,13 @@ def test_ui_ai_filter_confirm_outside_cancel_lock_and_quota_refresh(tmp_path: Pa
             # Clicking a blocked tile shows error notice and does not arm confirmation
             page.locator("#qa-maintenance .qa-head").click()
             assert page.locator(".quick-action-tile.is-confirming").count() == 0
+            # Advance past any prior queued success notice in the FIFO #action-notice-bar queue
+            for _ in range(5):
+                cls = page.locator("#action-notice-bar").get_attribute("class") or ""
+                if "error" in cls:
+                    break
+                if page.locator("#action-notice-dismiss").is_visible():
+                    page.locator("#action-notice-dismiss").click()
             assert "error" in (page.locator("#action-notice-bar").get_attribute("class") or "")
 
             # 4) Finishing ai-filter refreshes AI quota

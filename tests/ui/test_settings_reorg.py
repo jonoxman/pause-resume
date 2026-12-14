@@ -223,12 +223,16 @@ def test_settings_reorg_static_structure_and_zero_cdns(tmp_path: Path) -> None:
     resp = client.get("/static/settings_tab.js")
     assert resp.status_code == 200
     js = resp.text.replace("\r\n", "\n")
+    sec_resp = client.get("/static/settings_sections.js")
+    assert sec_resp.status_code == 200
+    sec_js = sec_resp.text.replace("\r\n", "\n")
 
     # Zero external CDNs or about:blank
-    assert "https://" not in js
-    assert "http://" not in js
-    assert "//cdn" not in js
-    assert "about:blank" not in js
+    for blob in (js, sec_js):
+        assert "https://" not in blob
+        assert "http://" not in blob
+        assert "//cdn" not in blob
+        assert "about:blank" not in blob
 
     # ai-prompts subtab preserves id and uses "AI Settings" label
     subtabs_block = js[js.index("const SUBTABS = [") : js.index("];", js.index("const SUBTABS = [")) + 2]
@@ -244,7 +248,7 @@ def test_settings_reorg_static_structure_and_zero_cdns(tmp_path: Path) -> None:
     assert "settings-banner" not in save_fn
 
     # Pipeline subtab sections in exact Quick Actions order
-    pipe_fn = _extract_js_block(js, "function renderAiPipeline(container, s)")
+    pipe_fn = _extract_js_block(sec_js, "function renderAiPipeline(container, s)")
     section_titles = ["Find Jobs", "Pre-Filter", "Filter (AI)", "Tailor", "Apply", "Maintenance"]
     positions = [pipe_fn.find(f'"{title}"') for title in section_titles]
     assert all(p != -1 for p in positions)

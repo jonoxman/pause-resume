@@ -66,7 +66,8 @@ def test_settings_pipeline_subtab_and_distinct_sections(tmp_path: Path) -> None:
     assert '{ id: "ai-pipeline", label: "Pipeline" }' in subtabs_src
     assert "AI & Pipeline" not in subtabs_src
 
-    body = _extract_js_block(js, "function renderAiPipeline(container, s)")
+    sec_js = client.get("/static/settings_sections.js").text.replace("\r\n", "\n")
+    body = _extract_js_block(sec_js, "function renderAiPipeline(container, s)")
     find_idx = body.find('createFieldGroup(\n      "Find Jobs"')
     pre_idx = body.find('createFieldGroup(\n      "Pre-Filter"')
     ai_idx = body.find('createFieldGroup(\n      "Filter (AI)"')
@@ -100,7 +101,8 @@ def test_settings_pipeline_subtab_and_distinct_sections(tmp_path: Path) -> None:
     ):
         assert key in tailor_section, f"Missing {key} in Tailor section"
 
-    ai_cfg_body = _extract_js_block(js, "function renderAiSettingsConfig(container, s)")
+    prompts_js = client.get("/static/settings_prompts.js").text.replace("\r\n", "\n")
+    ai_cfg_body = _extract_js_block(prompts_js, "function renderAiSettingsConfig(container, s)")
     for key in (
         "llm.fit_model",
         "llm.tailor_model",
@@ -172,11 +174,12 @@ def test_jobs_status_dropdowns_and_analytics_funnel_support_ai_filter_passed(
         assert m is not None, f"Missing #{select_id}"
         assert '<option value="AI_FILTER_PASSED">AI_FILTER_PASSED</option>' in m.group(1)
 
-    app_js = client.get("/static/app.js").text
-    badge_fn = _extract_js_block(app_js, "function statusBadgeClass(status)")
+    shell_js = client.get("/static/shell.js").text
+    badge_fn = _extract_js_block(shell_js, "function statusBadgeClass(status)")
     assert '"AI_FILTER_PASSED"' in badge_fn
 
-    funnel_fn = _extract_js_block(app_js, "function renderFunnelSvg(stages)")
+    analytics_js = client.get("/static/analytics_tab.js").text
+    funnel_fn = _extract_js_block(analytics_js, "function renderFunnelSvg(stages)")
     assert "PREFILTER_PASSED:" in funnel_fn
     assert "AI_FILTER_PASSED:" in funnel_fn
     assert '"Prefilter Passed"' in funnel_fn

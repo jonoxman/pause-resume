@@ -545,6 +545,7 @@ def test_operations_ui_two_pane_monitor_clear_spinner_and_no_cdns(tmp_path: Path
     html = client.get("/").text
     js = client.get("/static/operations_tab.js").text
     css = client.get("/static/operations.css").text
+    shared_css = client.get("/static/styles.css").text
 
     assert 'class="ops-task-body ops-task-split"' in html
     assert 'class="ops-log-sidebar"' in html
@@ -561,10 +562,10 @@ def test_operations_ui_two_pane_monitor_clear_spinner_and_no_cdns(tmp_path: Path
     assert ".ops-task-split" in css
     assert ".ops-log-sidebar" in css
     assert ".ops-log-item.active" in css
-    assert ".btn-spinner" in css
-    assert "@keyframes ops-btn-spin" in css
+    assert ".btn-spinner" in shared_css
+    assert "@keyframes btn-spin" in shared_css
 
-    for asset in (html, js, css):
+    for asset in (html, js, css, shared_css):
         lowered = asset.lower()
         assert "cdn." not in lowered
         assert "https://unpkg.com" not in lowered

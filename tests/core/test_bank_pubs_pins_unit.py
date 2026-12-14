@@ -47,7 +47,12 @@ def _seed_dashboard_fixture(tmp_path: Path) -> dict[str, Any]:
 
     profile_path = tmp_path / "profile.yaml"
     profile_path.write_text(
-        yaml.safe_dump(copy.deepcopy(config_loader.load_raw_profile()), sort_keys=False),
+        yaml.safe_dump(
+            copy.deepcopy(
+                config_loader.load_raw_profile(config_loader.TEMPLATES_DIR / "config" / "profile.example.yaml")
+            ),
+            sort_keys=False,
+        ),
         encoding="utf-8",
     )
 
