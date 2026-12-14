@@ -58,7 +58,7 @@
     const data = await apiFetch("/api/analytics");
     analyticsState.analytics = data;
     renderAnalytics(data);
-    await Promise.allSettled([loadPipelineRuns(), loadDigestPickerAndLatest()]);
+    await loadDigestPickerAndLatest();
   }
 
   function renderAnalytics(data) {
@@ -102,14 +102,11 @@
       OFFER: "#0b6a0b",
     };
 
-    const stageLabels = {
-      DISCOVERED: "Discovered",
-      PREFILTER_PASSED: "Prefilter Passed",
-      AI_FILTER_PASSED: "AI Filter Passed",
-      TAILORED: "Tailored",
-      SUBMITTED: "Submitted",
-      INTERVIEWING: "Interviewing",
-      OFFER: "Offer",
+    const formatStageLabel = (stage) => {
+      if (typeof C.formatStatusLabel === "function") {
+        return C.formatStatusLabel(stage) || stage;
+      }
+      return stage;
     };
 
     const svg = document.createElementNS(ns, "svg");
@@ -130,7 +127,7 @@
       label.setAttribute("font-size", "12");
       label.setAttribute("font-weight", "600");
       label.setAttribute("fill", "var(--text)");
-      label.textContent = stageLabels[st.stage] || st.stage;
+      label.textContent = formatStageLabel(st.stage);
       svg.appendChild(label);
 
       const track = document.createElementNS(ns, "rect");
@@ -247,15 +244,21 @@
   }
 
   async function loadPipelineRuns() {
+    const tbody = el("pipeline-runs-tbody");
+    if (!tbody) return;
     const data = await apiFetch("/api/ops/runs?limit=20");
     analyticsState.pipelineRuns = data.items || [];
-    el("pipeline-runs-count-label").textContent = `${data.total ?? analyticsState.pipelineRuns.length} runs`;
+    const countLabel = el("pipeline-runs-count-label");
+    if (countLabel) {
+      countLabel.textContent = `${data.total ?? analyticsState.pipelineRuns.length} runs`;
+    }
     renderPipelineRunsTable();
   }
 
   function renderPipelineRunsTable() {
     const { formatTimestamp } = getShell();
     const tbody = el("pipeline-runs-tbody");
+    if (!tbody) return;
     tbody.innerHTML = "";
     if (!analyticsState.pipelineRuns.length) {
       const tr = document.createElement("tr");
@@ -390,13 +393,27 @@
     }
   }
 
+  function detachRawRunTablesFromAnalytics() {
+    const pipelineRunsCard = el("pipeline-runs-card");
+    if (pipelineRunsCard && pipelineRunsCard.closest("#tab-analytics")) {
+      pipelineRunsCard.remove();
+    }
+  }
+
   function bindAnalyticsEvents() {
+    detachRawRunTablesFromAnalytics();
     const digestSelect = el("digest-date-select");
     if (digestSelect) {
       digestSelect.addEventListener("change", () => {
         loadDigestByFilename(digestSelect.value).catch((e) => showToast(e.message, "error"));
       });
     }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", detachRawRunTablesFromAnalytics);
+  } else {
+    detachRawRunTablesFromAnalytics();
   }
 
   window.PauseResumeAnalytics = {

@@ -190,6 +190,90 @@ def create_ops_admin_router(ctx: DashboardContext) -> APIRouter:
             "deleted_count": int(result.get("deleted_count", 0)),
         }
 
+    @router.post("/api/ops/reset/job-history")
+    def reset_job_history_endpoint(
+        body: Optional[DestructiveResetRequest] = Body(default=None),
+    ) -> dict[str, Any]:
+        """Clears scraped jobs, pipeline/discovery runs, and logs while preserving user_data/ and answer_pool."""
+        if body is None or body.confirm is not True:
+            raise HTTPException(
+                status_code=400,
+                detail="Confirmation required: pass {'confirm': true}.",
+            )
+        import shutil
+
+        root_res = ctx.project_root.resolve()
+        settings_arg = ctx.resolved_settings_cfg if ctx.settings_path is not None else None
+        apply_arg = ctx.resolved_apply_cfg if ctx.apply_config_path is not None else None
+        include_browser = bool(body.include_browser_profile) if body else False
+
+        targets = reset_data.collect_reset_targets(
+            root_res,
+            db_path=ctx.db_path,
+            include_browser_profile=include_browser,
+            settings_path=settings_arg,
+            operations_path=ctx.operations_path,
+            apply_config_path=apply_arg,
+        )
+        try:
+            reset_data._assert_no_active_pipeline(targets["lock_candidates"], dry_run=False)
+        except ops_utils.PipelineAlreadyRunningError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        resolved_db = reset_data._resolve_safe_db_path(root_res, ctx.db_path).resolve()
+        db_keep_paths = {
+            resolved_db,
+            Path(f"{resolved_db}-wal"),
+            Path(f"{resolved_db}-shm"),
+            Path(f"{resolved_db}-journal"),
+        }
+
+        removed_dirs: list[str] = []
+        removed_files: list[str] = []
+        errors: list[str] = []
+
+        for f_path in targets["files"]:
+            try:
+                if f_path.resolve() in db_keep_paths:
+                    continue
+                f_path.unlink(missing_ok=True)
+                removed_files.append(str(f_path))
+            except OSError as exc:
+                errors.append(f"{f_path}: {exc}")
+
+        for d_path in targets["dirs"]:
+            try:
+                shutil.rmtree(d_path)
+                removed_dirs.append(str(d_path))
+            except OSError as exc:
+                errors.append(f"{d_path}: {exc}")
+
+        deleted_rows = 0
+        if resolved_db.is_file():
+            def _clear_history_tx(conn: sqlite3.Connection) -> int:
+                rows = conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' "
+                    "AND name NOT LIKE 'sqlite_%' AND name != 'answer_pool'"
+                ).fetchall()
+                total = 0
+                for row in rows:
+                    tbl = str(row[0])
+                    cnt = int(conn.execute(f'SELECT COUNT(*) FROM "{tbl}"').fetchone()[0])
+                    conn.execute(f'DELETE FROM "{tbl}"')
+                    total += cnt
+                return total
+
+            deleted_rows = int(db._run_write_transaction(resolved_db, _clear_history_tx))
+
+        return {
+            "reset": "job_history",
+            "removed_dirs": removed_dirs,
+            "removed_files": removed_files,
+            "deleted_rows": deleted_rows,
+            "preserved": ["user_data", "answer_pool"],
+            "errors": errors,
+        }
+
     @router.patch("/api/ops/quick-settings")
     def quick_settings_endpoint(
         body: QuickSettingsRequest,

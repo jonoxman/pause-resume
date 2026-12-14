@@ -23,6 +23,14 @@
 }
 
 /* Operations Tab */
+#tab-operations .ops-top-grid {
+  grid-template-columns: 1fr;
+}
+
+#ops-run-logs-card {
+  margin-bottom: 16px;
+}
+
 .ops-mode-bar {
   margin-bottom: 16px;
 }
