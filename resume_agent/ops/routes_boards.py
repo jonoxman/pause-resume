@@ -5,15 +5,86 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from fastapi import APIRouter, Body, HTTPException
+from pydantic import BaseModel
 import yaml
 
 from resume_agent.core import config_loader, db, resume_bank
+from resume_agent.discovery import ats_classifier
 from resume_agent.ops.dashboard_context import DashboardContext
 from resume_agent.ops.dashboard_schemas import (
     BoardCreateRequest,
     BoardToggleRequest,
     BoardUnblockRequest,
 )
+
+
+class BoardFromUrlRequest(BaseModel):
+    url: str
+    company: Optional[str] = None
+    enabled: bool = True
+    pinned: bool = True
+
+
+def _derive_company_from_slug(ats_type: str, slug: str) -> str:
+    if ats_type == "workday" and "|" in slug:
+        tenant = slug.split("|", 1)[0]
+        return tenant.replace("-", " ").replace("_", " ").strip().title() or slug
+    return slug.replace("-", " ").replace("_", " ").strip().title() or slug
+
+
+def _save_board_to_sources_and_db(
+    ctx: DashboardContext,
+    *,
+    company: str,
+    ats_norm: str,
+    slug_raw: str,
+    region_norm: str,
+    enabled: bool,
+    pinned: bool,
+) -> dict[str, Any]:
+    sources_data = ctx.load_sources_or_default()
+    new_entry = {
+        "company": company,
+        "ats": ats_norm,
+        "slug": slug_raw,
+        "region": region_norm,
+        "enabled": bool(enabled),
+        "pinned": bool(pinned),
+    }
+
+    boards_list = list(sources_data.get("ats_boards") or [])
+    replaced = False
+    for idx, entry in enumerate(boards_list):
+        e_ats = str(entry.get("ats") or "").strip().lower()
+        e_slug = str(entry.get("slug") or "").strip().lower()
+        e_reg = str(entry.get("region") or "global").strip().lower()
+        if e_ats == ats_norm and e_slug == slug_raw.lower() and e_reg == region_norm:
+            boards_list[idx] = new_entry
+            replaced = True
+            break
+    if not replaced:
+        boards_list.append(new_entry)
+    sources_data["ats_boards"] = boards_list
+
+    try:
+        validated = config_loader.validate_sources_data(
+            sources_data,
+            str(ctx.resolved_sources_cfg),
+        )
+    except config_loader.ConfigValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    ctx.resolved_sources_cfg.parent.mkdir(parents=True, exist_ok=True)
+    resume_bank._atomic_write_text(
+        ctx.resolved_sources_cfg,
+        yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+    )
+    db.sync_manual_boards(validated.get("ats_boards") or [], db_path=ctx.db_path)
+    norm_slug = db._normalize_board_slug(slug_raw, ats_type=ats_norm)
+    created = db.get_board_by_key(ats_norm, norm_slug, region_norm, db_path=ctx.db_path)
+    if created is None:
+        raise HTTPException(status_code=500, detail="Board created in YAML but missing from DB.")
+    return created
 
 
 def create_boards_router(ctx: DashboardContext) -> APIRouter:
@@ -29,53 +100,55 @@ def create_boards_router(ctx: DashboardContext) -> APIRouter:
 
     @router.post("/api/boards")
     def create_board_endpoint(body: BoardCreateRequest) -> dict[str, Any]:
-        sources_data = ctx.load_sources_or_default()
         ats_norm = (body.ats or "").strip().lower()
         slug_raw = (body.slug or "").strip()
         region_norm = (body.region or "global").strip().lower() or "global"
         company_clean = (body.company or "").strip() or slug_raw
-        new_entry = {
-            "company": company_clean,
-            "ats": ats_norm,
-            "slug": slug_raw,
-            "region": region_norm,
-            "enabled": bool(body.enabled),
-            "pinned": bool(body.pinned),
-        }
-
-        boards_list = list(sources_data.get("ats_boards") or [])
-        replaced = False
-        for idx, entry in enumerate(boards_list):
-            e_ats = str(entry.get("ats") or "").strip().lower()
-            e_slug = str(entry.get("slug") or "").strip().lower()
-            e_reg = str(entry.get("region") or "global").strip().lower()
-            if e_ats == ats_norm and e_slug == slug_raw.lower() and e_reg == region_norm:
-                boards_list[idx] = new_entry
-                replaced = True
-                break
-        if not replaced:
-            boards_list.append(new_entry)
-        sources_data["ats_boards"] = boards_list
-
-        try:
-            validated = config_loader.validate_sources_data(
-                sources_data,
-                str(ctx.resolved_sources_cfg),
-            )
-        except config_loader.ConfigValidationError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-        ctx.resolved_sources_cfg.parent.mkdir(parents=True, exist_ok=True)
-        resume_bank._atomic_write_text(
-            ctx.resolved_sources_cfg,
-            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        return _save_board_to_sources_and_db(
+            ctx,
+            company=company_clean,
+            ats_norm=ats_norm,
+            slug_raw=slug_raw,
+            region_norm=region_norm,
+            enabled=bool(body.enabled),
+            pinned=bool(body.pinned),
         )
-        db.sync_manual_boards(validated.get("ats_boards") or [], db_path=ctx.db_path)
-        norm_slug = db._normalize_board_slug(slug_raw, ats_type=ats_norm)
-        created = db.get_board_by_key(ats_norm, norm_slug, region_norm, db_path=ctx.db_path)
-        if created is None:
-            raise HTTPException(status_code=500, detail="Board created in YAML but missing from DB.")
-        return created
+
+    @router.post("/api/boards/from-url")
+    def create_board_from_url_endpoint(body: BoardFromUrlRequest) -> dict[str, Any]:
+        raw_url = (body.url or "").strip()
+        if not raw_url:
+            raise HTTPException(
+                status_code=422,
+                detail="Please paste a company careers page URL.",
+            )
+        candidate_url = raw_url if "://" in raw_url else f"https://{raw_url}"
+        extracted = ats_classifier.extract_ats_board(candidate_url)
+        if extracted is None:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "That URL doesn't look like a supported careers board. "
+                    "Try a Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Workable, "
+                    "Recruitee, Rippling, Pinpoint, Breezy, Personio, or Teamtailor URL."
+                ),
+            )
+
+        ats_norm = extracted["ats_type"].strip().lower()
+        slug_raw = extracted["slug"].strip()
+        region_norm = (extracted.get("region") or "global").strip().lower() or "global"
+        company_clean = (body.company or "").strip() or _derive_company_from_slug(
+            ats_norm, slug_raw
+        )
+        return _save_board_to_sources_and_db(
+            ctx,
+            company=company_clean,
+            ats_norm=ats_norm,
+            slug_raw=slug_raw,
+            region_norm=region_norm,
+            enabled=bool(body.enabled),
+            pinned=bool(body.pinned),
+        )
 
     @router.post("/api/boards/unblock")
     def unblock_board_endpoint(body: BoardUnblockRequest) -> dict[str, Any]:

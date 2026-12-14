@@ -138,77 +138,61 @@
     const tr = document.createElement("tr");
     tr.className = "boards-inline-add-row";
     tr.innerHTML = `
-      <td class="muted">New</td>
-      <td><input type="text" id="add-board-company" class="input input-sm" placeholder="Acme Corp" aria-label="Company" /></td>
-      <td>
-        <select id="add-board-ats" class="input input-sm" aria-label="ATS">
-          ${ATS_PLATFORMS.map((a) => `<option value="${a}">${a}</option>`).join("")}
-        </select>
+      <td colspan="11">
+        <div class="boards-url-add-bar">
+          <input
+            type="url"
+            id="add-board-url"
+            class="input input-sm boards-url-input"
+            placeholder="Paste a company careers page URL (e.g. boards.greenhouse.io/stripe)..."
+            aria-label="Company careers page URL"
+          />
+          <button type="button" id="add-board-submit-btn" class="btn btn-primary btn-sm">Add Board</button>
+        </div>
+        <div id="add-board-error" class="boards-url-add-error" role="alert" hidden></div>
       </td>
-      <td><input type="text" id="add-board-slug" class="input input-sm" placeholder="acme" aria-label="Slug" /></td>
-      <td>
-        <select id="add-board-region" class="input input-sm" aria-label="Region">
-          <option value="global">global</option>
-          <option value="eu">eu</option>
-        </select>
-      </td>
-      <td class="muted">manual</td>
-      <td>
-        <select id="add-board-pinned" class="input input-sm" aria-label="Pinned">
-          <option value="true" selected>Yes</option>
-          <option value="false">No</option>
-        </select>
-      </td>
-      <td class="muted">-</td>
-      <td class="muted">-</td>
-      <td>
-        <select id="add-board-enabled" class="input input-sm" aria-label="Status">
-          <option value="true" selected>Enabled</option>
-          <option value="false">Disabled</option>
-        </select>
-      </td>
-      <td><button type="button" id="add-board-submit-btn" class="btn btn-primary btn-sm">Add</button></td>
     `;
     addTbody.appendChild(tr);
 
+    function setAddBoardError(msg) {
+      const errEl = el("add-board-error");
+      if (!errEl) return;
+      if (msg) {
+        errEl.textContent = msg;
+        errEl.hidden = false;
+      } else {
+        errEl.textContent = "";
+        errEl.hidden = true;
+      }
+    }
+
     async function submitInlineBoard() {
-      const companyEl = el("add-board-company");
-      const atsEl = el("add-board-ats");
-      const slugEl = el("add-board-slug");
-      const regionEl = el("add-board-region");
-      const pinnedEl = el("add-board-pinned");
-      const enabledEl = el("add-board-enabled");
-      const company = companyEl ? companyEl.value.trim() : "";
-      const slug = slugEl ? slugEl.value.trim() : "";
-      if (!company || !slug) {
-        showToast("Company and Slug are required.", "error");
+      const urlEl = el("add-board-url");
+      const url = urlEl ? urlEl.value.trim() : "";
+      if (!url) {
+        const msg = "Please paste a company careers page URL.";
+        setAddBoardError(msg);
+        showToast(msg, "error");
         return;
       }
+      setAddBoardError("");
       const btn = el("add-board-submit-btn");
       await withBtnSpinner(btn, async () => {
         try {
-          await apiFetch("/api/boards", {
+          const created = await apiFetch("/api/boards/from-url", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              company,
-              ats: atsEl ? atsEl.value : ATS_PLATFORMS[0],
-              slug,
-              region: regionEl ? regionEl.value : "global",
-              pinned: pinnedEl ? pinnedEl.value === "true" : true,
-              enabled: enabledEl ? enabledEl.value === "true" : true,
-            }),
+            body: JSON.stringify({ url }),
           });
-          if (companyEl) companyEl.value = "";
-          if (atsEl) atsEl.value = ATS_PLATFORMS[0];
-          if (slugEl) slugEl.value = "";
-          if (regionEl) regionEl.value = "global";
-          if (pinnedEl) pinnedEl.value = "true";
-          if (enabledEl) enabledEl.value = "true";
-          showToast("Board added.", "success");
+          if (urlEl) urlEl.value = "";
+          const label = created?.company || created?.slug || "Board";
+          const ats = created?.ats_type ? ` (${created.ats_type})` : "";
+          showToast(`Added ${label}${ats}.`, "success");
           await refreshAll();
         } catch (err) {
-          showToast(err.message || "Failed to add board", "error");
+          const msg = err.message || "Failed to add board from URL.";
+          setAddBoardError(msg);
+          showToast(msg, "error");
         }
       }, "Adding...");
     }
@@ -217,16 +201,16 @@
     if (submitBtn) {
       submitBtn.addEventListener("click", submitInlineBoard);
     }
-    [el("add-board-company"), el("add-board-slug")].forEach((inp) => {
-      if (inp) {
-        inp.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            submitInlineBoard();
-          }
-        });
-      }
-    });
+    const urlInput = el("add-board-url");
+    if (urlInput) {
+      urlInput.addEventListener("input", () => setAddBoardError(""));
+      urlInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          submitInlineBoard();
+        }
+      });
+    }
   }
 
   function renderBlockedBoardsSection() {
@@ -672,6 +656,9 @@
       extra.appendChild(panel);
     }
 
+    const prevAdvDetails = panel.querySelector("#feeds-advanced-sources");
+    const wasAdvancedOpen = Boolean(prevAdvDetails && prevAdvDetails.open);
+
     const src = cachedSources || {};
     const pf = src.public_feeds || {};
     const himalayas = pf.himalayas || {};
@@ -765,7 +752,12 @@
 
     panel.innerHTML = `
       ${cardHtml("Public Feeds", "Configure free public remote job feeds.", publicFeedsBody)}
-      ${cardHtml("API Aggregators", "Env-var names only; raw API keys are never stored.", apiAggBody)}
+      <details class="sources-advanced-details" id="feeds-advanced-sources"${wasAdvancedOpen ? " open" : ""}>
+        <summary class="sources-advanced-summary">Advanced Sources</summary>
+        <div class="sources-advanced-body">
+          ${cardHtml("API Aggregators", "Env-var names only; raw API keys are never stored.", apiAggBody)}
+        </div>
+      </details>
       ${saveBarHtml("save-feeds-btn")}
     `;
 
@@ -877,13 +869,21 @@
       jobspy_searches: {
         ...js,
         enabled: el("js-enabled").checked,
-        delay_between_queries_sec: Number(el("js-delay").value || 5),
-        proxies: splitCsv(el("js-proxies").value),
-        linkedin_delay_sec: Number(el("js-li-delay").value || 5),
-        linkedin_jitter_sec: Number(el("js-li-jitter").value || 2),
-        linkedin_circuit_breaker: el("js-li-cb").checked,
-        linkedin_search_fallback: el("js-li-fb").checked,
-        linkedin_fallback_backends: splitCsv(el("js-li-backends").value),
+        delay_between_queries_sec: js.delay_between_queries_sec ?? 5,
+        proxies: Array.isArray(js.proxies) ? js.proxies : [],
+        linkedin_delay_sec: js.linkedin_delay_sec ?? 5,
+        linkedin_jitter_sec: js.linkedin_jitter_sec ?? 2,
+        linkedin_circuit_breaker:
+          js.linkedin_circuit_breaker !== undefined
+            ? Boolean(js.linkedin_circuit_breaker)
+            : true,
+        linkedin_search_fallback:
+          js.linkedin_search_fallback !== undefined
+            ? Boolean(js.linkedin_search_fallback)
+            : true,
+        linkedin_fallback_backends: Array.isArray(js.linkedin_fallback_backends)
+          ? js.linkedin_fallback_backends
+          : [],
         queries: updatedQueries,
       },
     });
@@ -903,16 +903,9 @@
     const jobspyBody = `
       <div class="setting-stack">
         ${settingRowHtml("Enabled", `<label class="checkbox-label"><input type="checkbox" id="js-enabled" ${js.enabled ? "checked" : ""} /> Enable JobSpy searches</label>`)}
-        ${settingRowHtml("Delay Between Queries (sec)", `<input type="number" step="0.5" min="0" id="js-delay" class="input input-sm" value="${escapeHtml(js.delay_between_queries_sec ?? 5)}" />`)}
-        ${settingRowHtml("Proxies (comma-sep)", `<input type="text" id="js-proxies" class="input input-sm" value="${escapeHtml((js.proxies || []).join(", "))}" />`)}
-        ${settingRowHtml("LinkedIn Delay (sec)", `<input type="number" step="0.5" min="0" id="js-li-delay" class="input input-sm" value="${escapeHtml(js.linkedin_delay_sec ?? 5)}" />`)}
-        ${settingRowHtml("LinkedIn Jitter (sec)", `<input type="number" step="0.5" min="0" id="js-li-jitter" class="input input-sm" value="${escapeHtml(js.linkedin_jitter_sec ?? 2)}" />`)}
-        ${settingRowHtml("LinkedIn Circuit Breaker", `<label class="checkbox-label"><input type="checkbox" id="js-li-cb" ${js.linkedin_circuit_breaker ? "checked" : ""} /> Pause LinkedIn on repeated blocks</label>`)}
-        ${settingRowHtml("LinkedIn Search Fallback", `<label class="checkbox-label"><input type="checkbox" id="js-li-fb" ${js.linkedin_search_fallback ? "checked" : ""} /> Fall back to web search when blocked</label>`)}
-        ${settingRowHtml("Fallback Backends (comma-sep)", `<input type="text" id="js-li-backends" class="input input-sm" value="${escapeHtml((js.linkedin_fallback_backends || []).join(", "))}" />`)}
       </div>
       <div class="sources-queries-section">
-        <h4>Queries</h4>
+        <h4>Search Queries</h4>
         <div id="js-queries-list">
           ${queries.map((q, i) => renderJobSpyQueryCard(q, i)).join("")}
         </div>
@@ -921,7 +914,7 @@
     `;
 
     panel.innerHTML = `
-      ${cardHtml("JobSpy Searches", "Configure JobSpy scraping queries and rate limits.", jobspyBody)}
+      ${cardHtml("Job Site Search", "Configure job board search keywords, locations, and posting age.", jobspyBody)}
       ${saveBarHtml("save-jobspy-btn")}
     `;
 
@@ -979,34 +972,20 @@
 
     const harvestingBody = `
       <div class="setting-stack">
-        ${settingRowHtml("Enabled", `<label class="checkbox-label"><input type="checkbox" id="bh-enabled" ${bh.enabled ? "checked" : ""} /> Enable board harvesting</label>`)}
-        ${settingRowHtml("Harvest from DB", `<label class="checkbox-label"><input type="checkbox" id="bh-from-db" ${bh.harvest_from_db ? "checked" : ""} /> Extract ATS boards from stored jobs</label>`)}
-        ${settingRowHtml("Harvest from Search", `<label class="checkbox-label"><input type="checkbox" id="bh-from-search" ${bh.harvest_from_search ? "checked" : ""} /> Discover boards via web search</label>`)}
-        ${settingRowHtml("Require Prefilter Match on Search", `<label class="checkbox-label"><input type="checkbox" id="bh-prefilter" ${bh.require_prefilter_match_on_search ? "checked" : ""} /> Only add boards matching prefilter</label>`)}
-        ${settingRowHtml("Search Delay (sec)", `<input type="number" step="0.5" min="0" id="bh-delay" class="input input-sm" value="${escapeHtml(bh.search_delay_sec ?? 2)}" />`)}
-        ${settingRowHtml("Max Results / Query", `<input type="number" min="1" id="bh-max-res" class="input input-sm" value="${escapeHtml(bh.max_results_per_query ?? 20)}" />`)}
-        ${settingRowHtml("Max New Boards / Run", `<input type="number" min="1" id="bh-max-new" class="input input-sm" value="${escapeHtml(bh.max_new_boards_per_run ?? 25)}" />`)}
-        ${settingRowHtml("Search Backends (comma-sep)", `<input type="text" id="bh-backends" class="input input-sm" value="${escapeHtml((bh.search_backends || []).join(", "))}" />`)}
-        ${settingRowHtml("Search Queries (newline-sep)", `<textarea id="bh-queries" class="input" rows="3">${escapeHtml((bh.search_queries || []).join("\n"))}</textarea>`)}
+        ${settingRowHtml("Enabled", `<label class="checkbox-label"><input type="checkbox" id="bh-enabled" ${bh.enabled ? "checked" : ""} /> Enable board discovery</label>`)}
+        ${settingRowHtml("Search Keywords (one per line)", `<textarea id="bh-queries" class="input" rows="3">${escapeHtml((bh.search_queries || []).join("\n"))}</textarea>`)}
       </div>
     `;
 
     const generalBody = `
       <div class="setting-stack">
-        ${settingRowHtml("Request Timeout (sec)", `<input type="number" min="1" id="st-timeout" class="input input-sm" value="${escapeHtml(st.request_timeout_sec ?? 20)}" />`)}
-        ${settingRowHtml("ATS Delay (sec)", `<input type="number" step="0.1" min="0" id="st-ats-delay" class="input input-sm" value="${escapeHtml(st.ats_delay_sec ?? 0.5)}" />`)}
-        ${settingRowHtml("ATS Max Workers", `<input type="number" min="1" id="st-ats-workers" class="input input-sm" value="${escapeHtml(st.ats_max_workers ?? 4)}" />`)}
-        ${settingRowHtml("Workday Max Jobs", `<input type="number" min="1" id="st-wd-max" class="input input-sm" value="${escapeHtml(st.workday_max_jobs ?? 200)}" />`)}
-        ${settingRowHtml("Prune Max Consecutive Errors", `<input type="number" min="1" id="st-prune-err" class="input input-sm" value="${escapeHtml(st.prune_max_consecutive_errors ?? 5)}" />`)}
-        ${settingRowHtml("Prune Stale Days", `<input type="number" min="1" id="st-prune-days" class="input input-sm" value="${escapeHtml(st.prune_stale_days ?? 30)}" />`)}
-        ${settingRowHtml("Resolve Aggregator Redirects", `<label class="checkbox-label"><input type="checkbox" id="st-resolve-redir" ${st.resolve_aggregator_redirects ? "checked" : ""} /> Follow aggregator apply URLs</label>`)}
         ${settingRowHtml("Max Job Age (days)", `<input type="number" min="1" id="st-max-age" class="input input-sm" value="${escapeHtml(st.max_job_age_days ?? 30)}" />`)}
       </div>
     `;
 
     panel.innerHTML = `
-      ${cardHtml("Board Harvesting", "Automatic discovery of new ATS boards.", harvestingBody)}
-      ${cardHtml("General Source Settings", "Timeouts, concurrency, and pruning thresholds.", generalBody)}
+      ${cardHtml("Board Discovery", "Discover new company boards from your search keywords.", harvestingBody)}
+      ${cardHtml("Posting Age", "Set the maximum age of job postings to keep.", generalBody)}
       ${saveBarHtml("save-discovery-btn")}
     `;
 
@@ -1018,24 +997,30 @@
           board_harvesting: {
             ...bh,
             enabled: el("bh-enabled").checked,
-            harvest_from_db: el("bh-from-db").checked,
-            harvest_from_search: el("bh-from-search").checked,
-            require_prefilter_match_on_search: el("bh-prefilter").checked,
-            search_delay_sec: Number(el("bh-delay").value || 2),
-            max_results_per_query: Number(el("bh-max-res").value || 20),
-            max_new_boards_per_run: Number(el("bh-max-new").value || 25),
-            search_backends: splitCsv(el("bh-backends").value),
+            harvest_from_db: bh.harvest_from_db !== undefined ? Boolean(bh.harvest_from_db) : true,
+            harvest_from_search: bh.harvest_from_search !== undefined ? Boolean(bh.harvest_from_search) : true,
+            require_prefilter_match_on_search:
+              bh.require_prefilter_match_on_search !== undefined
+                ? Boolean(bh.require_prefilter_match_on_search)
+                : true,
+            search_delay_sec: bh.search_delay_sec ?? 2,
+            max_results_per_query: bh.max_results_per_query ?? 20,
+            max_new_boards_per_run: bh.max_new_boards_per_run ?? 25,
+            search_backends: Array.isArray(bh.search_backends) ? bh.search_backends : [],
             search_queries: el("bh-queries").value.split("\n").map((s) => s.trim()).filter(Boolean),
           },
           settings: {
             ...st,
-            request_timeout_sec: Number(el("st-timeout").value || 20),
-            ats_delay_sec: Number(el("st-ats-delay").value || 0.5),
-            ats_max_workers: Number(el("st-ats-workers").value || 4),
-            workday_max_jobs: Number(el("st-wd-max").value || 200),
-            prune_max_consecutive_errors: Number(el("st-prune-err").value || 5),
-            prune_stale_days: Number(el("st-prune-days").value || 30),
-            resolve_aggregator_redirects: el("st-resolve-redir").checked,
+            request_timeout_sec: st.request_timeout_sec ?? 20,
+            ats_delay_sec: st.ats_delay_sec ?? 0.5,
+            ats_max_workers: st.ats_max_workers ?? 4,
+            workday_max_jobs: st.workday_max_jobs ?? 200,
+            prune_max_consecutive_errors: st.prune_max_consecutive_errors ?? 5,
+            prune_stale_days: st.prune_stale_days ?? 30,
+            resolve_aggregator_redirects:
+              st.resolve_aggregator_redirects !== undefined
+                ? Boolean(st.resolve_aggregator_redirects)
+                : true,
             max_job_age_days: Number(el("st-max-age").value || 30),
           },
         });

@@ -10,117 +10,14 @@
     return window.PauseResume || {};
   }
 
-  function countNonEmptyLinks(text) {
-    return String(text || "")
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith("#")).length;
-  }
-
-  function updateManualLinksCount(explicitCount) {
-    const countEl = el("manual-jobs-count");
-    const ta = el("manual-jobs-textarea");
-    if (!countEl) return;
-    const count =
-      typeof explicitCount === "number" && Number.isFinite(explicitCount)
-        ? explicitCount
-        : countNonEmptyLinks(ta ? ta.value : "");
-    countEl.textContent = `${count} ${count === 1 ? "link" : "links"}`;
-  }
-
-  async function loadManualJobs() {
-    const ta = el("manual-jobs-textarea");
-    if (!ta) return;
-    const res = await apiFetch("/api/sources/manual-jobs");
-    ta.value = res?.content || "";
-    updateManualLinksCount(
-      typeof res?.line_count === "number" ? res.line_count : undefined
-    );
-  }
-
-  function bindManualJobsEditor() {
-    const ta = el("manual-jobs-textarea");
-    const saveBtn = el("manual-jobs-save-btn");
-    const clearBtn = el("manual-jobs-clear-btn");
-    const importBtn = el("manual-jobs-import-btn");
-    const statusEl = el("manual-jobs-status");
-
-    if (ta) {
-      ta.addEventListener("input", () => {
-        updateManualLinksCount();
-      });
+  function removeManualJobLinksSection() {
+    const card = el("sources-manual-jobs-card");
+    if (card) {
+      card.remove();
     }
-
-    if (saveBtn) {
-      saveBtn.addEventListener("click", async () => {
-        const content = ta ? ta.value : "";
-        await withBtnSpinner(saveBtn, async () => {
-          try {
-            const res = await apiFetch("/api/sources/manual-jobs", {
-              method: "PUT",
-              body: JSON.stringify({ content }),
-            });
-            const count =
-              typeof res?.line_count === "number"
-                ? res.line_count
-                : countNonEmptyLinks(content);
-            updateManualLinksCount(count);
-            if (statusEl) {
-              statusEl.textContent = `Saved ${count} ${count === 1 ? "link" : "links"} to jobs.txt.`;
-            }
-            showToast("Manual job links saved.", "success");
-          } catch (err) {
-            if (statusEl) {
-              statusEl.textContent = `Save failed: ${err.message}`;
-            }
-            showToast(`Failed to save links: ${err.message}`, "error");
-          }
-        }, "Saving...");
-      });
-    }
-
-    if (clearBtn) {
-      clearBtn.addEventListener("click", () => {
-        if (ta) {
-          ta.value = "";
-          ta.focus();
-        }
-        updateManualLinksCount(0);
-        if (statusEl) {
-          statusEl.textContent = "Editor cleared. Click Save Links to persist.";
-        }
-      });
-    }
-
-    if (importBtn) {
-      importBtn.addEventListener("click", async () => {
-        await withBtnSpinner(importBtn, async () => {
-          try {
-            const res = await apiFetch("/api/sources/manual-jobs/import", {
-              method: "POST",
-            });
-            const imported = res?.imported ?? 0;
-            const skipped = res?.skipped ?? 0;
-            const errors = Array.isArray(res?.errors) ? res.errors : [];
-            let msg = `Imported: ${imported}, Skipped: ${skipped}`;
-            if (errors.length) {
-              msg += `, Errors: ${errors.length}`;
-            }
-            if (statusEl) {
-              statusEl.textContent = errors.length
-                ? `${msg}\n${errors.slice(0, 5).join("\n")}`
-                : msg;
-            }
-            showToast(msg, errors.length && imported === 0 ? "error" : "success");
-            await Promise.all([pr().loadJobs?.(), pr().loadSummary?.()]);
-          } catch (err) {
-            if (statusEl) {
-              statusEl.textContent = `Import failed: ${err.message}`;
-            }
-            showToast(`Import links failed: ${err.message}`, "error");
-          }
-        }, "Importing...");
-      });
+    const grid = el("sources-enhancements-grid");
+    if (grid) {
+      grid.classList.add("sources-enhancements-grid--single");
     }
   }
 
@@ -174,20 +71,8 @@
     if (initialized) return;
     initialized = true;
 
-    bindManualJobsEditor();
+    removeManualJobLinksSection();
     bindBulkBoardsImport();
-
-    window.addEventListener("pause-resume:tab", (ev) => {
-      if (ev && ev.detail && ev.detail.tab === "boards") {
-        loadManualJobs().catch(() => {});
-      }
-    });
-
-    window.addEventListener("pause-resume:refresh", () => {
-      loadManualJobs().catch(() => {});
-    });
-
-    loadManualJobs().catch(() => {});
   }
 
   if (document.readyState === "loading") {
