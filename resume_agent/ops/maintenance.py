@@ -9,7 +9,6 @@ import json
 import logging
 from pathlib import Path
 import re
-import sqlite3
 from typing import Any, Optional, Sequence
 from urllib.parse import parse_qs, urlsplit
 
@@ -18,7 +17,9 @@ from curl_cffi import requests
 
 from resume_agent.core import config_loader
 from resume_agent.core import db
+from resume_agent.core import http_client
 from resume_agent.core import ops_utils
+from resume_agent.core.db.connection import get_connection
 from resume_agent.discovery import ats_classifier
 
 from resume_agent import PROJECT_ROOT
@@ -198,10 +199,13 @@ def _probe_job_url(
     closed_phrases: Sequence[str],
 ) -> tuple[int, str]:
     try:
-        resp = requests.get(
+        resp = http_client.http_get(
             target_url,
+            requests_mod=requests,
             impersonate="chrome",
             timeout=timeout_sec,
+            max_retries=1,
+            raise_for_status=False,
             allow_redirects=True,
         )
     except Exception:
@@ -416,7 +420,7 @@ def run_integrity_and_backup(
         keep_count if keep_count is not None else maint_cfg["backup_keep_count"]
     )
 
-    conn = sqlite3.connect(str(resolved_db))
+    conn = get_connection(resolved_db)
     try:
         rows = conn.execute("PRAGMA integrity_check").fetchall()
     finally:

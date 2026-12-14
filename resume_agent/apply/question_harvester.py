@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 from curl_cffi import requests
 
 from resume_agent.apply.field_mapper import FieldSpec, map_field
-from resume_agent.core import db
+from resume_agent.core import db, http_client
 from resume_agent.discovery import ats_classifier
 
 logger = logging.getLogger(__name__)
@@ -21,10 +21,14 @@ SUPPORTED_ATS_TYPES = {"greenhouse", "lever", "ashby"}
 
 def _fetch_json(url: str, timeout_sec: float = 15.0) -> Any:
     """Fetches JSON from a public ATS API endpoint."""
-    resp = requests.get(url, impersonate="chrome", timeout=timeout_sec)
-    status_code = getattr(resp, "status_code", None)
-    if status_code is not None and status_code >= 400:
-        raise RuntimeError(f"HTTP {status_code} from {url}")
+    resp = http_client.http_get(
+        url,
+        requests_mod=requests,
+        impersonate="chrome",
+        timeout=timeout_sec,
+        max_retries=1,
+        raise_for_status=True,
+    )
     return resp.json()
 
 

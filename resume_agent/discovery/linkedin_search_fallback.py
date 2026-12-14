@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from ddgs import DDGS
 import requests
 
-from resume_agent.core import config_loader
+from resume_agent.core import config_loader, http_client
 from resume_agent.discovery import ats_classifier
 from resume_agent.discovery import harvest_boards
 
@@ -301,11 +301,15 @@ def fetch_linkedin_guest_posting(
     proxy_url = _format_proxy_url(proxies)
     req_proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
     try:
-        resp = requests.get(
+        resp = http_client.http_get(
             url,
+            requests_mod=requests,
+            impersonate=None,
             headers=headers,
             timeout=max(1, int(timeout)),
             proxies=req_proxies,
+            max_retries=0,
+            raise_for_status=False,
         )
         if resp.status_code != 200 or not (resp.text or "").strip():
             return None

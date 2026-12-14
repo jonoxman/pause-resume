@@ -13,6 +13,7 @@ from resume_agent.discovery import ats_classifier
 from resume_agent.discovery.ats_classifier import classify_ats, normalize_url, resolve_canonical_url
 from resume_agent.core import config_loader
 from resume_agent.core import db
+from resume_agent.core import http_client
 from resume_agent.discovery import prefilter
 
 from resume_agent import PROJECT_ROOT
@@ -163,7 +164,15 @@ def fetch_clean_url(url: str) -> Optional[Tuple[str, str]]:
         return canonical_url, (posting.get("raw_text") or "")[:MAX_CHARS_PER_JOB]
 
     try:
-        response = requests.get(target, impersonate="chrome", timeout=25, allow_redirects=True)
+        response = http_client.http_get(
+            target,
+            requests_mod=requests,
+            impersonate="chrome",
+            timeout=25,
+            max_retries=1,
+            raise_for_status=False,
+            allow_redirects=True,
+        )
         response.raise_for_status()
 
         final_url = str(getattr(response, "url", None) or target).strip()

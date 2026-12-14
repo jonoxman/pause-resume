@@ -17,6 +17,7 @@ from curl_cffi import requests
 
 from resume_agent.core import config_loader
 from resume_agent.core import db
+from resume_agent.core import http_client
 from resume_agent.core.progress import ProgressReporter
 from resume_agent.discovery import ats_classifier
 from resume_agent.discovery import discover_ats
@@ -166,12 +167,14 @@ def _get_json(
         kwargs["params"] = params
     if headers:
         kwargs["headers"] = headers
-    resp = requests.get(url, **kwargs)
-    status_code = getattr(resp, "status_code", None)
-    if status_code is not None and status_code >= 400:
-        raise RuntimeError(f"HTTP {status_code} from {url}")
-    if status_code is None and hasattr(resp, "raise_for_status"):
-        resp.raise_for_status()
+    resp = http_client.http_get(
+        url,
+        requests_mod=requests,
+        max_retries=2,
+        raise_for_status=True,
+        sleep_fn=time.sleep,
+        **kwargs,
+    )
     return resp.json()
 
 
