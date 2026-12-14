@@ -1072,17 +1072,18 @@ def _fetch_job_row_on_conn(conn: sqlite3.Connection, job_db_id: int) -> JobRecor
 
 def update_deterministic_fit(
     job_db_id: int,
-    resume_match_score: float,
+    resume_match_score: int | float,
     deterministic_fit_reason: str,
     *,
     db_path: Path | str = DEFAULT_DB_PATH,
     conn: Optional[sqlite3.Connection] = None,
 ) -> JobRecord:
     """
-    Persists deterministic `resume_match_score` and `deterministic_fit_reason` on `jobs`
-    without overwriting LLM `fit_score`, `fit_reason`, or `status`.
+    Persists deterministic `resume_match_score` (1..10 integer) and
+    `deterministic_fit_reason` on `jobs` without overwriting LLM `fit_score`,
+    `fit_reason`, or `status`.
     """
-    score_val = float(resume_match_score)
+    score_val = max(1, min(10, int(round(resume_match_score))))
     reason_val = str(deterministic_fit_reason or "").strip()
     now = _utc_now_iso()
     jid = int(job_db_id)

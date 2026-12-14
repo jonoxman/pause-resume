@@ -680,20 +680,22 @@ def evaluate_job(
 
     # 8. Resume-grounded BM25 + skill overlap gate (soft rule: exempted for preferred_companies)
     min_resume_score = profile.get("min_resume_match_score")
-    resume_score: Optional[float] = None
+    resume_score: Optional[int] = None
     if parsed_resume is not None:
-        resume_score = resume_parser.compute_resume_match_score(
-            f"{title_header}\n{body_text}",
-            parsed_resume,
+        resume_score = int(
+            resume_parser.compute_resume_match_score(
+                f"{title_header}\n{body_text}",
+                parsed_resume,
+            )
         )
         if (
             min_resume_score is not None
             and not matched_preferred
-            and resume_score < float(min_resume_score)
+            and resume_score < int(min_resume_score)
         ):
             return (
                 "REJECTED_RULES",
-                f"Rule reject: resume match score {resume_score:.2f} < {float(min_resume_score):.2f}",
+                f"Rule reject: resume match score {resume_score}/10 < {int(min_resume_score)}/10",
             )
 
     if matched_preferred:
@@ -704,7 +706,7 @@ def evaluate_job(
     if resume_score is not None:
         return (
             "PREFILTER_PASSED",
-            f"Rule pass: matched {len(matched_kws)} keyword(s), resume_score={resume_score:.2f}",
+            f"Rule pass: matched {len(matched_kws)} keyword(s), Resume match {resume_score}/10",
         )
     return ("PREFILTER_PASSED", f"Rule pass: matched {len(matched_kws)} keyword(s)")
 
@@ -907,9 +909,9 @@ def run_prefilter(
         job_text = f"{title_header}\n{body_text}".strip()
 
         if parsed_resume is not None:
-            resume_score = float(resume_parser.compute_resume_match_score(job_text, parsed_resume))
+            resume_score = int(resume_parser.compute_resume_match_score(job_text, parsed_resume))
         else:
-            resume_score = 0.0
+            resume_score = 1
 
         status_changed = job["status"] != new_status
         det_changed = (

@@ -71,7 +71,9 @@
       min_resume_match_score:
         src.min_resume_match_score === null || src.min_resume_match_score === undefined || src.min_resume_match_score === ""
           ? null
-          : Number(src.min_resume_match_score),
+          : (Number(src.min_resume_match_score) > 0 && Number(src.min_resume_match_score) < 1
+              ? Math.max(1, Math.min(10, Math.round(Number(src.min_resume_match_score) * 10)))
+              : Math.max(1, Math.min(10, Math.round(Number(src.min_resume_match_score))))),
       min_llm_fit_score: Number.isFinite(Number(src.min_llm_fit_score)) ? Number(src.min_llm_fit_score) : 6,
       custom_llm_notes: typeof src.custom_llm_notes === "string" ? src.custom_llm_notes : "",
     };
@@ -225,9 +227,12 @@
     render();
   }
 
-  async function handleSave() {
+  async function handleSave(activateSelected) {
     if (state.saving) return;
     state.saving = true;
+    if (activateSelected && state.selectedProfile) {
+      state.activeProfile = state.selectedProfile;
+    }
     render();
 
     try {
@@ -325,15 +330,7 @@
       presetSelect,
       isActive
         ? el("span", { className: "badge badge-success", textContent: "Active" })
-        : el("button", {
-            type: "button",
-            className: "btn btn-secondary",
-            textContent: "Set Active",
-            onClick: () => {
-              state.activeProfile = state.selectedProfile;
-              render();
-            },
-          }),
+        : el("span", { className: "badge badge-warning", textContent: "Inactive" }),
       el("button", {
         type: "button",
         className: "btn btn-secondary",
@@ -367,9 +364,9 @@
           el("button", {
             type: "button",
             className: "btn btn-primary",
-            textContent: state.saving ? "Saving..." : "Save",
+            textContent: state.saving ? "Saving..." : (isActive ? "Save" : "Save & Use These Filters"),
             disabled: state.saving || !preset,
-            onClick: handleSave,
+            onClick: () => handleSave(!isActive),
           })
         )
       )
@@ -481,18 +478,23 @@
           el(
             "div",
             { className: "filter-group" },
-            el("label", { textContent: "Min Resume Match Score (0.0 - 1.0, blank = null)" }),
+            el("label", { textContent: "Min Resume Match Score (1 - 10, blank = null)" }),
             el("input", {
               type: "number",
               className: "input",
-              min: 0,
-              max: 1,
-              step: 0.05,
+              min: 1,
+              max: 10,
+              step: 1,
               placeholder: "No minimum",
               value: preset.min_resume_match_score === null ? "" : String(preset.min_resume_match_score),
               onInput: (e) => {
                 const raw = e.target.value.trim();
-                preset.min_resume_match_score = raw === "" ? null : parseFloat(raw);
+                if (raw === "") {
+                  preset.min_resume_match_score = null;
+                } else {
+                  const v = parseInt(raw, 10);
+                  preset.min_resume_match_score = Number.isNaN(v) ? null : v;
+                }
               },
             })
           ),
@@ -544,7 +546,35 @@
       )
     );
 
-    container.appendChild(el("div", { className: "card" }, toolbar, body));
+    const inactiveBanner = !isActive
+      ? el(
+          "div",
+          {
+            className: "rb-inactive-banner",
+            role: "status",
+            style: "display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;margin:12px 16px 0;border-radius:8px;border:1px solid var(--warning, #d97706);background:var(--warning-bg, rgba(217, 119, 6, 0.12));",
+          },
+          el(
+            "div",
+            { style: "display:flex;flex-direction:column;gap:2px;" },
+            el("strong", { textContent: "Viewing Inactive Filter Set" }),
+            el("span", {
+              className: "muted",
+              style: "font-size:13px;",
+              textContent: `"${state.selectedProfile}" is not currently active (active: "${state.activeProfile}"). Save and activate it to apply these filters.`,
+            })
+          ),
+          el("button", {
+            type: "button",
+            className: "btn btn-primary",
+            textContent: state.saving ? "Saving..." : "Save & Use These Filters",
+            disabled: state.saving,
+            onClick: () => handleSave(true),
+          })
+        )
+      : null;
+
+    container.appendChild(el("div", { className: "card" }, toolbar, inactiveBanner, body));
     window.PauseResume?.bindResponsiveRow?.(toolbarActionsEl, { mode: "priority-nav" });
   }
 

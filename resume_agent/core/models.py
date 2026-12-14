@@ -21,7 +21,7 @@ class JobRecord(TypedDict, total=False):
     status: str
     fit_score: Optional[int]
     fit_reason: Optional[str]
-    resume_match_score: Optional[float]
+    resume_match_score: Optional[int]
     deterministic_fit_reason: Optional[str]
     tailored_tex_path: Optional[str]
     tailored_pdf_path: Optional[str]
@@ -87,7 +87,7 @@ class FilterResult(TypedDict, total=False):
     dry_run: bool
     selected_count: int
     selected_ids: list[int]
-    resume_match_score: float
+    resume_match_score: int
     deterministic_fit_reason: str
     fit_score: int
     fit_reason: str

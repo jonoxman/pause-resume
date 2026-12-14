@@ -171,7 +171,7 @@ _NEW_JOBS_COLUMNS = (
     ("follow_up_at", "TEXT"),
     ("interview_stage", "TEXT"),
     ("outcome_notes", "TEXT"),
-    ("resume_match_score", "REAL"),
+    ("resume_match_score", "INTEGER"),
     ("deterministic_fit_reason", "TEXT"),
     ("user_notes", "TEXT"),
     ("follow_up_date", "TEXT"),
@@ -294,7 +294,7 @@ def _jobs_table_ddl(table_name: str = "jobs") -> str:
             status TEXT NOT NULL CHECK (status IN ({status_list_sql})),
             fit_score INTEGER,
             fit_reason TEXT,
-            resume_match_score REAL,
+            resume_match_score INTEGER,
             deterministic_fit_reason TEXT,
             tailored_tex_path TEXT,
             tailored_pdf_path TEXT,
@@ -605,6 +605,16 @@ def init_db(db_path: Path | str = DEFAULT_DB_PATH) -> None:
                     for col_name, col_def in _NEW_JOBS_COLUMNS:
                         if col_name not in existing_cols:
                             conn.execute(f"ALTER TABLE jobs ADD COLUMN {col_name} {col_def};")
+                    # Idempotent migration: convert legacy 0.0..1.0 float resume_match_score rows to 1..10 integers.
+                    conn.execute(
+                        """
+                        UPDATE jobs
+                           SET resume_match_score = MAX(1, MIN(10, CAST(ROUND(resume_match_score * 10.0) AS INTEGER)))
+                         WHERE resume_match_score IS NOT NULL
+                           AND resume_match_score >= 0.0
+                           AND resume_match_score < 1.0
+                        """
+                    )
 
             je_row = conn.execute(
                 "SELECT sql FROM sqlite_master WHERE type='table' AND name='job_events'"
