@@ -446,6 +446,8 @@ def test_quick_actions_concurrency_lock_blocks_and_shows_error_toast(tmp_path: P
             # Clicking any conflicting tile (even twice) must NOT start a task, must NOT arm confirmation,
             # must display an error toast, and must preserve #qa-discover's spinner.
             for other_id in ("#qa-maintenance", "#qa-run-pipeline"):
+                while page.locator("#action-notice-dismiss").is_visible():
+                    page.click("#action-notice-dismiss")
                 page.locator(f"{other_id} .qa-head").click()
                 page.locator(f"{other_id} .qa-head").click()
                 assert page.locator(".quick-action-tile.is-confirming").count() == 0
@@ -530,6 +532,8 @@ def test_quick_actions_sync_refilter_lock_prevents_concurrent_clicks(tmp_path: P
             assert "is-blocked" in (page.locator("#qa-run-pipeline").get_attribute("class") or "")
 
             # Clicking #qa-maintenance while refilter is in-flight must not arm or call backend
+            while page.locator("#action-notice-dismiss").is_visible():
+                page.click("#action-notice-dismiss")
             page.locator("#qa-maintenance .qa-head").click()
             assert page.locator(".quick-action-tile.is-confirming").count() == 0
             assert len(recorded_calls) == 1

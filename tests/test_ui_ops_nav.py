@@ -704,8 +704,13 @@ def test_browser_non_persistent_theme_and_nav_analytics_ops_settings_flows(
 
             page.click("#reset-answer-pool-btn")
             page.wait_for_function(
-                "() => document.getElementById('action-notice-message').textContent.includes('Answer Pool reset complete')"
+                "() => window.PauseResumeCommon.getNoticeQueue().some((n) => n.message.includes('Answer Pool reset complete'))"
             )
+            while page.locator("#action-notice-dismiss").is_visible():
+                if "Answer Pool reset complete" in page.locator("#action-notice-message").inner_text():
+                    break
+                page.click("#action-notice-dismiss")
+            assert "Answer Pool reset complete" in page.locator("#action-notice-message").inner_text()
 
             # 4. Settings tab: default ai-pipeline, no operations subtab, AI Instructions save/reset, System scheduler
             page.click('.tab-btn[data-tab="ops"]')

@@ -961,10 +961,12 @@ def test_jobs_and_sources_enhancements_browser_flow(tmp_path: Path) -> None:
             assert page.locator("#detail-det-fit-score").inner_text() == "85% (0.85)"
             assert page.locator("#detail-det-fit-reason").inner_text() == "BM25 0.85 + 5 skills"
 
-            # Recalculate AI Fit -> status upgrade toast
+            # Recalculate AI Fit -> status upgrade toast queued behind det-fit notice (FIFO)
             page.click("#recalc-llm-fit-btn")
             page.wait_for_timeout(120)
             assert page.locator("#detail-llm-fit-score").inner_text() == "8/10"
+            assert "Deterministic fit recalculated for job #1." in page.locator("#action-notice-message").inner_text()
+            page.click("#action-notice-dismiss")
             assert "Status upgraded to PREFILTER_PASSED" in page.locator("#action-notice-message").inner_text()
 
             # Save Notes & Follow-Up
