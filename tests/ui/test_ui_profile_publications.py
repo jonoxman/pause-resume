@@ -92,7 +92,7 @@ def test_publications_ui_pinned_sections_restore_defaults_and_event(tmp_path: Pa
         # 3. pr:profile-saved event dispatched on Resume Bank save
         page.evaluate("() => { window.__prProfileSavedCount = 0; window.addEventListener('pr:profile-saved', () => { window.__prProfileSavedCount += 1; }); }")
         with page.expect_response("**/api/resume-bank/all") as resp_info:
-            page.click("#rb-save-bank-btn")
+            page.click("#rb-save-all-btn")
         assert resp_info.value.status == 200, f"Save bank failed: {resp_info.value.status} {resp_info.value.text()}"
         page.wait_for_timeout(400)
         saved_count = page.evaluate("() => window.__prProfileSavedCount")

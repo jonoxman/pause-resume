@@ -131,14 +131,14 @@ def test_answer_pool_tab_markup_and_tag_filter(tmp_path: Path) -> None:
     parser = _AnswerPoolDOMParser()
     parser.feed(resp.text)
 
-    # Top nav tab for Q&A Answer Pool
+    # Top nav tab for Form Responses (Answer Pool + Application Profile)
     vault_nav_btns = [
         e
         for e in parser.elements
         if e["tag"] == "button" and e["attrs"].get("data-tab") == "vault"
     ]
     assert len(vault_nav_btns) == 1
-    assert "".join(vault_nav_btns[0]["text_parts"]).strip() == "Q&A"
+    assert "".join(vault_nav_btns[0]["text_parts"]).strip() == "Form Responses"
 
     # Tab container and search/filter bar
     tab_vault = parser.by_id("tab-vault")
@@ -183,7 +183,7 @@ def test_answer_pool_tab_markup_and_tag_filter(tmp_path: Path) -> None:
     # Add-answer paste form markup
     add_form = parser.by_id("vault-add-form")
     assert add_form is not None
-    assert "Add Generic Q&A to Answer Pool" in "".join(add_form["text_parts"])
+    assert "Add Form Response to Answer Pool" in "".join(add_form["text_parts"])
 
     new_q = parser.by_id("vault-new-question")
     new_a = parser.by_id("vault-new-answer")
@@ -354,31 +354,24 @@ def test_sixth_kpi_card_wired_to_answer_pool_counts(tmp_path: Path) -> None:
     parser = _AnswerPoolDOMParser()
     parser.feed(html)
 
+    # Pipeline Summary KPI strip was removed from index.html
     kpi_cards = [
         e
         for e in parser.elements
         if "kpi-card" in e["classes"] and "Pipeline Summary" in e["ancestor_aria_labels"]
     ]
-    assert len(kpi_cards) == 8
-    sixth = kpi_cards[6]
-    assert sixth["id"] == "kpi-answer-pool-card"
-    assert sixth["attrs"].get("data-jump-tab") == "vault"
-
-    pool_val = parser.by_id("kpi-answer-pool")
-    pool_meta = parser.by_id("kpi-answer-pool-meta")
-    assert pool_val is not None and "kpi-answer-pool-card" in pool_val["ancestors"]
-    assert pool_meta is not None and "kpi-answer-pool-card" in pool_meta["ancestors"]
-
+    assert len(kpi_cards) == 0
+    assert parser.by_id("kpi-answer-pool-card") is None
     assert parser.by_id("kpi-unanswered") is None
     assert parser.by_id("kpi-unanswered-jobs") is None
 
-    # loadSummary wires answer_pool_counts -> #kpi-answer-pool and #kpi-answer-pool-meta
+    # loadSummary safely updates optional KPI elements via setTextIfPresent
     summary_body = _extract_js_block(js, "async function loadSummary()")
     assert "data.answer_pool_counts" in summary_body
     assert "apc.total" in summary_body
     assert "apc.auto" in summary_body
-    assert 'el("kpi-answer-pool").textContent = String(poolTotal);' in summary_body
-    assert 'el("kpi-answer-pool-meta").textContent = `${poolAuto} Auto to review`;' in summary_body
+    assert 'setTextIfPresent("kpi-answer-pool", String(poolTotal));' in summary_body
+    assert 'setTextIfPresent("kpi-answer-pool-meta", `${poolAuto} Auto to review`);' in summary_body
 
     # KPI click jump handler opens vault tab and reloads pool
     app_js = client.get("/static/app.js").text.replace("\r\n", "\n")
