@@ -269,11 +269,10 @@ def _load_pipeline_runtime_defaults(
         defaults["tailor_timeout_sec"] = float(pipe.get("tailor_timeout_sec", DEFAULT_TAILOR_TIMEOUT_SEC))
         defaults["fit_batch_size"] = int(pipe.get("fit_batch_size", fit_scorer.DEFAULT_BATCH_SIZE))
         defaults["fit_max_workers"] = int(pipe.get("fit_max_workers", fit_scorer.DEFAULT_FIT_MAX_WORKERS))
-        defaults["fit_model"] = str(pipe.get("fit_model") or DEFAULT_FIT_MODEL)
-        defaults["tailor_model"] = str(pipe.get("tailor_model") or DEFAULT_AGENT_MODEL)
-        defaults["tailor_fallback_model"] = str(
-            pipe.get("tailor_fallback_model") or DEFAULT_TAILOR_FALLBACK_MODEL
-        )
+        default_model = str(llm_cfg.get("default_model") or "").strip()
+        defaults["fit_model"] = default_model or DEFAULT_FIT_MODEL
+        defaults["tailor_model"] = default_model or DEFAULT_AGENT_MODEL
+        defaults["tailor_fallback_model"] = default_model or DEFAULT_TAILOR_FALLBACK_MODEL
         defaults["cli_command"] = str(llm_cfg.get("cli_command") or "agy")
         defaults["max_resume_pages"] = config_loader.get_effective_max_resume_pages(settings_cfg)
     except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
@@ -410,9 +409,9 @@ def run_headless_agent(
         model=primary_model,
         timeout_sec=effective_timeout,
     )
-    fb_client = None
-    if effective_fallback_model and effective_fallback_model.strip() and effective_fallback_model.strip() != primary_model:
-        fb_client = fallback_llm_client if fallback_llm_client is not None else LLMClient(
+    fb_client = fallback_llm_client
+    if fb_client is None and effective_fallback_model and effective_fallback_model.strip() and effective_fallback_model.strip() != primary_model:
+        fb_client = LLMClient(
             cli_command=effective_cli,
             model=effective_fallback_model.strip(),
             timeout_sec=effective_timeout,
@@ -753,9 +752,9 @@ def tailor_single_job(
         model=primary_model,
         timeout_sec=effective_timeout,
     )
-    fb_client = None
-    if effective_fallback and effective_fallback.strip() and effective_fallback.strip() != primary_model:
-        fb_client = fallback_llm_client if fallback_llm_client is not None else LLMClient(
+    fb_client = fallback_llm_client
+    if fb_client is None and effective_fallback and effective_fallback.strip() and effective_fallback.strip() != primary_model:
+        fb_client = LLMClient(
             cli_command=effective_cli,
             model=effective_fallback.strip(),
             timeout_sec=effective_timeout,

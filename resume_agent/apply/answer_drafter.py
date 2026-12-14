@@ -71,12 +71,11 @@ def _resolve_drafting_config(apply_config: Optional[Mapping[str, Any]]) -> dict[
     return {
         "enabled": bool(cfg.get("enabled", True)),
         "model": str(
-            cfg.get("model")
-            or llm_cfg.get("answer_drafting_model")
-            or llm_cfg.get("default_model")
+            llm_cfg.get("default_model")
+            or cfg.get("model")
             or "gemini-4-hydrogen-low"
         ).strip(),
-        "cli_command": str(cfg.get("cli_command") or llm_cfg.get("cli_command") or "agy").strip(),
+        "cli_command": str(llm_cfg.get("cli_command") or cfg.get("cli_command") or "agy").strip(),
         "timeout_sec": cfg.get("timeout_sec") or llm_cfg.get("timeout_sec") or 90,
         "max_words_default": int(cfg.get("max_words_default", DEFAULT_MAX_WORDS)),
         "similarity_reuse_threshold": float(

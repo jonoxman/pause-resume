@@ -472,12 +472,21 @@ def validate_operations_data(data: Any, source_label: str = "operations.yaml") -
 _SETTINGS_LLM_SPECS: dict[str, tuple[Any, Any]] = {
     "cli_command": ("agy", _require_str),
     "default_model": ("gemini-4-hydrogen-low", _require_str),
-    "fit_model": (None, _validate_optional_str),
-    "tailor_model": (None, _validate_optional_str),
-    "tailor_fallback_model": ("gemini-4-hydrogen-medium", _validate_optional_str),
-    "answer_drafting_model": (None, _validate_optional_str),
-    "custom_site_assist_model": (None, _validate_optional_str),
 }
+
+_LEGACY_LLM_MODEL_KEYS = (
+    "fit_model",
+    "tailor_model",
+    "tailor_fallback_model",
+    "answer_drafting_model",
+    "custom_site_assist_model",
+)
+
+_LEGACY_PIPELINE_MODEL_KEYS = (
+    "fit_model",
+    "tailor_model",
+    "tailor_fallback_model",
+)
 
 def _validate_max_resume_pages(val: Any, path_label: str) -> int:
     if not _is_int_not_bool(val) or not (2 <= val <= 5):
@@ -512,14 +521,11 @@ _SETTINGS_PIPELINE_SPECS: dict[str, tuple[Any, Any]] = {
     "ingested_cache_ttl_days": (14, _require_nonneg_int),
     "prefilter_batch_size": (0, _require_nonneg_int),
     "ai_filter_max_jobs": (20, _require_nonneg_int),
-    "fit_model": ("gemini-4-hydrogen-low", _require_str),
     "fit_batch_size": (10, _require_pos_int),
     "fit_max_workers": (2, _require_pos_int),
     "fit_timeout_sec": (120, _require_pos_number),
     "allow_tailor_without_ai_filter": (False, _require_bool),
     "max_tailor_per_run": (5, _require_nonneg_int),
-    "tailor_model": ("gemini-4-hydrogen-low", _require_str),
-    "tailor_fallback_model": ("gemini-4-hydrogen-medium", _require_str),
     "tailor_batch_size": (3, _require_pos_int),
     "tailor_timeout_sec": (900, _require_pos_number),
     "tailor_max_workers": (3, _require_pos_int),
@@ -538,26 +544,21 @@ _SETTINGS_PIPELINE_SPECS: dict[str, tuple[Any, Any]] = {
 def validate_settings_data(data: Any, source_label: str = "settings.yaml") -> dict[str, Any]:
     """
     Validates unified settings.yaml structure, populates defaults for all omitted sections/keys,
-    and resolves per-stage LLM model and cli_command overrides.
+    and canonicalizes LLM configuration on llm.cli_command and llm.default_model.
     """
     root = copy.deepcopy(_require_dict(data, source_label))
 
     raw_llm = {} if root.get("llm") is None else root["llm"]
     llm_cfg = _validate_section_fields(raw_llm, f"{source_label}.llm", _SETTINGS_LLM_SPECS)
+    for legacy_key in _LEGACY_LLM_MODEL_KEYS:
+        llm_cfg.pop(legacy_key, None)
     root["llm"] = llm_cfg
 
     raw_pipe = {} if root.get("pipeline") is None else root["pipeline"]
     pipe_raw_dict = _require_dict(raw_pipe, f"{source_label}.pipeline")
     pipe_cfg = _validate_section_fields(pipe_raw_dict, f"{source_label}.pipeline", _SETTINGS_PIPELINE_SPECS)
-
-    # Resolve effective pipeline models (legacy pipeline.* override -> llm.* -> llm.default_model)
-    for stage_key, llm_key in (
-        ("fit_model", "fit_model"),
-        ("tailor_model", "tailor_model"),
-        ("tailor_fallback_model", "tailor_fallback_model"),
-    ):
-        override = _validate_optional_str(pipe_raw_dict.get(stage_key), f"{source_label}.pipeline.{stage_key}")
-        pipe_cfg[stage_key] = override or llm_cfg.get(llm_key) or llm_cfg["default_model"]
+    for legacy_key in _LEGACY_PIPELINE_MODEL_KEYS:
+        pipe_cfg.pop(legacy_key, None)
     root["pipeline"] = pipe_cfg
 
     raw_browser = {} if root.get("browser") is None else root["browser"]
@@ -586,17 +587,21 @@ def validate_settings_data(data: Any, source_label: str = "settings.yaml") -> di
         f"{source_label}.answer_drafting",
         default_enabled=False,
         default_auto_draft=False,
-        default_model=llm_cfg.get("answer_drafting_model") or llm_cfg["default_model"],
+        default_model=llm_cfg["default_model"],
         default_cli_command=llm_cfg["cli_command"],
     )
+    root["answer_drafting"].pop("model", None)
+    root["answer_drafting"].pop("cli_command", None)
 
     raw_csa = {} if root.get("custom_site_assist") is None else root["custom_site_assist"]
     root["custom_site_assist"] = _validate_custom_site_assist(
         raw_csa,
         f"{source_label}.custom_site_assist",
-        default_model=llm_cfg.get("custom_site_assist_model") or llm_cfg["default_model"],
+        default_model=llm_cfg["default_model"],
         default_cli_command=llm_cfg["cli_command"],
     )
+    root["custom_site_assist"].pop("model", None)
+    root["custom_site_assist"].pop("cli_command", None)
 
     raw_dash = {} if root.get("dashboard") is None else root["dashboard"]
     root["dashboard"] = _validate_dashboard(raw_dash, f"{source_label}.dashboard")

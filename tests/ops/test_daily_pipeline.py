@@ -430,8 +430,6 @@ def test_daily_pipeline_end_to_end_cap_ordering_backup_and_digest(
         str(ops_path),
         "--tailor-model",
         "gemini-4-hydrogen-low",
-        "--tailor-fallback-model",
-        "gemini-4-hydrogen-medium",
     ]
 
     # Backup created

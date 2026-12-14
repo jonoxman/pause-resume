@@ -291,6 +291,7 @@ def run_daily_pipeline(
         else (operations_path if operations_path is not None else apply_config_path)
     )
     ops_cfg = config_loader.load_settings(effective_settings_override, missing_ok=True)
+    llm_cfg = ops_cfg.get("llm") or {}
     pipe_cfg = ops_cfg["pipeline"]
     life_cfg = ops_cfg["lifecycle"]
     maint_cfg = ops_cfg["maintenance"]
@@ -442,7 +443,7 @@ def run_daily_pipeline(
                         settings_path=effective_settings_override,
                         filters_path=filters_path,
                         profile_path=profile_path,
-                        fit_model=pipe_cfg.get("fit_model"),
+                        fit_model=llm_cfg.get("default_model"),
                         batch_size=int(pipe_cfg.get("fit_batch_size", 10)),
                         max_workers=int(pipe_cfg.get("fit_max_workers", 2)),
                         timeout_sec=float(pipe_cfg.get("fit_timeout_sec", 120)),
@@ -520,10 +521,8 @@ def run_daily_pipeline(
                                 cmd.extend(["--settings-path", str(settings_path)])
                             elif operations_path is not None:
                                 cmd.extend(["--operations-path", str(operations_path)])
-                            if pipe_cfg.get("tailor_model"):
-                                cmd.extend(["--tailor-model", str(pipe_cfg["tailor_model"])])
-                            if pipe_cfg.get("tailor_fallback_model"):
-                                cmd.extend(["--tailor-fallback-model", str(pipe_cfg["tailor_fallback_model"])])
+                            if llm_cfg.get("default_model"):
+                                cmd.extend(["--tailor-model", str(llm_cfg["default_model"])])
                             logger.info(
                                 "Step 3 (tailor): running %s for %d job(s): %s",
                                 cmd,

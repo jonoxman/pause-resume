@@ -726,8 +726,6 @@ def run_ai_filter(
     raw_cap = int(max_jobs) if max_jobs is not None else int(pipe_cfg.get("ai_filter_max_jobs", 20))
     effective_model = str(
         fit_model
-        or pipe_cfg.get("fit_model")
-        or llm_cfg.get("fit_model")
         or llm_cfg.get("default_model")
         or DEFAULT_FIT_MODEL
     )

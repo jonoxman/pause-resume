@@ -18,9 +18,11 @@
     lockedSafety: null,
     notices: {
       dashboard: "Host/port changes take effect on next dashboard restart.",
-      scheduler: "Run setup_scheduler.bat --install after changing scheduler settings.",
     },
     loadError: null,
+    profileData: null,
+    profileLoading: false,
+    neverAutoFillDirty: false,
     schedulerStatus: null,
     schedulerLoading: false,
     schedulerAction: null,
@@ -28,6 +30,7 @@
     promptsLoaded: false,
     promptsLoading: false,
     promptsError: null,
+    promptsDetailsOpen: false,
   };
 
 
@@ -52,7 +55,22 @@
   } = P;
 
   function renderAiPipeline(container, s) {
-    return S.renderAiPipeline(container, s);
+    const neverAutoFill = Array.isArray(state.profileData?.never_auto_fill)
+      ? state.profileData.never_auto_fill
+      : null;
+    return S.renderAiPipeline(container, s, {
+      neverAutoFill,
+      neverAutoFillLoading: state.profileLoading && !neverAutoFill,
+      onNeverAutoFillChange: (next) => {
+        if (state.profileData) {
+          state.profileData.never_auto_fill = next;
+          state.neverAutoFillDirty = true;
+        }
+      },
+      onNeverAutoFillMinBlocked: () => {
+        showToast("At least one Never Auto-Fill topic is required.", "error");
+      },
+    });
   }
 
   function renderBrowserAssist(container, s) {
@@ -165,44 +183,6 @@
     );
     container.appendChild(dashCard.section);
 
-    const pipe = (s.pipeline = s.pipeline || {});
-    const maint = (s.maintenance = s.maintenance || {});
-    const pathsCard = createFieldGroup(
-      "Pipeline Execution & Paths",
-      "Control lockfile, digest, backup, and rotating log paths."
-    );
-    addTextField(pathsCard.stack, "Lockfile Path", pipe.lockfile_path, (v) => {
-      pipe.lockfile_path = v.trim();
-    });
-    addTextField(pathsCard.stack, "Digest Directory", pipe.digest_dir, (v) => {
-      pipe.digest_dir = v.trim();
-    });
-    addTextField(pathsCard.stack, "Backup Dir", maint.backup_dir, (v) => {
-      maint.backup_dir = v.trim();
-    });
-    addTextField(pathsCard.stack, "Log Dir", maint.log_dir, (v) => {
-      maint.log_dir = v.trim();
-    });
-    addTextField(
-      pathsCard.stack,
-      "Log Max Bytes",
-      maint.log_max_bytes,
-      (v) => {
-        maint.log_max_bytes = parseIntOr(v, 2097152);
-      },
-      { type: "number", min: 1024 }
-    );
-    addTextField(
-      pathsCard.stack,
-      "Log Backup Count",
-      maint.log_backup_count,
-      (v) => {
-        maint.log_backup_count = parseIntOr(v, 5);
-      },
-      { type: "number", min: 1 }
-    );
-    container.appendChild(pathsCard.section);
-
     const sched = (s.scheduler = s.scheduler || {});
     const schedCard = createFieldGroup("Windows Task Scheduler");
     addTextField(schedCard.stack, "Task Name", sched.task_name, (v) => {
@@ -220,11 +200,6 @@
     addTextField(schedCard.stack, "Default Args", sched.default_args, (v) => {
       sched.default_args = v.trim();
     });
-    addInlineNotice(
-      schedCard.panelBody,
-      state.notices.scheduler ||
-        "Run setup_scheduler.bat --install after changing scheduler settings."
-    );
 
     const schedPanel = document.createElement("div");
     schedPanel.className = "settings-scheduler-panel";
@@ -370,19 +345,37 @@
   }
 
   function renderAiPrompts(container) {
+    const details = document.createElement("details");
+    details.className = "card settings-advanced-prompts-details";
+    details.open = Boolean(state.promptsDetailsOpen);
+    details.addEventListener("toggle", () => {
+      state.promptsDetailsOpen = details.open;
+    });
+
+    const summary = document.createElement("summary");
+    summary.className = "card-header settings-advanced-prompts-summary";
+    summary.style.cursor = "pointer";
+    summary.textContent = "Advanced: AI Instructions";
+    details.appendChild(summary);
+
+    const detailsBody = document.createElement("div");
+    detailsBody.className = "rb-panel-body";
+    details.appendChild(detailsBody);
+    container.appendChild(details);
+
     const warnBanner = document.createElement("div");
     warnBanner.className = "danger-zone-warning";
     warnBanner.style.marginBottom = "12px";
     warnBanner.setAttribute("role", "alert");
     warnBanner.textContent =
-      "WARNING: These instructions are sent as prompts to your AI agent. Modifying them may increase token usage and cause other unexpected and possibly very bad effects. Be careful making changes in this section!";
-    container.appendChild(warnBanner);
+      "WARNING: These instructions are sent as prompts to your AI agent. Modifying them may increase token usage and cause other unexpected and possibly very bad effects. Each instruction saves independently from the main Settings Save button.";
+    detailsBody.appendChild(warnBanner);
 
     if (state.promptsLoading && !state.prompts.length) {
       const loading = document.createElement("p");
       loading.className = "settings-loading";
       loading.textContent = "Loading AI instructions...";
-      container.appendChild(loading);
+      detailsBody.appendChild(loading);
       return;
     }
 
@@ -390,14 +383,14 @@
       const errBox = document.createElement("div");
       errBox.className = "settings-banner settings-banner-error";
       errBox.textContent = `Failed to load AI instructions: ${state.promptsError}`;
-      container.appendChild(errBox);
+      detailsBody.appendChild(errBox);
     }
 
     if (!state.prompts.length) {
       const empty = document.createElement("p");
       empty.className = "settings-loading";
       empty.textContent = "No AI instruction prompts available.";
-      container.appendChild(empty);
+      detailsBody.appendChild(empty);
       return;
     }
 
@@ -459,7 +452,7 @@
       const saveBtn = document.createElement("button");
       saveBtn.type = "button";
       saveBtn.className = "btn btn-primary btn-sm";
-      saveBtn.textContent = item.saving ? "Saving..." : "Save";
+      saveBtn.textContent = item.saving ? "Saving..." : "Save Instruction";
       saveBtn.disabled = Boolean(item.saving || item.resetting);
       if (item.saving && typeof pr().setButtonLoading === "function") {
         pr().setButtonLoading(saveBtn, true, "Saving...");
@@ -478,7 +471,8 @@
           item.content = nextContent;
           item.draftContent = nextContent;
           item.is_override = true;
-          item.statusMsg = "Saved custom instruction override.";
+          item.statusMsg =
+            "Saved custom instruction override (applied immediately, separate from main Settings Save).";
           item.statusKind = "success";
           showToast(`Saved instruction '${key}'.`, "success");
           window.dispatchEvent(new CustomEvent("pr:prompts-updated"));
@@ -548,7 +542,7 @@
       list.appendChild(card);
     });
 
-    container.appendChild(list);
+    detailsBody.appendChild(list);
   }
 
   async function saveSettings() {
@@ -566,6 +560,18 @@
       state.settings = deepClone(data.settings || payload);
       state.lockedSafety = data.locked_safety || state.lockedSafety;
       state.notices = data.notices || state.notices;
+      if (state.neverAutoFillDirty && state.profileData) {
+        const profPayload = deepClone(state.profileData);
+        const profRes = await apiFetch("/api/profile", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(profPayload),
+        });
+        if (profRes && profRes.profile) {
+          state.profileData = deepClone(profRes.profile);
+        }
+        state.neverAutoFillDirty = false;
+      }
       showToast(
         "Settings saved to settings.yaml and applied to dashboard actions.",
         "success"
@@ -575,6 +581,23 @@
       showToast(`Settings save failed: ${err.message || String(err)}`, "error");
     } finally {
       state.saving = false;
+      render();
+    }
+  }
+
+  async function loadProfileForSettings() {
+    if (state.profileLoading) return;
+    state.profileLoading = true;
+    try {
+      const data = await apiFetch("/api/profile");
+      if (data && data.profile) {
+        state.profileData = deepClone(data.profile);
+        state.neverAutoFillDirty = false;
+      }
+    } catch (_) {
+      // Non-fatal: pipeline settings still render without Never Auto-Fill Topics
+    } finally {
+      state.profileLoading = false;
       render();
     }
   }
@@ -590,6 +613,7 @@
       state.lockedSafety = data.locked_safety || null;
       state.notices = data.notices || state.notices;
       state.loaded = true;
+      loadProfileForSettings();
     } catch (err) {
       state.loadError = err.message || String(err);
       showToast(`Failed to load settings: ${state.loadError}`, "error");
