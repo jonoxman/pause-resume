@@ -17,7 +17,7 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests
 from markdownify import markdownify as md
 
-from resume_agent.discovery import ats_classifier, prefilter
+from resume_agent.discovery import ats_classifier, ingested_cache as ingested_cache_mod, prefilter
 from resume_agent.core import config_loader
 from resume_agent.core import db
 from resume_agent.core.progress import ProgressReporter
@@ -1316,11 +1316,18 @@ def _enrich_job_details(
     jobs: list[dict[str, Any]],
     *,
     timeout_sec: float,
+    ingested_cache: Optional[ingested_cache_mod.IngestedJobsCache] = None,
+    budget: Optional[ingested_cache_mod.DiscoveryBudget] = None,
 ) -> None:
     """Fetches per-posting detail JSON or HTML for ATS feeds whose list endpoint omits descriptions."""
     for job in jobs:
+        if budget is not None and budget.should_stop():
+            break
         detail_url = job.pop("_detail_url", "")
         if not detail_url or job.get("description"):
+            continue
+        canon_url = str(job.get("canonical_url") or "").strip()
+        if ingested_cache is not None and canon_url and ingested_cache.contains(canon_url):
             continue
         try:
             resp = requests.get(detail_url, impersonate="chrome", timeout=timeout_sec)
@@ -1444,6 +1451,8 @@ def _fetch_workday_paginated(
     *,
     timeout_sec: float,
     max_jobs: int = 100,
+    ingested_cache: Optional[ingested_cache_mod.IngestedJobsCache] = None,
+    budget: Optional[ingested_cache_mod.DiscoveryBudget] = None,
 ) -> list[dict[str, Any]]:
     """Polls Workday CXS in 20-job pages up to max_jobs, stopping at total or empty page."""
     cap = max(1, int(max_jobs))
@@ -1453,6 +1462,8 @@ def _fetch_workday_paginated(
     bulk_timeout = _bulk_transfer_timeout(timeout_sec)
 
     while len(all_jobs) < cap:
+        if budget is not None and budget.should_stop():
+            break
         try:
             resp = _request_with_retry(
                 lambda off=offset: requests.post(
@@ -1484,7 +1495,13 @@ def _fetch_workday_paginated(
         if len(page_jobs) < page_size:
             break
 
-    _enrich_job_details("workday", all_jobs, timeout_sec=timeout_sec)
+    _enrich_job_details(
+        "workday",
+        all_jobs,
+        timeout_sec=timeout_sec,
+        ingested_cache=ingested_cache,
+        budget=budget,
+    )
     return all_jobs
 
 
@@ -1493,6 +1510,8 @@ def _fetch_board_jobs(
     *,
     timeout_sec: float,
     workday_max_jobs: int = 100,
+    ingested_cache: Optional[ingested_cache_mod.IngestedJobsCache] = None,
+    budget: Optional[ingested_cache_mod.DiscoveryBudget] = None,
 ) -> list[dict[str, Any]]:
     """Fetches and parses one ATS board's public JSON/XML/RSS endpoint."""
     ats = board["ats"].lower()
@@ -1501,7 +1520,12 @@ def _fetch_board_jobs(
 
     if ats == "workday":
         return _fetch_workday_paginated(
-            url, board, timeout_sec=timeout_sec, max_jobs=workday_max_jobs
+            url,
+            board,
+            timeout_sec=timeout_sec,
+            max_jobs=workday_max_jobs,
+            ingested_cache=ingested_cache,
+            budget=budget,
         )
 
     if ats == "personio":
@@ -1549,13 +1573,17 @@ def _fetch_board_jobs(
         else:
             payload = resp.json()
         jobs = _parse_teamtailor_jobs(payload, board)
-        _enrich_job_details(ats, jobs, timeout_sec=timeout_sec)
+        _enrich_job_details(
+            ats, jobs, timeout_sec=timeout_sec, ingested_cache=ingested_cache, budget=budget
+        )
         return jobs
 
     payload = resp.json()
     parser_fn = _PARSERS[ats]
     jobs = parser_fn(payload, board)
-    _enrich_job_details(ats, jobs, timeout_sec=timeout_sec)
+    _enrich_job_details(
+        ats, jobs, timeout_sec=timeout_sec, ingested_cache=ingested_cache, budget=budget
+    )
     return jobs
 
 
@@ -1565,15 +1593,23 @@ def _poll_board_worker(
     timeout_sec: float,
     rate_limiter: _ProviderRateLimiter,
     workday_max_jobs: int = 100,
+    ingested_cache: Optional[ingested_cache_mod.IngestedJobsCache] = None,
+    budget: Optional[ingested_cache_mod.DiscoveryBudget] = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], Optional[str]]:
     """Worker thread entry point: applies per-provider pacing and fetches/parses one board without touching SQLite."""
+    if budget is not None and budget.should_stop():
+        return (board, [], None)
     ats = str(board["ats"]).strip().lower()
     rate_limiter.wait(ats)
+    if budget is not None and budget.should_stop():
+        return (board, [], None)
     try:
         jobs = _fetch_board_jobs(
             board,
             timeout_sec=timeout_sec,
             workday_max_jobs=workday_max_jobs,
+            ingested_cache=ingested_cache,
+            budget=budget,
         )
         return (board, jobs, None)
     except Exception as exc:
@@ -1591,12 +1627,43 @@ def run_ats_discovery(
     max_workers: Optional[int] = None,
     blocked_companies: Optional[Sequence[str]] = None,
     sync_yaml: bool = True,
-) -> dict[str, int]:
+    settings_path: Optional[Path | str] = None,
+    max_new_jobs: Optional[int] = None,
+    max_runtime_sec: Optional[float] = None,
+    cache_path: Optional[Path | str] = None,
+    cache_ttl_days: Optional[int] = None,
+    ingested_cache: Optional[ingested_cache_mod.IngestedJobsCache] = None,
+    budget: Optional[ingested_cache_mod.DiscoveryBudget] = None,
+) -> dict[str, Any]:
     """
     Syncs manual YAML boards (unless dry_run=True or sync_yaml=False), loads active ATS boards,
     polls them concurrently with per-provider pacing, and upserts discovered jobs sequentially on the main thread.
     """
     sources = config_loader.load_sources(sources_path)
+    pipe_settings = config_loader.load_settings(settings_path, missing_ok=True)["pipeline"]
+    eff_max_new = max_new_jobs if max_new_jobs is not None else pipe_settings.get("discover_max_new_jobs")
+    eff_max_runtime = (
+        max_runtime_sec
+        if max_runtime_sec is not None
+        else pipe_settings.get("discover_max_runtime_sec")
+    )
+    eff_ttl_days = (
+        int(cache_ttl_days)
+        if cache_ttl_days is not None
+        else int(pipe_settings.get("ingested_cache_ttl_days", 14))
+    )
+    active_budget = budget or ingested_cache_mod.DiscoveryBudget(
+        max_new_jobs=eff_max_new,
+        max_runtime_sec=eff_max_runtime,
+    )
+    owns_cache = ingested_cache is None
+    if ingested_cache is not None:
+        active_cache = ingested_cache
+    else:
+        resolved_cache_path = ingested_cache_mod.resolve_cache_path(cache_path, db_path)
+        active_cache = ingested_cache_mod.IngestedJobsCache(resolved_cache_path, ttl_days=eff_ttl_days)
+        if not dry_run and active_cache.enabled and not resolved_cache_path.exists():
+            active_cache.seed_from_db(db_path)
     settings = sources["settings"]
     timeout_sec = float(settings["request_timeout_sec"])
     delay_sec = float(settings["ats_delay_sec"])
@@ -1658,36 +1725,12 @@ def run_ats_discovery(
         cutoff_dt = datetime.now(timezone.utc) - timedelta(days=int(max_age_days))
 
     rate_limiter = _ProviderRateLimiter(delay_sec)
+    cache_hit_keys: list[str] = []
 
     try:
-        completed_results: list[tuple[dict[str, Any], list[dict[str, Any]], Optional[str]]] = []
-        if boards:
-            reporter = ProgressReporter("ATS Poll", len(boards))
-            reporter.start(f"workers={workers}")
-            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = [
-                    executor.submit(
-                        _poll_board_worker,
-                        board,
-                        timeout_sec=timeout_sec,
-                        rate_limiter=rate_limiter,
-                        workday_max_jobs=workday_max_jobs,
-                    )
-                    for board in boards
-                ]
-                for future in concurrent.futures.as_completed(futures):
-                    res = future.result()
-                    completed_results.append(res)
-                    board_item, jobs_list, err_str = res
-                    detail = f"{board_item.get('company', '')} ({board_item.get('ats', '')})"
-                    if err_str:
-                        detail += " err"
-                    else:
-                        detail += f" {len(jobs_list)}j"
-                    reporter.advance(1, detail=detail)
-            reporter.finish(f"boards={len(boards)}")
-
-        for board, jobs, error_str in completed_results:
+        def _process_board_result(
+            board: dict[str, Any], jobs: list[dict[str, Any]], error_str: Optional[str]
+        ) -> None:
             ats = str(board["ats"]).strip().lower()
             slug = str(board["slug"]).strip()
             company = str(board["company"]).strip()
@@ -1710,12 +1753,14 @@ def run_ats_discovery(
                         error_msg=error_str,
                         db_path=db_path,
                     )
-                continue
+                return
 
             if not dry_run and board_id is not None:
                 db.record_board_poll_result(int(board_id), ok=True, db_path=db_path)
 
             for job in jobs:
+                if active_budget.should_stop():
+                    break
                 stats["fetched"] += 1
                 posted_dt = job.get("posted_dt")
                 if cutoff_dt is not None and posted_dt is not None and posted_dt < cutoff_dt:
@@ -1726,6 +1771,11 @@ def run_ats_discovery(
                     continue
 
                 canonical_url = job["canonical_url"] or None
+                if canonical_url and active_cache.contains(canonical_url):
+                    stats["duplicates"] += 1
+                    cache_hit_keys.append(canonical_url)
+                    continue
+
                 ats_type, requires_login = ats_classifier.classify_ats(canonical_url)
                 raw_text = _format_raw_text(
                     company=job["company"],
@@ -1754,13 +1804,110 @@ def run_ats_discovery(
                     enable_soft_dedupe=True,
                     db_path=db_path,
                 )
+                active_cache.add(db.compute_dedupe_key(raw_text, canonical_url))
                 if inserted_new:
                     stats["inserted"] += 1
+                    if active_budget.record_inserted(1):
+                        break
                 else:
                     stats["duplicates"] += 1
+
+        has_caps = (
+            active_budget.max_new_jobs is not None or active_budget.max_runtime_sec is not None
+        )
+        if boards and not active_budget.should_stop():
+            reporter = ProgressReporter("ATS Poll", len(boards))
+            reporter.start(f"workers={workers}")
+            if has_caps:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+                    board_iter = iter(boards)
+                    in_flight: set[concurrent.futures.Future] = set()
+                    while len(in_flight) < workers:
+                        if active_budget.should_stop():
+                            break
+                        try:
+                            b = next(board_iter)
+                        except StopIteration:
+                            break
+                        in_flight.add(
+                            executor.submit(
+                                _poll_board_worker,
+                                b,
+                                timeout_sec=timeout_sec,
+                                rate_limiter=rate_limiter,
+                                workday_max_jobs=workday_max_jobs,
+                                ingested_cache=active_cache,
+                                budget=active_budget,
+                            )
+                        )
+                    while in_flight:
+                        done, in_flight = concurrent.futures.wait(
+                            in_flight, return_when=concurrent.futures.FIRST_COMPLETED
+                        )
+                        for future in done:
+                            board_item, jobs_list, err_str = future.result()
+                            detail = f"{board_item.get('company', '')} ({board_item.get('ats', '')})"
+                            detail += " err" if err_str else f" {len(jobs_list)}j"
+                            reporter.advance(1, detail=detail)
+                            _process_board_result(board_item, jobs_list, err_str)
+                        if active_budget.should_stop():
+                            for pending in in_flight:
+                                pending.cancel()
+                            break
+                        while len(in_flight) < workers and not active_budget.should_stop():
+                            try:
+                                b = next(board_iter)
+                            except StopIteration:
+                                break
+                            in_flight.add(
+                                executor.submit(
+                                    _poll_board_worker,
+                                    b,
+                                    timeout_sec=timeout_sec,
+                                    rate_limiter=rate_limiter,
+                                    workday_max_jobs=workday_max_jobs,
+                                    ingested_cache=active_cache,
+                                    budget=active_budget,
+                                )
+                            )
+                reporter.finish(f"boards={len(boards)}")
+            else:
+                completed_results: list[tuple[dict[str, Any], list[dict[str, Any]], Optional[str]]] = []
+                with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+                    futures = [
+                        executor.submit(
+                            _poll_board_worker,
+                            board,
+                            timeout_sec=timeout_sec,
+                            rate_limiter=rate_limiter,
+                            workday_max_jobs=workday_max_jobs,
+                            ingested_cache=active_cache,
+                            budget=active_budget,
+                        )
+                        for board in boards
+                    ]
+                    for future in concurrent.futures.as_completed(futures):
+                        res = future.result()
+                        completed_results.append(res)
+                        board_item, jobs_list, err_str = res
+                        detail = f"{board_item.get('company', '')} ({board_item.get('ats', '')})"
+                        if err_str:
+                            detail += " err"
+                        else:
+                            detail += f" {len(jobs_list)}j"
+                        reporter.advance(1, detail=detail)
+                reporter.finish(f"boards={len(boards)}")
+                for board, jobs, error_str in completed_results:
+                    _process_board_result(board, jobs, error_str)
     finally:
+        if not dry_run and cache_hit_keys:
+            ingested_cache_mod.touch_last_seen(cache_hit_keys, db_path=db_path)
+        if owns_cache and not dry_run:
+            active_cache.save()
         if run_id is not None:
             finish_notes = f"boards={len(boards)} skipped_stale={stats['skipped_stale']}"
+            if active_budget.stopped_reason is not None:
+                finish_notes += f" stopped_reason={active_budget.stopped_reason}"
             if filter_notes:
                 finish_notes += f" ({', '.join(filter_notes)})"
             db.finish_discovery_run(
@@ -1773,6 +1920,8 @@ def run_ats_discovery(
                 db_path=db_path,
             )
 
+    if active_budget.stopped_reason is not None:
+        stats["stopped_reason"] = active_budget.stopped_reason
     return stats
 
 
@@ -1816,6 +1965,23 @@ def main(argv: Optional[Iterable[str]] = None) -> None:
         default=None,
         help="Filter profile name override",
     )
+    parser.add_argument(
+        "--settings-path",
+        default=None,
+        help="Path to user_data/config/settings.yaml",
+    )
+    parser.add_argument(
+        "--max-new-jobs",
+        type=int,
+        default=None,
+        help="Optional cap on newly inserted unique jobs",
+    )
+    parser.add_argument(
+        "--max-runtime-sec",
+        type=float,
+        default=None,
+        help="Optional runtime cap in seconds",
+    )
 
     args = parser.parse_args(list(argv) if argv is not None else None)
     blocked_companies: Optional[list[str]] = None
@@ -1847,6 +2013,9 @@ def main(argv: Optional[Iterable[str]] = None) -> None:
         dry_run=args.dry_run,
         max_workers=args.max_workers,
         blocked_companies=blocked_companies,
+        settings_path=args.settings_path,
+        max_new_jobs=args.max_new_jobs,
+        max_runtime_sec=args.max_runtime_sec,
     )
     mode_label = " [DRY RUN]" if args.dry_run else ""
     print(

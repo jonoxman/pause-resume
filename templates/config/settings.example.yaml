@@ -12,6 +12,11 @@ llm:
   custom_site_assist_model: null
 
 pipeline:
+  # Discovery Caps & Ingested Cache
+  discover_max_new_jobs: null        # Optional cap on newly inserted unique jobs per run (null = unlimited)
+  discover_max_runtime_sec: null     # Optional discovery runtime cap in seconds (null = unlimited)
+  ingested_cache_ttl_days: 14        # Disk-backed ingested jobs cache TTL in days (0 = disabled)
+
   # AI Fit Filtering
   ai_filter_max_jobs: 20             # Daily AI fit filtering cap (0 = all PREFILTER_PASSED)
   fit_model: "gemini-4-hydrogen-low"

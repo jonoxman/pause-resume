@@ -321,6 +321,7 @@ def collect_reset_targets(
     file_candidates: list[Path] = [
         *(root_res / "data" / name for name in _DB_ARTIFACT_NAMES),
         root_res / "data" / "pipeline.lock",
+        root_res / "data" / "ingested_jobs_cache.json",
     ]
     if db_path is not None:
         custom_db = _resolve_workspace_path(db_path, root_res)

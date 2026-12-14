@@ -9,6 +9,7 @@ from resume_agent.discovery import discover_ats
 from resume_agent.discovery import discover_feeds
 from resume_agent.discovery import discover_jobspy
 from resume_agent.discovery import harvest_boards
+from resume_agent.discovery import ingested_cache as ingested_cache_mod
 from resume_agent.discovery import prefilter
 from resume_agent.discovery import prep_queue
 
@@ -156,6 +157,8 @@ def _print_summary_table(summary: dict[str, Any]) -> None:
         ("boards-pruned", summary["boards_pruned"]),
         ("errors", summary["errors"]),
     ]
+    if summary.get("stopped_reason"):
+        rows.append(("stopped-reason", summary["stopped_reason"]))
     for label, value in rows:
         print(f"  {label:<18} {value}", flush=True)
 
@@ -184,6 +187,11 @@ def run_discovery(
     dry_run: bool = False,
     no_stage: bool = False,
     resolve_redirects_override: Optional[bool] = None,
+    settings_path: Optional[Path | str] = None,
+    max_new_jobs: Optional[int] = None,
+    max_runtime_sec: Optional[float] = None,
+    cache_path: Optional[Path | str] = None,
+    cache_ttl_days: Optional[int] = None,
 ) -> dict[str, Any]:
     """
     Unified discovery orchestrator:
@@ -221,6 +229,24 @@ def run_discovery(
         profile_override=profile_override,
         db_path=db_path,
     )
+    pipe_settings = config_loader.load_settings(settings_path, missing_ok=True)["pipeline"]
+    eff_max_new = max_new_jobs if max_new_jobs is not None else pipe_settings.get("discover_max_new_jobs")
+    eff_max_runtime = (
+        max_runtime_sec
+        if max_runtime_sec is not None
+        else pipe_settings.get("discover_max_runtime_sec")
+    )
+    eff_ttl_days = (
+        int(cache_ttl_days)
+        if cache_ttl_days is not None
+        else int(pipe_settings.get("ingested_cache_ttl_days", 14))
+    )
+    budget = ingested_cache_mod.DiscoveryBudget(
+        max_new_jobs=eff_max_new,
+        max_runtime_sec=eff_max_runtime,
+    )
+    resolved_cache_path = ingested_cache_mod.resolve_cache_path(cache_path, db_path)
+    cache = ingested_cache_mod.IngestedJobsCache(resolved_cache_path, ttl_days=eff_ttl_days)
 
     if harvest_only:
         run_source = "board_harvester"
@@ -275,6 +301,8 @@ def run_discovery(
 
     if not dry_run:
         db.init_db(db_path)
+        if cache.enabled and not resolved_cache_path.exists():
+            cache.seed_from_db(db_path)
         run_id = db.start_discovery_run(source=run_source, notes=base_notes, db_path=db_path)
 
     run_error: Optional[BaseException] = None
@@ -284,7 +312,7 @@ def run_discovery(
             db.sync_manual_boards(sources["ats_boards"], db_path=db_path)
 
         # Step 2: JobSpy discovery (runs before harvesting so new ATS URLs can be harvested in Step 3)
-        if run_jobspy:
+        if run_jobspy and not budget.should_stop():
             print("[Discover] Stage: JobSpy search queries...", flush=True)
             jobspy_stats = discover_jobspy.run_jobspy_discovery(
                 sources_path=sources_path,
@@ -293,10 +321,13 @@ def run_discovery(
                 dry_run=dry_run,
                 resolve_redirects_override=resolve_redirects_override,
                 record_run=False,
+                settings_path=settings_path,
+                ingested_cache=cache,
+                budget=budget,
             )
 
         # Step 2b: Public remote JSON feeds & optional API aggregators (runs before harvesting)
-        if run_feeds or run_apis:
+        if (run_feeds or run_apis) and not budget.should_stop():
             feeds_enabled = bool((sources.get("public_feeds") or {}).get("enabled", False))
             apis_enabled = bool((sources.get("api_aggregators") or {}).get("enabled", False))
             if (run_feeds and feeds_enabled) or (run_apis and apis_enabled):
@@ -310,6 +341,9 @@ def run_discovery(
                 resolve_redirects_override=resolve_redirects_override,
                 blocked_companies=profile_cfg.get("blocked_companies"),
                 record_run=False,
+                settings_path=settings_path,
+                ingested_cache=cache,
+                budget=budget,
             )
 
         # Step 3: Board harvesting (Method A DB URLs and/or Method C search)
@@ -331,7 +365,7 @@ def run_discovery(
                 and run_jobspy
             )
         )
-        if do_method_a or do_method_c:
+        if (do_method_a or do_method_c) and not budget.should_stop():
             print("[Discover] Stage: Board harvesting...", flush=True)
             harvest_stats = harvest_boards.run_harvest(
                 from_db=do_method_a,
@@ -345,7 +379,7 @@ def run_discovery(
             boards_harvested = int(harvest_stats.get("inserted", 0))
 
         # Step 4: Concurrent ATS discovery
-        if run_ats:
+        if run_ats and not budget.should_stop():
             print("[Discover] Stage: ATS board polling...", flush=True)
             ats_stats = discover_ats.run_ats_discovery(
                 sources_path=sources_path,
@@ -357,6 +391,9 @@ def run_discovery(
                 max_workers=max_workers,
                 blocked_companies=profile_cfg.get("blocked_companies"),
                 sync_yaml=dry_run,
+                settings_path=settings_path,
+                ingested_cache=cache,
+                budget=budget,
             )
 
         # Step 5: Prefilter, mark_board_matched, prune_boards, stage queue & export CSV
@@ -387,6 +424,8 @@ def run_discovery(
         run_error = exc
         raise
     finally:
+        if not dry_run:
+            cache.save()
         if not dry_run and run_id is not None:
             fetched_total = (
                 ats_stats.get("fetched", 0)
@@ -409,6 +448,8 @@ def run_discovery(
                 + feeds_stats.get("errors", 0)
             )
             finish_notes = f"{base_notes}, harvested={boards_harvested}, pruned={boards_pruned}"
+            if budget.stopped_reason is not None:
+                finish_notes = f"{finish_notes}, stopped_reason={budget.stopped_reason}"
             if run_error is not None:
                 finish_notes = f"{finish_notes}, failed: {run_error}"
             db.finish_discovery_run(
@@ -457,6 +498,7 @@ def run_discovery(
             + feeds_stats.get("skipped_stale", 0)
         ),
         "skipped_short": jobspy_stats.get("skipped_short", 0),
+        "stopped_reason": budget.stopped_reason,
     }
     _print_summary_table(summary)
     return summary
@@ -523,6 +565,19 @@ def main(argv: Optional[Iterable[str]] = None) -> None:
     parser.add_argument("--db-path", default=str(db.DEFAULT_DB_PATH), help="Path to SQLite jobs.db")
     parser.add_argument("--queue-dir", default=str(prep_queue.DEFAULT_QUEUE_DIR), help="Path to queue/ folder")
     parser.add_argument("--csv-path", default=str(db.DEFAULT_CSV_PATH), help="Path to batch_summary.csv")
+    parser.add_argument("--settings-path", default=None, help="Path to user_data/config/settings.yaml")
+    parser.add_argument(
+        "--max-new-jobs",
+        type=int,
+        default=None,
+        help="Optional cap on newly inserted unique jobs",
+    )
+    parser.add_argument(
+        "--max-runtime-sec",
+        type=float,
+        default=None,
+        help="Optional runtime cap in seconds",
+    )
 
     args = parser.parse_args(list(argv) if argv is not None else None)
     run_discovery(
@@ -548,6 +603,9 @@ def main(argv: Optional[Iterable[str]] = None) -> None:
         dry_run=args.dry_run,
         no_stage=args.no_stage,
         resolve_redirects_override=False if args.no_resolve_redirects else None,
+        settings_path=args.settings_path,
+        max_new_jobs=args.max_new_jobs,
+        max_runtime_sec=args.max_runtime_sec,
     )
 
 

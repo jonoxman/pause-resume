@@ -20,6 +20,7 @@ from resume_agent.core import db
 from resume_agent.core.progress import ProgressReporter
 from resume_agent.discovery import ats_classifier
 from resume_agent.discovery import discover_ats
+from resume_agent.discovery import ingested_cache as ingested_cache_mod
 from resume_agent.discovery import prefilter
 
 logger = logging.getLogger(__name__)
@@ -678,6 +679,9 @@ def _ingest_records(
     dry_run: bool,
     dry_run_seen_keys: set[str],
     db_path: Path | str,
+    ingested_cache: Optional[ingested_cache_mod.IngestedJobsCache] = None,
+    budget: Optional[ingested_cache_mod.DiscoveryBudget] = None,
+    cache_hit_keys: Optional[list[str]] = None,
 ) -> None:
     now_utc = datetime.now(timezone.utc)
     cutoff_dt = (
@@ -687,6 +691,8 @@ def _ingest_records(
     )
 
     for rec in records:
+        if budget is not None and budget.should_stop():
+            break
         counts["fetched"] += 1
         company = str(rec.get("company") or "").strip()
         if _is_company_blocked(company, blocked_raw, blocked_norm):
@@ -698,12 +704,35 @@ def _ingest_records(
             counts["skipped_stale"] += 1
             continue
 
+        raw_url_str = str(rec.get("raw_url") or "").strip()
+        if (
+            not dry_run
+            and ingested_cache is not None
+            and raw_url_str
+            and ingested_cache.contains(raw_url_str)
+        ):
+            counts["duplicates"] += 1
+            if cache_hit_keys is not None:
+                cache_hit_keys.append(raw_url_str)
+            continue
+
         canonical_url, apply_url, ats_type, requires_login = _resolve_url_and_ats(
-            raw_url=str(rec.get("raw_url") or ""),
+            raw_url=raw_url_str,
             secondary_url=str(rec.get("secondary_url") or ""),
             resolve_redirects=resolve_redirects,
             timeout_sec=timeout_sec,
         )
+        if (
+            not dry_run
+            and ingested_cache is not None
+            and canonical_url
+            and ingested_cache.contains(canonical_url)
+        ):
+            counts["duplicates"] += 1
+            if cache_hit_keys is not None:
+                cache_hit_keys.append(canonical_url)
+            continue
+
         title = str(rec.get("role") or "").strip()
         job_id = str(rec.get("job_id") or "").strip()
         location = str(rec.get("location") or "").strip()
@@ -727,6 +756,8 @@ def _ingest_records(
             else:
                 dry_run_seen_keys.add(dedupe_key)
                 counts["inserted"] += 1
+                if budget is not None and budget.record_inserted(1):
+                    break
             continue
 
         _, inserted_new = db.upsert_job(
@@ -746,8 +777,12 @@ def _ingest_records(
             enable_soft_dedupe=True,
             db_path=db_path,
         )
+        if ingested_cache is not None:
+            ingested_cache.add(db.compute_dedupe_key(raw_text, canonical_url or None))
         if inserted_new:
             counts["inserted"] += 1
+            if budget is not None and budget.record_inserted(1):
+                break
         else:
             counts["duplicates"] += 1
 
@@ -762,13 +797,45 @@ def run_feeds_discovery(
     resolve_redirects_override: Optional[bool] = None,
     blocked_companies: Optional[Sequence[str]] = None,
     record_run: bool = True,
-) -> dict[str, int]:
+    settings_path: Optional[Path | str] = None,
+    max_new_jobs: Optional[int] = None,
+    max_runtime_sec: Optional[float] = None,
+    cache_path: Optional[Path | str] = None,
+    cache_ttl_days: Optional[int] = None,
+    ingested_cache: Optional[ingested_cache_mod.IngestedJobsCache] = None,
+    budget: Optional[ingested_cache_mod.DiscoveryBudget] = None,
+) -> dict[str, Any]:
     """
     Polls enabled free remote JSON feeds (Himalayas, Remotive, Jobicy) and/or optional
     env-var-authenticated aggregator APIs (Adzuna, JSearch), normalizes & classifies ATS URLs,
     and upserts into SQLite with soft deduplication (unless dry_run=True).
     """
     sources = config_loader.load_sources(sources_path)
+    pipe_settings = config_loader.load_settings(settings_path, missing_ok=True)["pipeline"]
+    eff_max_new = max_new_jobs if max_new_jobs is not None else pipe_settings.get("discover_max_new_jobs")
+    eff_max_runtime = (
+        max_runtime_sec
+        if max_runtime_sec is not None
+        else pipe_settings.get("discover_max_runtime_sec")
+    )
+    eff_ttl_days = (
+        int(cache_ttl_days)
+        if cache_ttl_days is not None
+        else int(pipe_settings.get("ingested_cache_ttl_days", 14))
+    )
+    active_budget = budget or ingested_cache_mod.DiscoveryBudget(
+        max_new_jobs=eff_max_new,
+        max_runtime_sec=eff_max_runtime,
+    )
+    owns_cache = ingested_cache is None
+    if ingested_cache is not None:
+        active_cache = ingested_cache
+    else:
+        resolved_cache_path = ingested_cache_mod.resolve_cache_path(cache_path, db_path)
+        active_cache = ingested_cache_mod.IngestedJobsCache(resolved_cache_path, ttl_days=eff_ttl_days)
+        if not dry_run and active_cache.enabled and not resolved_cache_path.exists():
+            active_cache.seed_from_db(db_path)
+
     settings = sources["settings"]
     timeout_sec = int(settings["request_timeout_sec"])
     max_job_age_days = settings.get("max_job_age_days")
@@ -784,8 +851,10 @@ def run_feeds_discovery(
     active_feeds = bool(run_feeds and feeds_cfg.get("enabled", False))
     active_apis = bool(run_apis and apis_cfg.get("enabled", False))
 
-    counts = _zero_counts()
+    counts: dict[str, Any] = _zero_counts()
     if not active_feeds and not active_apis:
+        if active_budget.stopped_reason is not None:
+            counts["stopped_reason"] = active_budget.stopped_reason
         return counts
 
     if active_feeds and active_apis:
@@ -805,6 +874,7 @@ def run_feeds_discovery(
 
     blocked_raw, blocked_norm = _build_blocked_company_sets(blocked_companies)
     dry_run_seen_keys: set[str] = set()
+    cache_hit_keys: list[str] = []
 
     try:
         if active_feeds:
@@ -818,6 +888,8 @@ def run_feeds_discovery(
                 reporter = ProgressReporter("Public Feeds", len(enabled_feed_providers))
                 reporter.start()
                 for idx, provider in enumerate(enabled_feed_providers):
+                    if active_budget.should_stop():
+                        break
                     if idx > 0 and feed_delay > 0:
                         time.sleep(feed_delay)
                     sub_cfg = feeds_cfg.get(provider) or {}
@@ -845,6 +917,9 @@ def run_feeds_discovery(
                             dry_run=dry_run,
                             dry_run_seen_keys=dry_run_seen_keys,
                             db_path=db_path,
+                            ingested_cache=active_cache,
+                            budget=active_budget,
+                            cache_hit_keys=cache_hit_keys,
                         )
                         reporter.advance(1, detail=f"{provider} ({len(recs)} rows)")
                     except Exception as exc:
@@ -853,7 +928,7 @@ def run_feeds_discovery(
                         reporter.advance(1, detail=f"{provider} (error)")
                 reporter.finish(f"fetched={counts['fetched']} inserted={counts['inserted']}")
 
-        if active_apis:
+        if active_apis and not active_budget.should_stop():
             api_delay = float(apis_cfg.get("delay_between_requests_sec", 1.0))
             enabled_api_providers = [
                 name
@@ -864,6 +939,8 @@ def run_feeds_discovery(
                 reporter = ProgressReporter("API Aggregators", len(enabled_api_providers))
                 reporter.start()
                 for idx, provider in enumerate(enabled_api_providers):
+                    if active_budget.should_stop():
+                        break
                     if idx > 0 and api_delay > 0:
                         time.sleep(api_delay)
                     sub_cfg = apis_cfg.get(provider) or {}
@@ -888,6 +965,9 @@ def run_feeds_discovery(
                             dry_run=dry_run,
                             dry_run_seen_keys=dry_run_seen_keys,
                             db_path=db_path,
+                            ingested_cache=active_cache,
+                            budget=active_budget,
+                            cache_hit_keys=cache_hit_keys,
                         )
                         reporter.advance(1, detail=f"{provider} ({len(recs)} rows)")
                     except Exception as exc:
@@ -896,20 +976,29 @@ def run_feeds_discovery(
                         reporter.advance(1, detail=f"{provider} (error)")
                 reporter.finish(f"fetched={counts['fetched']} inserted={counts['inserted']}")
     finally:
+        if not dry_run and cache_hit_keys:
+            ingested_cache_mod.touch_last_seen(cache_hit_keys, db_path=db_path)
+        if owns_cache and not dry_run:
+            active_cache.save()
         if run_id is not None:
+            run_notes = (
+                f"skipped_stale={counts['skipped_stale']} "
+                f"skipped_blocked={counts['skipped_blocked']}"
+            )
+            if active_budget.stopped_reason is not None:
+                run_notes += f" stopped_reason={active_budget.stopped_reason}"
             db.finish_discovery_run(
                 run_id,
                 fetched_count=counts["fetched"],
                 inserted_count=counts["inserted"],
                 duplicate_count=counts["duplicates"],
                 error_count=counts["errors"],
-                notes=(
-                    f"skipped_stale={counts['skipped_stale']} "
-                    f"skipped_blocked={counts['skipped_blocked']}"
-                ),
+                notes=run_notes,
                 db_path=db_path,
             )
 
+    if active_budget.stopped_reason is not None:
+        counts["stopped_reason"] = active_budget.stopped_reason
     return counts
 
 
@@ -930,6 +1019,9 @@ def main(argv: Optional[Iterable[str]] = None) -> dict[str, int]:
     parser.add_argument("--filters-path", default=None, help="Path to user_data/config/filters.yaml.")
     parser.add_argument("--profile", default=None, help="Filter profile override.")
     parser.add_argument("--db-path", default=str(db.DEFAULT_DB_PATH), help="Path to SQLite jobs.db.")
+    parser.add_argument("--settings-path", default=None, help="Path to user_data/config/settings.yaml.")
+    parser.add_argument("--max-new-jobs", type=int, default=None, help="Optional cap on newly inserted unique jobs.")
+    parser.add_argument("--max-runtime-sec", type=float, default=None, help="Optional runtime cap in seconds.")
 
     args = parser.parse_args(list(argv) if argv is not None else None)
 
@@ -963,6 +1055,9 @@ def main(argv: Optional[Iterable[str]] = None) -> dict[str, int]:
         resolve_redirects_override=False if args.no_resolve_redirects else None,
         blocked_companies=blocked_companies,
         record_run=True,
+        settings_path=args.settings_path,
+        max_new_jobs=args.max_new_jobs,
+        max_runtime_sec=args.max_runtime_sec,
     )
     prefix = "[DRY-RUN] " if args.dry_run else ""
     print(

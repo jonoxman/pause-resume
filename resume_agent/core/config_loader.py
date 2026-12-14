@@ -1687,6 +1687,12 @@ def _require_pos_number(val: Any, path_label: str) -> int | float:
     return val
 
 
+def _validate_optional_pos_number(val: Any, path_label: str) -> Optional[int | float]:
+    if val is None:
+        return None
+    return _require_pos_number(val, path_label)
+
+
 def _validate_section_fields(
     raw_cfg: Any,
     path_label: str,
@@ -1840,6 +1846,9 @@ def get_effective_max_resume_pages(settings_cfg: Optional[Mapping[str, Any]]) ->
 
 
 _SETTINGS_PIPELINE_SPECS: dict[str, tuple[Any, Any]] = {
+    "discover_max_new_jobs": (None, _validate_optional_pos_int),
+    "discover_max_runtime_sec": (None, _validate_optional_pos_number),
+    "ingested_cache_ttl_days": (14, _require_nonneg_int),
     "ai_filter_max_jobs": (20, _require_nonneg_int),
     "fit_model": ("gemini-4-hydrogen-low", _require_str),
     "fit_batch_size": (10, _require_pos_int),

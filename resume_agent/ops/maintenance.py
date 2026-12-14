@@ -475,12 +475,13 @@ def cleanup_artifacts(
     screenshot_retention_days: Optional[int] = None,
     digest_dir: Optional[Path | str] = None,
     digest_retention_days: Optional[int] = None,
+    ingested_cache_path: Optional[Path | str] = None,
     settings_path: Optional[Path | str] = None,
     operations_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Removes expired PNG screenshots and optionally expired Markdown digests."""
+    """Removes expired PNG screenshots, expired Markdown digests, and expired ingested-cache entries."""
     ops_cfg = config_loader.load_settings(
         settings_path if settings_path is not None else operations_path,
         missing_ok=True,
@@ -529,6 +530,26 @@ def cleanup_artifacts(
             dry_run=dry_run,
         )
 
+    cache_pruned = 0
+    resolved_cache_path = (
+        Path(ingested_cache_path)
+        if ingested_cache_path is not None
+        else _resolve_project_path("data/ingested_jobs_cache.json")
+    )
+    if resolved_cache_path.exists():
+        from resume_agent.discovery.ingested_cache import IngestedJobsCache
+
+        cache_ttl = int(ops_cfg["pipeline"].get("ingested_cache_ttl_days", 14))
+        if cache_ttl <= 0:
+            if not dry_run:
+                resolved_cache_path.unlink(missing_ok=True)
+            cache_pruned = 1
+        else:
+            cache = IngestedJobsCache(resolved_cache_path, ttl_days=cache_ttl)
+            cache_pruned = cache.last_pruned_count
+            if cache_pruned > 0 and not dry_run:
+                cache.save()
+
     return {
         "screenshots_checked": ss_checked,
         "screenshots_removed": len(ss_removed),
@@ -536,6 +557,7 @@ def cleanup_artifacts(
         "digests_checked": digests_checked,
         "digests_removed": len(digests_removed),
         "removed_digests": digests_removed,
+        "ingested_cache_pruned": cache_pruned,
         "dry_run": dry_run,
     }
 

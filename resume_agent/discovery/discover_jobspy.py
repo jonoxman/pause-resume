@@ -14,6 +14,7 @@ import pandas as pd
 from jobspy import scrape_jobs
 
 from resume_agent.discovery import ats_classifier
+from resume_agent.discovery import ingested_cache as ingested_cache_mod
 from resume_agent.discovery import linkedin_search_fallback
 from resume_agent.core import config_loader
 from resume_agent.core import db
@@ -161,6 +162,20 @@ def _format_raw_text(
         ]
     )
     return f"{header}\n\n{description[:MAX_DESCRIPTION_CHARS]}"
+
+
+def _candidate_raw_url(row: Mapping[str, Any]) -> str:
+    """Returns the un-redirected candidate URL for early cache checks."""
+    job_url = _clean_str(row, "job_url")
+    job_url_direct = _clean_str(row, "job_url_direct")
+    site = _clean_str(row, "site").lower()
+    is_linkedin = site == "linkedin" or "linkedin.com" in job_url.lower()
+    has_external_direct = bool(job_url_direct) and not (
+        is_linkedin and "linkedin.com" in job_url_direct.lower()
+    )
+    if is_linkedin and not has_external_direct:
+        return job_url
+    return job_url_direct or job_url
 
 
 def _resolve_urls_and_ats(
@@ -404,12 +419,43 @@ def run_jobspy_discovery(
     dry_run: bool = False,
     resolve_redirects_override: Optional[bool] = None,
     record_run: bool = True,
-) -> dict[str, int]:
+    settings_path: Optional[Path | str] = None,
+    max_new_jobs: Optional[int] = None,
+    max_runtime_sec: Optional[float] = None,
+    cache_path: Optional[Path | str] = None,
+    cache_ttl_days: Optional[int] = None,
+    ingested_cache: Optional[ingested_cache_mod.IngestedJobsCache] = None,
+    budget: Optional[ingested_cache_mod.DiscoveryBudget] = None,
+) -> dict[str, Any]:
     """
     Runs enabled JobSpy search queries from user_data/config/sources.yaml, normalizes & classifies
     discovered listings, and upserts valid rows into SQLite (unless dry_run=True).
     """
     sources = config_loader.load_sources(sources_path)
+    pipe_settings = config_loader.load_settings(settings_path, missing_ok=True)["pipeline"]
+    eff_max_new = max_new_jobs if max_new_jobs is not None else pipe_settings.get("discover_max_new_jobs")
+    eff_max_runtime = (
+        max_runtime_sec
+        if max_runtime_sec is not None
+        else pipe_settings.get("discover_max_runtime_sec")
+    )
+    eff_ttl_days = (
+        int(cache_ttl_days)
+        if cache_ttl_days is not None
+        else int(pipe_settings.get("ingested_cache_ttl_days", 14))
+    )
+    active_budget = budget or ingested_cache_mod.DiscoveryBudget(
+        max_new_jobs=eff_max_new,
+        max_runtime_sec=eff_max_runtime,
+    )
+    owns_cache = ingested_cache is None
+    if ingested_cache is not None:
+        active_cache = ingested_cache
+    else:
+        resolved_cache_path = ingested_cache_mod.resolve_cache_path(cache_path, db_path)
+        active_cache = ingested_cache_mod.IngestedJobsCache(resolved_cache_path, ttl_days=eff_ttl_days)
+        if not dry_run and active_cache.enabled and not resolved_cache_path.exists():
+            active_cache.seed_from_db(db_path)
     settings = sources["settings"]
     jobspy_cfg = sources["jobspy_searches"]
 
@@ -450,6 +496,7 @@ def run_jobspy_discovery(
         )
 
     dry_run_seen_keys: set[str] = set()
+    cache_hit_keys: list[str] = []
     now_utc = datetime.now(timezone.utc)
     linkedin_calls_made = 0
     last_linkedin_call_mono: Optional[float] = None
@@ -484,6 +531,8 @@ def run_jobspy_discovery(
 
     try:
         for idx, query in enumerate(selected_queries):
+            if active_budget.should_stop():
+                break
             if idx > 0 and delay_sec > 0:
                 time.sleep(delay_sec)
 
@@ -666,6 +715,12 @@ def run_jobspy_discovery(
                         counts["skipped_stale"] += 1
                         continue
 
+                cand_url = _candidate_raw_url(row)
+                if not dry_run and cand_url and active_cache.contains(cand_url):
+                    counts["duplicates"] += 1
+                    cache_hit_keys.append(cand_url)
+                    continue
+
                 job_id = _clean_str(row, "id")
                 workplace_type = _determine_workplace_type(row)
                 surviving.append(
@@ -709,6 +764,13 @@ def run_jobspy_discovery(
                 ats_type,
                 requires_login,
             ) in zip(surviving, resolved_list):
+                if active_budget.should_stop():
+                    break
+                if not dry_run and canonical_url and active_cache.contains(canonical_url):
+                    counts["duplicates"] += 1
+                    cache_hit_keys.append(canonical_url)
+                    continue
+
                 raw_text = _format_raw_text(
                     company=company,
                     title=title,
@@ -726,6 +788,8 @@ def run_jobspy_discovery(
                     else:
                         dry_run_seen_keys.add(dedupe_key)
                         counts["inserted"] += 1
+                        if active_budget.record_inserted(1):
+                            break
                     continue
 
                 posted_at_iso = (
@@ -750,20 +814,29 @@ def run_jobspy_discovery(
                     enable_soft_dedupe=True,
                     db_path=db_path,
                 )
+                active_cache.add(db.compute_dedupe_key(raw_text, canonical_url or None))
                 if inserted_new:
                     counts["inserted"] += 1
+                    if active_budget.record_inserted(1):
+                        break
                 else:
                     counts["duplicates"] += 1
             query_reporter.advance(1, detail=f"{query_name} ({len(records)} rows)")
         if selected_queries:
             query_reporter.finish(f"fetched={counts['fetched']} inserted={counts['inserted']}")
     finally:
+        if not dry_run and cache_hit_keys:
+            ingested_cache_mod.touch_last_seen(cache_hit_keys, db_path=db_path)
+        if owns_cache and not dry_run:
+            active_cache.save()
         if run_id is not None:
             run_notes = (
                 f"queries={len(selected_queries)} "
                 f"skipped_short={counts['skipped_short']} "
                 f"skipped_stale={counts['skipped_stale']}"
             )
+            if active_budget.stopped_reason is not None:
+                run_notes += f" stopped_reason={active_budget.stopped_reason}"
             db.finish_discovery_run(
                 run_id,
                 fetched_count=counts["fetched"],
@@ -784,6 +857,8 @@ def run_jobspy_discovery(
         counts["skipped_stale"],
         counts["errors"],
     )
+    if active_budget.stopped_reason is not None:
+        counts["stopped_reason"] = active_budget.stopped_reason
     return counts
 
 
@@ -806,6 +881,23 @@ def main(argv: Optional[Iterable[str]] = None) -> dict[str, int]:
         default=str(db.DEFAULT_DB_PATH),
         help="Path to SQLite jobs.db.",
     )
+    parser.add_argument(
+        "--settings-path",
+        default=None,
+        help="Path to user_data/config/settings.yaml.",
+    )
+    parser.add_argument(
+        "--max-new-jobs",
+        type=int,
+        default=None,
+        help="Optional cap on newly inserted unique jobs.",
+    )
+    parser.add_argument(
+        "--max-runtime-sec",
+        type=float,
+        default=None,
+        help="Optional runtime cap in seconds.",
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     resolve_override: Optional[bool] = False if args.no_resolve_redirects else None
@@ -816,6 +908,9 @@ def main(argv: Optional[Iterable[str]] = None) -> dict[str, int]:
         dry_run=args.dry_run,
         resolve_redirects_override=resolve_override,
         record_run=True,
+        settings_path=args.settings_path,
+        max_new_jobs=args.max_new_jobs,
+        max_runtime_sec=args.max_runtime_sec,
     )
     prefix = "[DRY-RUN] " if args.dry_run else ""
     print(
