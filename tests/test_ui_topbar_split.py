@@ -254,21 +254,25 @@ def test_topbar_notification_hints_kpi_links_and_quick_actions_split(tmp_path: P
                 "() => document.getElementById('filter-status')?.value === 'PREFILTER_PASSED'"
             )
 
-            # 3) 6 Quick Actions tiles, AI icons ONLY on Filter / Tailor / Batch Apply, eligible counts
-            assert page.locator("#quick-actions-strip .quick-action-tile").count() == 6
+            # 3) 8 Quick Actions tiles, AI icons ONLY on Filter / Tailor / Apply, eligible counts
+            assert page.locator("#quick-actions-strip .quick-action-tile").count() == 8
+            assert page.locator("#qa-initialize .qa-title").inner_text().strip() == "Initialize"
             assert page.locator("#qa-discover .qa-title").inner_text().strip() == "Find Jobs"
             assert page.locator("#qa-refilter .qa-title").inner_text().strip() == "Pre-Filter"
             assert page.locator("#qa-ai-filter .qa-title").inner_text().strip() == "Filter"
             assert page.locator("#qa-tailor .qa-title").inner_text().strip() == "Tailor"
-            assert page.locator("#qa-batch-apply .qa-title").inner_text().strip() == "Batch Apply"
+            assert page.locator("#qa-batch-apply .qa-title").inner_text().strip() == "Apply"
             assert page.locator("#qa-maintenance .qa-title").inner_text().strip() == "Maintenance"
+            assert page.locator("#qa-run-pipeline .qa-title").inner_text().strip() == "Run Whole Pipeline"
 
+            assert page.locator("#qa-initialize .qa-ai-icon").count() == 0
             assert page.locator("#qa-discover .qa-ai-icon").count() == 0
             assert page.locator("#qa-refilter .qa-ai-icon").count() == 0
             assert page.locator("#qa-ai-filter .qa-ai-icon").count() == 1
             assert page.locator("#qa-tailor .qa-ai-icon").count() == 1
             assert page.locator("#qa-batch-apply .qa-ai-icon").count() == 1
             assert page.locator("#qa-maintenance .qa-ai-icon").count() == 0
+            assert page.locator("#qa-run-pipeline .qa-ai-icon").count() == 0
 
             assert page.locator("#qa-discover-eligible").inner_text().strip() == "4 active boards"
             assert page.locator("#qa-refilter-eligible").inner_text().strip() == "12 eligible"
@@ -279,8 +283,8 @@ def test_topbar_notification_hints_kpi_links_and_quick_actions_split(tmp_path: P
             assert page.locator("#qa-maintenance-eligible").inner_text().strip() == "37 tracked"
 
             # Trigger Filter (#qa-ai-filter) -> sends max_jobs="all" & refreshes AI quota on finish
-            page.locator("#qa-ai-filter").click()
-            page.locator("#qa-ai-filter").click()
+            page.locator("#qa-ai-filter .qa-head").click()
+            page.locator("#qa-ai-filter .qa-head").click()
             page.wait_for_function(
                 "() => document.querySelector('#qa-ai-filter')?.classList.contains('is-loading')"
             )

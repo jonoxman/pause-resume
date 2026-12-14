@@ -127,7 +127,35 @@ def _common_route_handler(
         route.fulfill(
             status=200,
             headers={"content-type": "application/json"},
-            body=json.dumps({"board_counts": {"active": 2, "total": 3}}),
+            body=json.dumps(
+                {
+                    "board_counts": {"active": 2, "total": 3},
+                    "status_counts": {
+                        "DISCOVERED": 10,
+                        "PREFILTER_PASSED": 5,
+                        "AI_FILTER_PASSED": 4,
+                        "TAILORED": 3,
+                        "READY_FOR_REVIEW": 2,
+                    },
+                    "eligible_counts": {
+                        "prefilter": 10,
+                        "ai_filter": 5,
+                        "tailor": 4,
+                        "batch_apply": 3,
+                        "maintenance": 24,
+                    },
+                    "action_statuses": {
+                        "initialize": {"color": "green", "reason": "Ready", "prereqs": []},
+                        "discover": {"color": "green", "reason": "Ready", "prereqs": []},
+                        "prefilter": {"color": "green", "reason": "10 eligible", "prereqs": []},
+                        "ai-filter": {"color": "green", "reason": "5 eligible", "prereqs": []},
+                        "tailor": {"color": "green", "reason": "4 eligible", "prereqs": []},
+                        "batch-apply": {"color": "green", "reason": "3 eligible", "prereqs": []},
+                        "maintenance": {"color": "green", "reason": "Ready", "prereqs": []},
+                        "run-pipeline": {"color": "green", "reason": "Ready", "prereqs": []},
+                    },
+                }
+            ),
         )
         return
 
@@ -254,15 +282,17 @@ def test_quick_actions_structure_five_tiles_section_header_and_zero_cdn(tmp_path
             assert page.locator("#qa-review-answers").count() == 0
 
             tiles = page.locator("#quick-actions-strip .quick-action-tile")
-            assert tiles.count() == 6
+            assert tiles.count() == 8
 
             expected = [
+                ("qa-initialize", "Initialize"),
                 ("qa-discover", "Find Jobs"),
                 ("qa-refilter", "Pre-Filter"),
                 ("qa-ai-filter", "Filter"),
                 ("qa-tailor", "Tailor"),
-                ("qa-batch-apply", "Batch Apply"),
+                ("qa-batch-apply", "Apply"),
                 ("qa-maintenance", "Maintenance"),
+                ("qa-run-pipeline", "Run Whole Pipeline"),
             ]
             actual = [
                 (
@@ -396,40 +426,44 @@ def test_quick_actions_concurrency_lock_blocks_and_shows_error_toast(tmp_path: P
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
             # Start Discover (2 clicks)
-            page.locator("#qa-discover").click()
-            page.locator("#qa-discover").click()
+            page.locator("#qa-discover .qa-head").click()
+            page.locator("#qa-discover .qa-head").click()
             page.wait_for_function(
                 "() => document.getElementById('qa-discover')?.classList.contains('is-loading')"
             )
             assert page.locator("#qa-discover .quick-action-spinner").is_visible()
             assert len(recorded_calls) == 1
 
-            # All other 5 tiles must be .is-blocked
-            for other_id in ("#qa-refilter", "#qa-ai-filter", "#qa-tailor", "#qa-batch-apply", "#qa-maintenance"):
+            # Conflicting tiles (#qa-maintenance, #qa-run-pipeline) must be .is-blocked
+            for other_id in ("#qa-maintenance", "#qa-run-pipeline"):
                 assert "is-blocked" in (page.locator(other_id).get_attribute("class") or "")
                 assert page.locator(f"{other_id} .quick-action-spinner").is_hidden()
 
-            # Clicking any other tile (even twice) must NOT start a task, must NOT arm confirmation,
+            # Non-conflicting tiles (#qa-refilter, #qa-ai-filter, #qa-tailor, #qa-batch-apply) are NOT blocked
+            for compat_id in ("#qa-refilter", "#qa-ai-filter", "#qa-tailor", "#qa-batch-apply"):
+                assert "is-blocked" not in (page.locator(compat_id).get_attribute("class") or "")
+
+            # Clicking any conflicting tile (even twice) must NOT start a task, must NOT arm confirmation,
             # must display an error toast, and must preserve #qa-discover's spinner.
-            for other_id in ("#qa-ai-filter", "#qa-tailor", "#qa-refilter", "#qa-maintenance"):
-                page.locator(other_id).click()
-                page.locator(other_id).click()
+            for other_id in ("#qa-maintenance", "#qa-run-pipeline"):
+                page.locator(f"{other_id} .qa-head").click()
+                page.locator(f"{other_id} .qa-head").click()
                 assert page.locator(".quick-action-tile.is-confirming").count() == 0
                 assert len(recorded_calls) == 1
 
                 notice = page.locator("#action-notice-bar")
                 assert notice.is_visible()
                 assert "error" in (notice.get_attribute("class") or "")
-                assert "already running" in notice.inner_text().lower()
+                assert "while discover is running" in notice.inner_text().lower()
 
                 assert "is-loading" in (page.locator("#qa-discover").get_attribute("class") or "")
                 assert page.locator("#qa-discover .quick-action-spinner").is_visible()
 
-            # Clicking the running tile itself also shows error toast and does not start another task
-            page.locator("#qa-discover").click()
+            # Clicking the running tile itself once arms 2-click stop (.is-confirming-stop) without starting another task
+            page.locator("#qa-discover .qa-head").click()
             assert len(recorded_calls) == 1
             assert page.locator(".quick-action-tile.is-confirming").count() == 0
-            assert "error" in (page.locator("#action-notice-bar").get_attribute("class") or "")
+            assert "is-confirming-stop" in (page.locator("#qa-discover").get_attribute("class") or "")
 
             # Finish task -> lock releases and tiles can execute again
             task_poll_state["running"] = False
@@ -440,11 +474,11 @@ def test_quick_actions_concurrency_lock_blocks_and_shows_error_toast(tmp_path: P
             )
             assert page.locator(".quick-action-tile.is-blocked").count() == 0
 
-            page.locator("#qa-refilter").click()
+            page.locator("#qa-refilter .qa-head").click()
             assert "is-confirming" in (page.locator("#qa-refilter").get_attribute("class") or "")
-            page.locator("#qa-refilter").click()
+            page.locator("#qa-refilter .qa-head").click()
             page.wait_for_timeout(150)
-            assert ("/api/jobs/refilter", {}) in recorded_calls
+            assert any(path == "/api/jobs/refilter" for path, _ in recorded_calls)
             assert not errors
         finally:
             browser.close()
@@ -485,17 +519,18 @@ def test_quick_actions_sync_refilter_lock_prevents_concurrent_clicks(tmp_path: P
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
             # Arm and trigger sync refilter (route is held in-flight)
-            page.locator("#qa-refilter").click()
-            page.locator("#qa-refilter").click()
+            page.locator("#qa-refilter .qa-head").click()
+            page.locator("#qa-refilter .qa-head").click()
             page.wait_for_function(
                 "() => document.getElementById('qa-refilter')?.classList.contains('is-loading')"
             )
             assert len(held_refilter_routes) == 1
             assert page.locator("#qa-refilter .quick-action-spinner").is_visible()
-            assert "is-blocked" in (page.locator("#qa-discover").get_attribute("class") or "")
+            assert "is-blocked" in (page.locator("#qa-maintenance").get_attribute("class") or "")
+            assert "is-blocked" in (page.locator("#qa-run-pipeline").get_attribute("class") or "")
 
-            # Clicking #qa-discover while refilter is in-flight must not arm or call backend
-            page.locator("#qa-discover").click()
+            # Clicking #qa-maintenance while refilter is in-flight must not arm or call backend
+            page.locator("#qa-maintenance .qa-head").click()
             assert page.locator(".quick-action-tile.is-confirming").count() == 0
             assert len(recorded_calls) == 1
             assert "error" in (page.locator("#action-notice-bar").get_attribute("class") or "")
@@ -551,7 +586,7 @@ def test_quick_actions_outside_click_cancels_confirm_immediately(tmp_path: Path)
             assert recorded_calls == []
 
             # Re-arm and click another outside element (e.g. a tab button)
-            page.locator("#qa-refilter").click()
+            page.locator("#qa-refilter .qa-head").click()
             assert "is-confirming" in (page.locator("#qa-refilter").get_attribute("class") or "")
             page.locator('.tab-btn[data-tab="jobs"]').click()
             assert "is-confirming" not in (page.locator("#qa-refilter").get_attribute("class") or "")

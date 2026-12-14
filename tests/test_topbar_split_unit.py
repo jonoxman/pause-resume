@@ -474,6 +474,36 @@ def test_ui_ai_filter_confirm_outside_cancel_lock_and_quota_refresh(tmp_path: Pa
                     )
                     return
 
+                if parsed.path == "/api/summary" and req.method == "GET":
+                    route.fulfill(
+                        status=200,
+                        headers={"content-type": "application/json"},
+                        body=json.dumps(
+                            {
+                                "status_counts": {
+                                    "DISCOVERED": 10,
+                                    "PREFILTER_PASSED": 5,
+                                    "AI_FILTER_PASSED": 3,
+                                    "TAILORED": 2,
+                                    "READY_FOR_REVIEW": 1,
+                                },
+                                "eligible_counts": {
+                                    "prefilter": 10,
+                                    "ai_filter": 5,
+                                    "tailor": 3,
+                                    "batch_apply": 2,
+                                    "maintenance": 21,
+                                },
+                                "action_statuses": {
+                                    "ai-filter": {"color": "green", "reason": "5 eligible", "prereqs": []},
+                                    "tailor": {"color": "green", "reason": "3 eligible", "prereqs": []},
+                                    "maintenance": {"color": "green", "reason": "Ready", "prereqs": []},
+                                },
+                            }
+                        ),
+                    )
+                    return
+
                 if parsed.path == "/api/ops/tasks/current":
                     route.fulfill(
                         status=200,
@@ -530,16 +560,17 @@ def test_ui_ai_filter_confirm_outside_cancel_lock_and_quota_refresh(tmp_path: Pa
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
             ai_filter_tile = page.locator("#qa-ai-filter")
+            ai_filter_head = page.locator("#qa-ai-filter .qa-head")
 
             # 1) Outside-click cancels confirmation immediately
-            ai_filter_tile.click()
+            ai_filter_head.click()
             assert "is-confirming" in (ai_filter_tile.get_attribute("class") or "")
             page.locator("#tile-notifications").click()
             assert "is-confirming" not in (ai_filter_tile.get_attribute("class") or "")
             assert recorded_posts == []
 
             # 2) 2-second auto-revert when unconfirmed
-            ai_filter_tile.click()
+            ai_filter_head.click()
             assert "is-confirming" in (ai_filter_tile.get_attribute("class") or "")
             page.wait_for_function(
                 "() => !document.getElementById('qa-ai-filter')?.classList.contains('is-confirming')",
@@ -547,19 +578,19 @@ def test_ui_ai_filter_confirm_outside_cancel_lock_and_quota_refresh(tmp_path: Pa
             )
             assert recorded_posts == []
 
-            # 3) 2-click confirm -> POST /api/ops/ai-filter + concurrency lock on other 5 tiles
-            ai_filter_tile.click()
-            ai_filter_tile.click()
+            # 3) 2-click confirm -> POST /api/ops/ai-filter + conflict lock on incompatible tiles
+            ai_filter_head.click()
+            ai_filter_head.click()
             page.wait_for_function(
                 "() => document.getElementById('qa-ai-filter')?.classList.contains('is-loading')"
             )
             assert ("/api/ops/ai-filter", {"max_jobs": 15, "dry_run": False}) in recorded_posts
 
-            for other_id in ("#qa-discover", "#qa-refilter", "#qa-tailor", "#qa-batch-apply", "#qa-maintenance"):
+            for other_id in ("#qa-maintenance", "#qa-run-pipeline"):
                 assert "is-blocked" in (page.locator(other_id).get_attribute("class") or "")
 
             # Clicking a blocked tile shows error notice and does not arm confirmation
-            page.locator("#qa-tailor").click()
+            page.locator("#qa-maintenance .qa-head").click()
             assert page.locator(".quick-action-tile.is-confirming").count() == 0
             assert "error" in (page.locator("#action-notice-bar").get_attribute("class") or "")
 
