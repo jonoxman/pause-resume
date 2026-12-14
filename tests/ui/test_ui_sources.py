@@ -97,10 +97,16 @@ def test_sources_tab_js_served_and_no_cdns(tmp_path: Path) -> None:
     assert "loadSummary" in js
     assert ">Save</button>" in js
 
-    # Item 5: inline add-board pinned selector
-    assert 'id="add-board-pinned"' in js
-    assert "pinned: pinnedEl ? pinnedEl.value === \"true\" : true" in js
-    assert 'if (pinnedEl) pinnedEl.value = "true";' in js
+    # UX-1.17: single URL quick-add input + "Add Board" button (replaces 3-field + pinned form)
+    assert 'id="add-board-url"' in js
+    assert 'id="add-board-submit-btn"' in js
+    assert ">Add Board</button>" in js
+    assert 'id="add-board-error"' in js
+    assert "/api/boards/from-url" in js
+    assert 'id="add-board-pinned"' not in js
+    assert 'id="add-board-ats"' not in js
+    assert 'id="add-board-slug"' not in js
+    assert 'id="add-board-region"' not in js
 
     # Item 6: no raw <fieldset> or unstyled .form-grid
     assert "<fieldset>" not in js

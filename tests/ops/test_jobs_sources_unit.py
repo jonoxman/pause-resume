@@ -256,7 +256,8 @@ def test_recalculate_deterministic_fit_preserves_llm_score_and_reason(tmp_path: 
             "profile_path": env["profile_path"],
         },
     )
-    assert 0.0 < res["resume_match_score"] <= 1.0
+    assert 1 <= res["resume_match_score"] <= 10
+    assert isinstance(res["resume_match_score"], int)
     assert "BM25=" in res["deterministic_fit_reason"]
     assert "Skills=" in res["deterministic_fit_reason"]
     assert res["job"]["fit_score"] == 4
@@ -313,14 +314,14 @@ def test_recalculate_deterministic_fit_missing_bank_and_unknown_job(
             config={"resume_bank_dir": tmp_path / "does_not_exist"},
         )
 
-    # When default bank is absent and no explicit dir given, gracefully falls back to 0.0
+    # When default bank is absent and no explicit dir given, gracefully falls back to 1 (minimum 1-10 scale)
     monkeypatch.setattr(
         config_loader,
         "get_default_resume_bank_dir",
         lambda: tmp_path / "missing_default_bank",
     )
     fallback = fit_recalculator.recalculate_deterministic_fit(db_file, jid, config={})
-    assert fallback["resume_match_score"] == 0.0
+    assert fallback["resume_match_score"] == 1
     assert "Resume bank not found" in fallback["deterministic_fit_reason"]
     assert fallback["job"]["fit_score"] == 8
     assert fallback["job"]["fit_reason"] == "Keep me"
