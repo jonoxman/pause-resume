@@ -366,7 +366,7 @@ def create_ops_admin_router(ctx: DashboardContext) -> APIRouter:
                     detail=f"Unknown filter profile '{active_name}'.",
                 )
             if eff_min_resume is not None:
-                profiles[active_name]["min_resume_match_score"] = float(eff_min_resume)
+                profiles[active_name]["min_resume_match_score"] = int(eff_min_resume)
             if eff_min_llm is not None:
                 profiles[active_name]["min_llm_fit_score"] = int(eff_min_llm)
             try:

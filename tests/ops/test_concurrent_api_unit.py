@@ -496,7 +496,7 @@ def test_quick_settings_isolation_partial_updates_and_validation(tmp_path: Path)
     # Partial update: filters only (settings_updated should be False)
     r2 = client.patch(
         "/api/ops/quick-settings",
-        json={"min_resume_match_score": 0.35, "min_llm_fit_score": 7},
+        json={"min_resume_match_score": 4, "min_llm_fit_score": 7},
     )
     assert r2.status_code == 200
     b2 = r2.json()
@@ -504,7 +504,7 @@ def test_quick_settings_isolation_partial_updates_and_validation(tmp_path: Path)
     assert b2["filters_updated"] is True
     persisted_filters = config_loader.load_filters(ws["filters_path"])
     active = persisted_filters["active_profile"]
-    assert persisted_filters["profiles"][active]["min_resume_match_score"] == pytest.approx(0.35)
+    assert persisted_filters["profiles"][active]["min_resume_match_score"] == 4
     assert persisted_filters["profiles"][active]["min_llm_fit_score"] == 7
 
     # Validation failures -> 422

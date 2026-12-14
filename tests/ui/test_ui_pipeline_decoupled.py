@@ -83,8 +83,6 @@ def test_settings_pipeline_subtab_and_distinct_sections(tmp_path: Path) -> None:
     for key in (
         "pipe.ai_filter_max_jobs",
         "pipe.fit_batch_size",
-        "pipe.fit_max_workers",
-        "pipe.fit_timeout_sec",
     ):
         assert key in ai_section, f"Missing {key} in Filter (AI) section"
 
@@ -92,8 +90,6 @@ def test_settings_pipeline_subtab_and_distinct_sections(tmp_path: Path) -> None:
     for key in (
         "pipe.max_tailor_per_run",
         "pipe.tailor_batch_size",
-        "pipe.tailor_max_workers",
-        "pipe.tailor_timeout_sec",
         "pipe.allow_tailor_without_ai_filter",
         "pipe.run_stale_check_before_tailor",
         "pipe.allow_multi_page_resume",
@@ -104,9 +100,8 @@ def test_settings_pipeline_subtab_and_distinct_sections(tmp_path: Path) -> None:
     prompts_js = client.get("/static/settings_prompts.js").text.replace("\r\n", "\n")
     ai_cfg_body = _extract_js_block(prompts_js, "function renderAiSettingsConfig(container, s)")
     for key in (
-        "llm.fit_model",
-        "llm.tailor_model",
-        "llm.tailor_fallback_model",
+        "llm.default_model",
+        "llm.cli_command",
     ):
         assert key in ai_cfg_body, f"Missing {key} in AI Settings config"
 
@@ -118,50 +113,18 @@ def test_operations_tab_ordered_steps_and_endpoints(tmp_path: Path) -> None:
     assert ops_start != -1
     ops_html = html[ops_start:]
 
-    ordered_headings = [
-        "1. Full Daily Pipeline",
-        "2. Discovery (Find Jobs)",
-        "3. Pre-Filter (Deterministic Rules)",
-        "4. AI Fit Filtering",
-        "5. Batch Tailoring (Tailoring Only)",
-        "6. Batch Apply",
-        "Maintenance &amp; Setup Health",
-    ]
-    positions = [ops_html.find(h) for h in ordered_headings]
-    assert all(p != -1 for p in positions), f"Missing headings: {positions}"
-    assert positions == sorted(positions), "Operations steps are out of order"
-
     for elem_id in (
-        "run-daily-btn",
-        "ops-discover-source",
-        "ops-discover-btn",
-        "ops-prefilter-btn",
-        "ops-ai-filter-presets",
-        "ops-ai-filter-custom-input",
-        "ops-ai-filter-custom-btn",
-        "ops-tailor-presets",
-        "ops-tailor-custom-input",
-        "ops-tailor-custom-btn",
-        "ops-tailor-include-unfiltered",
-        "ops-batch-apply-limit",
-        "ops-batch-apply-tabs",
-        "ops-batch-apply-btn",
-        "ops-maint-links-btn",
-        "run-maintenance-btn",
+        "ops-task-card",
+        "ops-clear-logs-btn",
+        "ops-task-stop-btn",
+        "danger-zone-card",
     ):
         assert f'id="{elem_id}"' in ops_html, f"Missing #{elem_id}"
 
-    for preset in ("5", "10", "20", "all"):
-        assert f'data-ai-filter-max="{preset}"' in ops_html
-
     ops_js = client.get("/static/operations_tab.js").text
-    assert '"/api/jobs/refilter"' in ops_js
-    assert '"/api/ops/ai-filter"' in ops_js
-    assert '"/api/ops/run-agent"' in ops_js
-    assert "include_unfiltered" in ops_js
-    assert "pr:refilter-done" in ops_js
-    assert "pr:settings-saved" in ops_js
-    assert "allow_tailor_without_ai_filter" in ops_js
+    assert "/api/ops/tasks/" in ops_js
+    assert "/api/ops/reset/job-history" in ops_js
+    assert "/api/ops/reset/user-data" in ops_js
 
 
 def test_jobs_status_dropdowns_and_analytics_funnel_support_ai_filter_passed(
@@ -182,8 +145,10 @@ def test_jobs_status_dropdowns_and_analytics_funnel_support_ai_filter_passed(
     funnel_fn = _extract_js_block(analytics_js, "function renderFunnelSvg(stages)")
     assert "PREFILTER_PASSED:" in funnel_fn
     assert "AI_FILTER_PASSED:" in funnel_fn
-    assert '"Prefilter Passed"' in funnel_fn
-    assert '"AI Filter Passed"' in funnel_fn
+    assert "formatStatusLabel" in funnel_fn
+    common_js = client.get("/static/common.js").text
+    assert '"Passed Rules"' in common_js
+    assert '"AI Approved"' in common_js
 
 
 def _default_settings_payload() -> dict[str, Any]:
@@ -338,7 +303,7 @@ def test_browser_settings_pipeline_ai_filtering_and_tailoring_cards(tmp_path: Pa
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
-            page = browser.new_page()
+            page = browser.new_page(viewport={"width": 1600, "height": 900})
             console_errors: list[str] = []
             page_errors: list[str] = []
             page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
@@ -372,22 +337,16 @@ def test_browser_settings_pipeline_ai_filtering_and_tailoring_cards(tmp_path: Pa
 
             fill_field("Max Jobs per AI Filter Run", "25")
             fill_field("AI Filter Batch Size", "8")
-            fill_field("AI Filter Workers", "4")
-            fill_field("AI Filter Timeout (sec)", "420")
 
             fill_field("Max Jobs per Tailor Run", "15")
             fill_field("Tailor Batch Size", "5")
-            fill_field("Tailor Workers", "3")
-            fill_field("Tailor Timeout (sec)", "1200")
             check_field("Allow tailoring without AI filter")
             check_field("Allow multi-page resumes")
             fill_field("Maximum Resume Pages", "3")
 
             page.click('#settings-subtabs-bar [data-subtab="ai-prompts"]')
             page.wait_for_selector('#settings-subtabs-bar [data-subtab="ai-prompts"].active')
-            fill_field("AI Filter Fit Model (Optional)", "claude-haiku")
-            fill_field("Tailor Model (Optional)", "claude-sonnet")
-            fill_field("Tailor Fallback Model (Optional)", "gpt-5.4")
+            fill_field("Model Slug", "claude-sonnet")
 
             page.click("#settings-save-btn")
             page.wait_for_selector("#action-notice-bar.action-notice-bar.success")
@@ -395,17 +354,11 @@ def test_browser_settings_pipeline_ai_filtering_and_tailoring_cards(tmp_path: Pa
             put_calls = [body for m, p, body in recorded_calls if m == "PUT" and p == "/api/settings"]
             assert len(put_calls) == 1
             saved = put_calls[0]
-            assert saved["llm"]["fit_model"] == "claude-haiku"
-            assert saved["llm"]["tailor_model"] == "claude-sonnet"
-            assert saved["llm"]["tailor_fallback_model"] == "gpt-5.4"
+            assert saved["llm"]["default_model"] == "claude-sonnet"
             assert saved["pipeline"]["ai_filter_max_jobs"] == 25
             assert saved["pipeline"]["fit_batch_size"] == 8
-            assert saved["pipeline"]["fit_max_workers"] == 4
-            assert saved["pipeline"]["fit_timeout_sec"] == 420
             assert saved["pipeline"]["max_tailor_per_run"] == 15
             assert saved["pipeline"]["tailor_batch_size"] == 5
-            assert saved["pipeline"]["tailor_max_workers"] == 3
-            assert saved["pipeline"]["tailor_timeout_sec"] == 1200
             assert saved["pipeline"]["allow_tailor_without_ai_filter"] is True
             assert saved["pipeline"]["allow_multi_page_resume"] is True
             assert saved["pipeline"]["max_resume_pages"] == 3
@@ -426,7 +379,7 @@ def test_browser_operations_decoupled_steps_and_sync(tmp_path: Path) -> None:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
-            page = browser.new_page()
+            page = browser.new_page(viewport={"width": 1600, "height": 900})
             console_errors: list[str] = []
             page_errors: list[str] = []
             page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
@@ -438,42 +391,13 @@ def test_browser_operations_decoupled_steps_and_sync(tmp_path: Path) -> None:
 
             page.click('.tab-btn[data-tab="operations"]')
             page.wait_for_selector("#tab-operations.active")
-            page.check("#ops-dry-run-toggle")
-
-            # Initially synced to false from settings
-            assert page.is_checked("#ops-tailor-include-unfiltered") is False
-
-            # Step 3: Pre-Filter
-            page.click("#ops-prefilter-btn")
-            page.wait_for_function(
-                "() => document.getElementById('action-notice-message')?.textContent?.includes('Pre-Filter complete: 4 passed')"
-            )
-            assert page.evaluate("() => window.__refilterEvents") == 1
-
-            # Step 4: AI Fit Filtering presets and custom
-            for preset in ("5", "10", "20", "all"):
-                page.click(f'#ops-ai-filter-presets button[data-ai-filter-max="{preset}"]')
-            page.fill("#ops-ai-filter-custom-input", "12")
-            page.click("#ops-ai-filter-custom-btn")
-
-            # Step 5: Batch Tailoring with include_unfiltered unchecked then checked
-            page.click('#ops-tailor-presets button[data-tailor-max="5"]')
-            page.check("#ops-tailor-include-unfiltered")
-            page.click('#ops-tailor-presets button[data-tailor-max="10"]')
-
-            # Verify pr:settings-saved syncs checkbox from settings
-            settings_state["pipeline"]["allow_tailor_without_ai_filter"] = True
-            page.uncheck("#ops-tailor-include-unfiltered")
-            page.evaluate("() => window.dispatchEvent(new CustomEvent('pr:settings-saved'))")
-            page.wait_for_function(
-                "() => document.getElementById('ops-tailor-include-unfiltered')?.checked === true"
-            )
-
-            assert ("POST", "/api/jobs/refilter", None) in recorded_calls
-            for expected_max in (5, 10, 20, "all", 12):
-                assert ("POST", "/api/ops/ai-filter", {"max_jobs": expected_max, "dry_run": True}) in recorded_calls
-            assert ("POST", "/api/ops/run-agent", {"max_jobs": 5, "dry_run": True, "include_unfiltered": False}) in recorded_calls
-            assert ("POST", "/api/ops/run-agent", {"max_jobs": 10, "dry_run": True, "include_unfiltered": True}) in recorded_calls
+            # Operations Dry Run & step cards removed in UX overhaul; Live Task Monitor, Pipeline Runs, Backups, and Danger Zone remain
+            assert page.locator("#ops-dry-run-toggle").count() == 0
+            assert page.locator("#ops-task-card").is_visible()
+            assert page.locator("#ops-pipeline-runs-wrap").is_visible()
+            assert page.locator("#danger-zone-card").is_visible()
+            assert page.locator("#reset-job-history-btn").is_visible()
+            assert page.locator("#reset-everything-btn").is_visible()
 
             assert console_errors == []
             assert page_errors == []
@@ -510,7 +434,7 @@ def test_browser_jobs_status_badge_and_analytics_funnel_ai_filter_passed(tmp_pat
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
-            page = browser.new_page()
+            page = browser.new_page(viewport={"width": 1600, "height": 900})
             console_errors: list[str] = []
             page_errors: list[str] = []
             page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
@@ -527,15 +451,14 @@ def test_browser_jobs_status_badge_and_analytics_funnel_ai_filter_passed(tmp_pat
             page.click('.tab-btn[data-tab="jobs"]')
             page.wait_for_selector("#tab-jobs.active")
             assert page.locator('#filter-status option[value="AI_FILTER_PASSED"]').count() == 1
-            assert page.locator('#lifecycle-status option[value="AI_FILTER_PASSED"]').count() == 1
-            badge = page.locator("#jobs-tbody .badge", has_text="AI_FILTER_PASSED").first
+            badge = page.locator("#jobs-tbody .badge", has_text="AI Approved").first
             assert "badge-info" in (badge.get_attribute("class") or "")
 
             page.click('.tab-btn[data-tab="analytics"]')
             page.wait_for_selector("#funnel-chart-wrap svg")
             labels = page.locator("#funnel-chart-wrap svg text").all_text_contents()
-            assert "Prefilter Passed" in labels
-            assert "AI Filter Passed" in labels
+            assert "Passed Rules" in labels
+            assert "AI Approved" in labels
             fills = [
                 el.get_attribute("fill")
                 for el in page.locator("#funnel-chart-wrap svg rect").all()

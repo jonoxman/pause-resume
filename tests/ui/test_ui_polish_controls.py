@@ -114,7 +114,7 @@ def _extract_js_block(js: str, signature: str) -> str:
 EXPECTED_AI_PROMPTS_WARNING = (
     "WARNING: These instructions are sent as prompts to your AI agent. "
     "Modifying them may increase token usage and cause other unexpected and possibly very bad effects. "
-    "Be careful making changes in this section!"
+    "Each instruction saves independently from the main Settings Save button."
 )
 
 

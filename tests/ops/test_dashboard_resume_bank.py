@@ -689,16 +689,12 @@ def test_resume_bank_security_guards_and_frontend_assets(tmp_path: Path):
         'id="rb-preview-all-toggle"',
         'id="rb-preview-btn"',
         'id="rb-preview-iframe"',
-        'id="rb-save-bank-btn"',
+        'id="rb-save-all-btn"',
         'id="rb-preview-unsaved-bank-btn"',
-        'id="rb-save-exp-btn"',
         'id="rb-preview-unsaved-exp-btn"',
-        'id="rb-save-edu-btn"',
         'id="rb-preview-unsaved-edu-btn"',
-        'id="rb-save-skills-btn"',
         'id="rb-preview-unsaved-skills-btn"',
         'id="rb-new-project-btn"',
-        'id="rb-save-template-btn"',
         'id="rb-preview-unsaved-tpl-btn"',
         'id="rb-reset-template-btn"',
         'id="rb-import-tex-btn"',
@@ -909,7 +905,7 @@ def test_profile_tab_frontend_asset_and_contract(tmp_path: Path):
     assert "about:blank" not in js
     assert "/api/profile" in js
     assert "PAUSE_FOR_HUMAN" in js
-    assert "rb-panel-app-profile" in js
+    assert "vault-panel-app-profile" in js
     assert "Pulled from Resume" in js
 
 
@@ -1135,5 +1131,5 @@ def test_profile_cache_highlights_and_jump_top_frontend_contract(tmp_path: Path)
     assert "data-rb-subtab" in rb_js or "dataset.rbSubtab" in rb_js
 
     pub_js = client.get("/static/profile_publications.js").text
-    assert "saveAllResumeBankSections" in pub_js
+    assert "saveAllResumeBankSections" in rb_js
     assert "dataset.rbSubtab" in pub_js

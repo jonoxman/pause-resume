@@ -71,7 +71,7 @@ def _write_filters_yaml(filters_path: Path) -> None:
                 "    disallowed_locations: []",
                 "    blocked_companies: []",
                 "    preferred_companies: []",
-                "    min_resume_match_score: 0.0",
+                "    min_resume_match_score: null",
                 "    min_llm_fit_score: 7",
                 "    custom_llm_notes: ''",
                 "    knockout_phrases:",
@@ -196,8 +196,8 @@ def test_run_agent_preserves_long_fit_reason_without_180_char_clipping(tmp_path:
         diagnostics = ""
 
     class _FakeLLMClient:
-        def invoke(self, _prompt: str, **_kwargs: Any) -> str:
-            return json.dumps([{**preselected_payload, "job_file": job_file.name}])
+        def generate(self, _prompt: str, **_kwargs: Any) -> str:
+            return json.dumps({**preselected_payload, "job_file": job_file.name})
 
     rc = run_agent.run_headless_agent(
         resume_bank_dir=bank_dir,

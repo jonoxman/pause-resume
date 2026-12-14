@@ -941,22 +941,18 @@ def test_production_model_tier_defaults(monkeypatch: pytest.MonkeyPatch):
     assert run_agent.DEFAULT_AGENT_MODEL == "gemini-4-hydrogen-low"
     assert run_agent.DEFAULT_TAILOR_FALLBACK_MODEL == "gemini-4-hydrogen-medium"
 
-    ops_defaults = config_loader.validate_operations_data({})
-    assert ops_defaults["pipeline"]["fit_model"] == "gemini-4-hydrogen-low"
-    assert ops_defaults["pipeline"]["tailor_model"] == "gemini-4-hydrogen-low"
-    assert ops_defaults["pipeline"]["tailor_fallback_model"] == "gemini-4-hydrogen-medium"
+    settings_defaults = config_loader.validate_settings_data({})
+    assert settings_defaults["llm"]["default_model"] == "gemini-4-hydrogen-low"
 
     apply_cfg = config_loader.load_apply_config()
-    assert apply_cfg["answer_drafting"]["model"] == "gemini-4-hydrogen-low"
-    assert apply_cfg["custom_site_assist"]["model"] == "gemini-4-hydrogen-low"
+    assert apply_cfg["llm"]["default_model"] == "gemini-4-hydrogen-low"
 
     # Omitted sections/keys also fall back to gemini-4-hydrogen-low
     minimal = copy.deepcopy(apply_cfg)
     del minimal["answer_drafting"]
     del minimal["custom_site_assist"]
     validated = config_loader.validate_apply_data(minimal)
-    assert validated["answer_drafting"]["model"] == "gemini-4-hydrogen-low"
-    assert validated["custom_site_assist"]["model"] == "gemini-4-hydrogen-low"
+    assert validated["llm"]["default_model"] == "gemini-4-hydrogen-low"
 
     assert answer_drafter._resolve_drafting_config({})["model"] == "gemini-4-hydrogen-low"
     assert LLMClient().model == "gemini-4-hydrogen-low"

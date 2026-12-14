@@ -758,16 +758,14 @@
     state.controls.prefilterScore = mountComboControl({
       slotId: "qa-slot-prefilter-score",
       selectId: "qa-ctl-prefilter-score",
-      isFloat: true,
-      step: "0.05",
-      min: 0,
-      max: 1,
+      min: 1,
+      max: 10,
       presets: [
-        { value: "0.1", label: "0.1" },
-        { value: "0.2", label: "0.2" },
-        { value: "0.3", label: "0.3" },
-        { value: "0.4", label: "0.4" },
-        { value: "0.5", label: "0.5" },
+        { value: "1", label: "1" },
+        { value: "3", label: "3" },
+        { value: "5", label: "5" },
+        { value: "7", label: "7" },
+        { value: "9", label: "9" },
       ],
       onChange: (val) => {
         saveQuickSettings({ filters: { min_resume_match_score: Number(val) } });

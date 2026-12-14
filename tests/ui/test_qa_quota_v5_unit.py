@@ -286,7 +286,7 @@ def test_quick_settings_api_supports_answer_drafting_and_filters(tmp_path: Path)
             "answer_drafting": {"enabled": False},
             "filters": {
                 "active_profile": "default",
-                "min_resume_match_score": 0.45,
+                "min_resume_match_score": 5,
                 "min_llm_fit_score": 8,
             },
         },
@@ -296,7 +296,7 @@ def test_quick_settings_api_supports_answer_drafting_and_filters(tmp_path: Path)
     assert data["settings"]["answer_drafting"]["enabled"] is False
     assert data["filters"]["active_profile"] == "default"
     active = data["filters"]["profiles"]["default"]
-    assert active["min_resume_match_score"] == pytest.approx(0.45)
+    assert active["min_resume_match_score"] == 5
     assert active["min_llm_fit_score"] == 8
 
     # Bool rejection for numeric filter thresholds

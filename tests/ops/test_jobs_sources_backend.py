@@ -112,8 +112,8 @@ def test_db_idempotent_column_migration_and_helpers(tmp_path: Path) -> None:
     assert job["user_notes"] is None
 
     # Deterministic fit preserves LLM fit_score & fit_reason
-    det_job = db.update_deterministic_fit(1, 0.78, "BM25=0.80, Skills=0.75", db_path=db_file)
-    assert det_job["resume_match_score"] == pytest.approx(0.78)
+    det_job = db.update_deterministic_fit(1, 8, "BM25=0.80, Skills=0.75", db_path=db_file)
+    assert det_job["resume_match_score"] == 8
     assert det_job["deterministic_fit_reason"] == "BM25=0.80, Skills=0.75"
     assert det_job["fit_score"] == 5
     assert det_job["fit_reason"] == "Initial LLM reason"
@@ -184,7 +184,7 @@ def test_fit_recalculator_deterministic_and_llm_status_rules(tmp_path: Path) -> 
     finally:
         conn.close()
 
-    assert 0.0 < det_res["resume_match_score"] <= 1.0
+    assert 1 <= det_res["resume_match_score"] <= 10
     assert "BM25=" in det_res["deterministic_fit_reason"]
     assert "Skills=" in det_res["deterministic_fit_reason"]
     assert det_res["job"]["fit_score"] == 4

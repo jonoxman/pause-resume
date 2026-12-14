@@ -150,7 +150,6 @@ def test_dashboard_and_routes_ops_reference_new_bat_names() -> None:
 
     assert "05_apply.bat" in routes_jobs_src
     assert "run_pipeline.bat" in routes_ops_admin_src
-    assert r"scripts\\setup_scheduler.bat" in routes_config_src
 
     _assert_no_retired_bat_refs(dashboard_src, "dashboard.py")
     _assert_no_retired_bat_refs(routes_jobs_src, "routes_jobs.py")

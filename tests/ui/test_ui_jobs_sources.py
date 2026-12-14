@@ -95,8 +95,6 @@ def test_jobs_and_sources_static_assets_served_and_no_cdns(tmp_path: Path) -> No
     assert "/api/jobs/bulk-action" in jobs_js
     assert "/api/jobs/export.csv" in jobs_js
 
-    assert "/api/sources/manual-jobs" in sources_js
-    assert "/api/sources/manual-jobs/import" in sources_js
     assert "/api/sources/boards/bulk" in sources_js
 
 

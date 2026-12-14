@@ -33,9 +33,8 @@ def test_quick_actions_and_quota_static_structure() -> None:
     assert not external_re.search(topbar_js)
     assert not external_re.search(topbar_css)
 
-    # Exact 8 tiles in order + 7 arrows
+    # Exact 7 tiles in order + 6 arrows
     expected_ids = [
-        'id="qa-initialize"',
         'id="qa-discover"',
         'id="qa-refilter"',
         'id="qa-ai-filter"',
@@ -46,8 +45,8 @@ def test_quick_actions_and_quota_static_structure() -> None:
     ]
     positions = [index_html.index(tok) for tok in expected_ids]
     assert positions == sorted(positions)
-    assert index_html.count('class="qa-arrow"') == 7
-    assert 'class="topbar-quota-section"' in index_html
+    assert index_html.count('class="qa-arrow"') == 6
+    assert 'id="topbar-quota-bar"' in index_html
 
     # Key CSS classes & JS behaviors present
     for css_tok in (
@@ -284,18 +283,16 @@ def test_quick_actions_overhaul_and_quota_bars(tmp_path: Path) -> None:
         # 1. Dividers (#15)
         dividers = page.evaluate("""() => {
             const qa = document.querySelector('.quick-actions-section');
-            const qt = document.querySelector('.topbar-quota-section');
+            const tb = document.querySelector('.topbar');
             const qaStyle = getComputedStyle(qa);
-            const qtStyle = getComputedStyle(qt);
+            const tbStyle = getComputedStyle(tb);
             return {
-                qaTop: parseFloat(qaStyle.borderTopWidth),
                 qaBottom: parseFloat(qaStyle.borderBottomWidth),
-                qtBottom: parseFloat(qtStyle.borderBottomWidth),
+                tbBottom: parseFloat(tbStyle.borderBottomWidth),
             };
         }""")
-        assert dividers["qaTop"] >= 1
         assert dividers["qaBottom"] >= 1
-        assert dividers["qtBottom"] >= 1
+        assert dividers["tbBottom"] >= 1
 
         # 2. Two-Line AI Quota Health Bars (#14)
         quota_rows = page.locator("#topbar-quota-groups .quota-bar-row")
@@ -304,7 +301,7 @@ def test_quick_actions_overhaul_and_quota_bars(tmp_path: Path) -> None:
         assert page.locator("#topbar-quota-groups .quota-bar-fill.quota-yellow").count() == 1  # 40%
         assert page.locator("#topbar-quota-groups .quota-bar-fill.quota-red").count() == 1  # 12%
         pct_positions = page.evaluate("""() => {
-            return Array.from(document.querySelectorAll('.quota-bar-pct')).map(el => ({
+            return Array.from(document.querySelectorAll('#topbar-quota-groups .quota-bar-pct')).map(el => ({
                 text: el.textContent.trim(),
                 left: el.style.left,
                 rect: el.getBoundingClientRect(),
@@ -317,14 +314,13 @@ def test_quick_actions_overhaul_and_quota_bars(tmp_path: Path) -> None:
             assert p["rect"]["left"] >= p["wrapRect"]["left"] - 1
             assert p["rect"]["right"] <= p["wrapRect"]["right"] + 1
 
-        # 3. Exact 8 tiles, arrows, AI icons, equal height, and group hover
+        # 3. Exact 7 tiles, arrows, AI icons, equal height, and group hover
         tiles = page.locator("#quick-actions-strip .quick-action-tile")
-        assert tiles.count() == 8
+        assert tiles.count() == 7
         expected = [
-            ("qa-initialize", "Initialize"),
             ("qa-discover", "Find Jobs"),
-            ("qa-refilter", "Pre-Filter"),
-            ("qa-ai-filter", "Filter"),
+            ("qa-refilter", "Keyword Filter"),
+            ("qa-ai-filter", "AI Filter"),
             ("qa-tailor", "Tailor"),
             ("qa-batch-apply", "Apply"),
             ("qa-maintenance", "Maintenance"),
@@ -334,21 +330,22 @@ def test_quick_actions_overhaul_and_quota_bars(tmp_path: Path) -> None:
             assert tiles.nth(idx).get_attribute("id") == tid
             assert tiles.nth(idx).locator(".qa-title").inner_text().strip() == title
 
-        assert page.locator("#quick-actions-strip .qa-arrow").count() == 7
+        assert page.locator("#quick-actions-strip .qa-arrow").count() == 6
         for tid in ("#qa-ai-filter", "#qa-tailor", "#qa-batch-apply"):
             assert page.locator(f"{tid} svg.qa-ai-icon").count() == 1
-        for tid in ("#qa-initialize", "#qa-discover", "#qa-refilter", "#qa-maintenance", "#qa-run-pipeline"):
+        for tid in ("#qa-discover", "#qa-refilter", "#qa-maintenance", "#qa-run-pipeline"):
             assert page.locator(f"{tid} .qa-ai-icon").count() == 0
 
         heights = page.evaluate("""() => Array.from(document.querySelectorAll('#quick-actions-strip .quick-action-tile')).map(t => t.getBoundingClientRect().height)""")
         assert max(heights) - min(heights) <= 2
 
         page.locator("#qa-run-pipeline").hover()
-        assert page.locator(".quick-action-tile.qa-group-hover").count() == 7
+        assert page.locator(".quick-action-tile.qa-group-hover").count() == 6
         page.locator("header").hover()
         assert page.locator(".quick-action-tile.qa-group-hover").count() == 0
 
         # 4. Inline controls: stopPropagation + PATCH /api/ops/quick-settings + Custom input + Profile sync + Maint popover
+        page.locator("#qa-refilter .qa-settings-btn").click()
         page.select_option("#qa-ctl-prefilter-profile", "ml")
         page.wait_for_timeout(100)
         assert page.locator("#qa-refilter").evaluate("el => el.classList.contains('is-confirming')") is False
@@ -356,6 +353,7 @@ def test_quick_actions_overhaul_and_quota_bars(tmp_path: Path) -> None:
         assert any(p.get("filters", {}).get("active_profile") == "ml" for p in recorded_patches)
 
         # Custom numeric input on Tailor batch size
+        page.locator("#qa-tailor .qa-settings-btn").click()
         page.select_option("#qa-ctl-tailor-batch", "__custom__")
         custom_input = page.locator("#qa-slot-tailor-batch .qa-custom-input")
         assert custom_input.is_visible()
@@ -366,7 +364,7 @@ def test_quick_actions_overhaul_and_quota_bars(tmp_path: Path) -> None:
         assert page.locator("#qa-ctl-tailor-batch").input_value() == "7"
 
         # Maintenance multi-select popover
-        page.locator("#qa-ctl-maint-btn").click()
+        page.locator("#qa-maintenance .qa-settings-btn").click()
         assert page.locator("#qa-ctl-maint-popover").is_visible()
         page.locator('#qa-ctl-maint-popover input[value="health_check"]').check()
         page.wait_for_timeout(100)
@@ -398,7 +396,7 @@ def test_quick_actions_overhaul_and_quota_bars(tmp_path: Path) -> None:
         assert any(path == "/api/ops/tasks/discover/cancel" for path, _ in recorded_posts)
 
         # 6. Green/Yellow/Red status + Red click shake & prereq highlight
-        assert page.locator("#qa-initialize").evaluate("el => el.classList.contains('qa-status-green')")
+        assert page.locator("#qa-refilter").evaluate("el => el.classList.contains('qa-status-green')")
         assert page.locator("#qa-ai-filter").evaluate("el => el.classList.contains('qa-status-yellow')")
         assert page.locator("#qa-tailor").evaluate("el => el.classList.contains('qa-status-red')")
 

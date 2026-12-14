@@ -39,7 +39,7 @@ SCROLL_CONTAINERS = (
     ("jobs-table-wrap", "jobs", None),
     ("boards-table-wrap", "boards", '#sources-subtabs-bar [data-sources-subtab="boards"]'),
     ("runs-table-wrap", "boards", '#sources-subtabs-bar [data-sources-subtab="runs"]'),
-    ("pipeline-runs-wrap", "analytics", None),
+    ("ops-pipeline-runs-wrap", "operations", None),
     ("vault-list", "vault", None),
 )
 
@@ -301,7 +301,7 @@ def test_jobs_jump_top_btn_wrapped_centered_above_pagination_and_smooth_scrolls(
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
-            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page = browser.new_page(viewport={"width": 1600, "height": 900})
             errors: list[str] = []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             page.route(
@@ -427,7 +427,7 @@ def test_scroll_jump_top_across_all_scrollable_lists(tmp_path: Path):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
-            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page = browser.new_page(viewport={"width": 1600, "height": 900})
             errors: list[str] = []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             page.route(
@@ -443,6 +443,7 @@ def test_scroll_jump_top_across_all_scrollable_lists(tmp_path: Path):
                 page.wait_for_selector(f"#tab-{tab_name}.active")
                 if subtab_selector:
                     page.locator(subtab_selector).click()
+                page.wait_for_selector(f"#{container_id}", state="attached")
 
                 # Populate container with enough content to scroll, scroll down, check centering, click ↑ Top
                 scroll_info = page.evaluate(
@@ -528,7 +529,7 @@ def test_quick_actions_2s_countdown_outside_cancel_switch_and_execute(tmp_path: 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
-            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page = browser.new_page(viewport={"width": 1600, "height": 900})
             errors: list[str] = []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             page.route(
@@ -566,7 +567,7 @@ def test_quick_actions_2s_countdown_outside_cancel_switch_and_execute(tmp_path: 
             assert recorded_calls == []
 
             # 2) Clicking ANYWHERE outside .quick-action-tile immediately cancels before 2s
-            for outside_selector in ("#brand-home-btn", "#tile-active-boards", '.tab-btn[data-tab="jobs"]'):
+            for outside_selector in ("#brand-home-btn", "#topbar-quota-bar", '.tab-btn[data-tab="jobs"]'):
                 page.locator("#qa-tailor").click()
                 assert "is-confirming" in (page.locator("#qa-tailor").get_attribute("class") or "")
                 click_at = time.monotonic()

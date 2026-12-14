@@ -364,6 +364,8 @@
 
 /* Second Row: Slim Quick-Action Split-Button Pipeline Tiles */
 .quick-actions-section {
+  position: relative;
+  z-index: 15;
   margin-top: 0;
   padding-top: 8px;
   padding-bottom: 8px;
@@ -469,6 +471,10 @@
   font-size: 11px;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
+}
+
+.quick-action-tile.is-settings-open {
+  z-index: 70;
 }
 
 .qa-settings-btn:hover,
@@ -734,6 +740,10 @@
   gap: 5px;
 }
 
+.qa-controls-popover .qa-maint-wrap {
+  max-width: none;
+}
+
 .qa-maint-opt {
   display: flex;
   align-items: center;
@@ -742,6 +752,13 @@
   color: var(--text);
   cursor: pointer;
   white-space: nowrap;
+}
+
+.qa-maint-opt input[type="checkbox"] {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin: 0;
 }
 
 .qa-head {

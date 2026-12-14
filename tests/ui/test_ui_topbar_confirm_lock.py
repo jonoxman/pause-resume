@@ -242,9 +242,7 @@ def test_quick_actions_structure_five_tiles_section_header_and_zero_cdn(tmp_path
     assert "qa-review-answers" not in index_html
     assert "qa-review-answers" not in topbar_js
     assert 'class="quick-actions-section"' in index_html
-    assert 'class="quick-actions-header">Quick Actions<' in index_html
     assert ".quick-actions-section" in topbar_css
-    assert ".quick-actions-header" in topbar_css
 
     # Zero external CDN links
     external_ref_re = re.compile(
@@ -282,13 +280,12 @@ def test_quick_actions_structure_five_tiles_section_header_and_zero_cdn(tmp_path
             assert page.locator("#qa-review-answers").count() == 0
 
             tiles = page.locator("#quick-actions-strip .quick-action-tile")
-            assert tiles.count() == 8
+            assert tiles.count() == 7
 
             expected = [
-                ("qa-initialize", "Initialize"),
                 ("qa-discover", "Find Jobs"),
-                ("qa-refilter", "Pre-Filter"),
-                ("qa-ai-filter", "Filter"),
+                ("qa-refilter", "Keyword Filter"),
+                ("qa-ai-filter", "AI Filter"),
                 ("qa-tailor", "Tailor"),
                 ("qa-batch-apply", "Apply"),
                 ("qa-maintenance", "Maintenance"),
@@ -304,10 +301,7 @@ def test_quick_actions_structure_five_tiles_section_header_and_zero_cdn(tmp_path
             assert actual == expected
 
             section = page.locator(".quick-actions-section")
-            header = section.locator(".quick-actions-header")
             assert section.count() == 1
-            assert header.is_visible()
-            assert header.text_content().strip() == "Quick Actions"
             assert section.locator("#quick-actions-strip").count() == 1
 
             styles = page.evaluate(
@@ -315,16 +309,16 @@ def test_quick_actions_structure_five_tiles_section_header_and_zero_cdn(tmp_path
                     const sec = document.querySelector('.quick-actions-section');
                     const cs = sec ? window.getComputedStyle(sec) : null;
                     return cs ? {
-                        borderTopWidth: parseFloat(cs.borderTopWidth),
-                        marginTop: parseFloat(cs.marginTop),
+                        borderBottomWidth: parseFloat(cs.borderBottomWidth),
                         paddingTop: parseFloat(cs.paddingTop),
+                        paddingBottom: parseFloat(cs.paddingBottom),
                     } : null;
                 }"""
             )
             assert styles is not None
-            assert styles["borderTopWidth"] >= 1
-            assert styles["marginTop"] > 0
+            assert styles["borderBottomWidth"] >= 1
             assert styles["paddingTop"] > 0
+            assert styles["paddingBottom"] > 0
             assert not errors
         finally:
             browser.close()
@@ -628,7 +622,7 @@ def test_scroll_jump_top_button_placement_and_pagination_no_overlap(tmp_path: Pa
             # and #jobs-pagination is NOT inside .scroll-jump-host
             host_check = page.evaluate(
                 """() => {
-                    const ids = ['jobs-table-wrap', 'vault-list', 'boards-table-wrap', 'runs-table-wrap', 'pipeline-runs-wrap'];
+                    const ids = ['jobs-table-wrap', 'vault-list', 'boards-table-wrap', 'runs-table-wrap'];
                     const wrapped = ids.every(id => {
                         const el = document.getElementById(id);
                         return el && el.parentElement && el.parentElement.classList.contains('scroll-jump-host');

@@ -140,19 +140,18 @@ def test_no_floating_toast_or_scattered_banners_in_static_assets() -> None:
 
 def test_action_notice_bar_single_message_persistence_and_dismiss_e2e(tmp_path: Path) -> None:
     def check(page: Any) -> None:
-        # 1. Verify exact DOM placement: #topbar-quota-bar -> #action-notice-bar -> #tab-home
+        # 1. Verify exact DOM placement: .quick-actions-section -> #action-notice-bar -> #tab-home
         placement = page.evaluate(
             """() => {
-                const quota = document.getElementById('topbar-quota-bar');
-                const quotaSection = quota.closest('.topbar-quota-section') || quota;
+                const qa = document.querySelector('.quick-actions-section');
                 const notice = document.getElementById('action-notice-bar');
                 const home = document.getElementById('tab-home');
                 const main = document.querySelector('main.container');
                 return {
-                    sameParent: quotaSection.parentElement === main && notice.parentElement === main && home.parentElement === main,
-                    quotaNextIsNotice: quotaSection.nextElementSibling === notice,
+                    sameParent: qa.parentElement === main && notice.parentElement === main && home.parentElement === main,
+                    qaNextIsNotice: qa.nextElementSibling === notice,
                     noticeNextIsHome: notice.nextElementSibling === home,
-                    quotaBottom: quota.getBoundingClientRect().bottom,
+                    qaBottom: qa.getBoundingClientRect().bottom,
                     noticeTop: notice.getBoundingClientRect().top,
                     noticeBottom: notice.getBoundingClientRect().bottom,
                     homeTop: home.getBoundingClientRect().top,
@@ -160,9 +159,9 @@ def test_action_notice_bar_single_message_persistence_and_dismiss_e2e(tmp_path: 
             }"""
         )
         assert placement["sameParent"]
-        assert placement["quotaNextIsNotice"]
+        assert placement["qaNextIsNotice"]
         assert placement["noticeNextIsHome"]
-        assert placement["noticeTop"] >= placement["quotaBottom"] - 1
+        assert placement["noticeTop"] >= placement["qaBottom"] - 1
         assert placement["homeTop"] >= placement["noticeBottom"] - 1
 
         # 2. Verify zero removed toast/banner elements exist anywhere in DOM across tabs
@@ -170,11 +169,17 @@ def test_action_notice_bar_single_message_persistence_and_dismiss_e2e(tmp_path: 
             if tab == "home":
                 page.click("#brand-home-btn")
             else:
-                page.click(f'button.tab-btn[data-tab="{tab}"]')
+                tab_btn = page.locator(f'button.tab-btn[data-tab="{tab}"]')
+                if not tab_btn.is_visible():
+                    more_btn = page.locator(".topbar .overflow-more-btn")
+                    if more_btn.is_visible():
+                        more_btn.click()
+                        page.wait_for_timeout(40)
+                tab_btn.click()
             page.wait_for_selector(f"#tab-{tab}.active")
             if tab == "resume-bank":
-                page.click('.rb-subtab-btn[data-rb-subtab="app-profile"]')
-                page.wait_for_selector("#rb-panel-app-profile.active")
+                page.click('.rb-subtab-btn[data-rb-subtab="header"]')
+                page.wait_for_selector("#rb-panel-header.active")
             for removed_sel in (
                 "#toast",
                 "#toast-message",
@@ -285,10 +290,10 @@ def test_action_notice_bar_single_message_persistence_and_dismiss_e2e(tmp_path: 
         assert (page.locator("#action-notice-bar").get_attribute("class") or "") == "action-notice-bar is-empty"
 
         # 6. Real UI action on Application Profile routes through #action-notice-bar
-        page.click('button.tab-btn[data-tab="resume-bank"]')
-        page.wait_for_selector("#tab-resume-bank.active")
-        page.click('.rb-subtab-btn[data-rb-subtab="app-profile"]')
-        page.wait_for_selector("#rb-panel-app-profile.active")
+        page.click('button.tab-btn[data-tab="vault"]')
+        page.wait_for_selector("#tab-vault.active")
+        page.click('.rb-subtab-btn[data-vault-subtab="app-profile"]')
+        page.wait_for_selector("#vault-panel-app-profile.active")
         page.click("#ap-save-btn")
         page.wait_for_function(
             "() => (document.getElementById('action-notice-message')?.textContent || '').includes('Application profile saved')"
@@ -635,7 +640,7 @@ def test_profile_field_and_subtab_highlights_all_7_subtabs_and_clear_on_save_e2e
 
         # Save clears BOTH subtab and field red highlights immediately
         issues_state["active"] = False
-        page.click("#rb-save-template-btn")
+        page.click("#rb-save-all-btn")
         page.wait_for_function("() => document.querySelectorAll('.rb-subtab-has-error').length === 0")
         assert page.locator("#tab-resume-bank .rb-field-error").count() == 0
         assert page.locator("#tab-resume-bank .rb-field-error-msg").count() == 0

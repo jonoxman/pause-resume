@@ -444,7 +444,7 @@ def test_browser_settings_tab_multipage_controls_persist_and_event(tmp_path: Pat
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
-            page = browser.new_page()
+            page = browser.new_page(viewport={"width": 1600, "height": 900})
             console_errors: list[str] = []
             page_errors: list[str] = []
             page.on(

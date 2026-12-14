@@ -383,7 +383,7 @@ def test_discover_orchestrator_shared_budget_and_maintenance_reset(tmp_path: Pat
             preferred_companies: []
             min_llm_fit_score: 5
             custom_llm_notes: ""
-            min_resume_match_score: 0.0
+            min_resume_match_score: null
             enforce_degree_match: false
         """,
     )

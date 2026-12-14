@@ -557,7 +557,7 @@ def test_discover_orchestrator_max_runtime_sec_halts_cleanly(tmp_path: Path):
             preferred_companies: []
             min_llm_fit_score: 5
             custom_llm_notes: ""
-            min_resume_match_score: 0.0
+            min_resume_match_score: null
             enforce_degree_match: false
         """,
     )

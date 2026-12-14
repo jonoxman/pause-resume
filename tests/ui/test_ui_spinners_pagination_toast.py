@@ -577,9 +577,9 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
             headers={"content-type": "application/json"},
             body=json.dumps({"content": "https://boards.greenhouse.io/acme/jobs/1\n", "line_count": 1}),
         ),
-        "PUT /api/sources/manual-jobs": make_override(
+        "POST /api/sources/boards/bulk": make_override(
             200,
-            {"ok": True, "line_count": 1},
+            {"added": 1, "skipped": 0, "errors": []},
         ),
         "PUT /api/settings": make_override(
             200,
@@ -617,10 +617,10 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
             page.wait_for_selector("#detail-content:not(.hidden)")
             assert_spinner_lifecycle(page, "#recalc-det-fit-btn", "Recalculating...")
 
-            # 2. Profile tab: Application Profile Save + Resume Bank Save + no DISCOVERED copy
-            page.click('.tab-btn[data-tab="resume-bank"]')
-            page.wait_for_selector("#tab-resume-bank.active")
-            page.click('.rb-subtab-btn[data-rb-subtab="app-profile"]')
+            # 2. Form Responses (Vault) Application Profile Save + Profile Resume Bank Save + no DISCOVERED copy
+            page.click('.tab-btn[data-tab="vault"]')
+            page.wait_for_selector("#tab-vault.active")
+            page.click('.rb-subtab-btn[data-vault-subtab="app-profile"]')
             page.wait_for_selector("#ap-save-btn")
             if page.locator("#action-notice-dismiss").is_visible():
                 page.click("#action-notice-dismiss")
@@ -630,17 +630,20 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
             assert "DISCOVERED" not in ap_notice_text
             page.click("#action-notice-dismiss")
 
+            page.click('.tab-btn[data-tab="resume-bank"]')
+            page.wait_for_selector("#tab-resume-bank.active")
             page.click('.rb-subtab-btn[data-rb-subtab="header"]')
-            page.wait_for_selector("#rb-save-bank-btn")
+            page.wait_for_selector("#rb-save-all-btn")
             page.wait_for_function("() => document.querySelector('#rb-full-name')?.value === 'Jane Doe'")
-            assert_spinner_lifecycle(page, "#rb-save-bank-btn", "Saving...")
+            assert_spinner_lifecycle(page, "#rb-save-all-btn", "Saving...")
             rb_notice_text = page.locator("#action-notice-message").inner_text()
-            assert "Profile saved. Run Filter in Jobs to refresh job scores and resumes." in rb_notice_text
+            assert "Profile saved." in rb_notice_text
             assert "DISCOVERED" not in rb_notice_text
 
-            # 3. Q&A (Vault) tab spinner
+            # 3. Form Responses (Vault) Answer Pool tab spinner
             page.click('.tab-btn[data-tab="vault"]')
             page.wait_for_selector("#tab-vault.active")
+            page.click('.rb-subtab-btn[data-vault-subtab="answer-pool"]')
             page.wait_for_selector("#vault-list .action-buttons .btn-secondary")
             assert_spinner_lifecycle(page, "#vault-list .action-buttons .btn-secondary", "Saving...")
 
@@ -651,13 +654,26 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
             assert_spinner_lifecycle(page, "#tab-filters .btn-primary", "Saving...")
 
             # 5. Sources tab spinner
-            page.click('.tab-btn[data-tab="boards"]')
+            boards_btn = page.locator('.tab-btn[data-tab="boards"]')
+            if not boards_btn.is_visible():
+                more_btn = page.locator(".topbar .overflow-more-btn")
+                if more_btn.is_visible():
+                    more_btn.click()
+                    page.wait_for_timeout(40)
+            boards_btn.click()
             page.wait_for_selector("#tab-boards.active")
-            page.wait_for_selector("#manual-jobs-save-btn")
-            assert_spinner_lifecycle(page, "#manual-jobs-save-btn", "Saving...")
+            page.fill("#bulk-boards-textarea", "https://boards.greenhouse.io/acme")
+            page.wait_for_selector("#bulk-boards-import-btn")
+            assert_spinner_lifecycle(page, "#bulk-boards-import-btn", "Importing...")
 
             # 6. Settings tab spinner
-            page.click('.tab-btn[data-tab="ops"]')
+            ops_btn = page.locator('.tab-btn[data-tab="ops"]')
+            if not ops_btn.is_visible():
+                more_btn = page.locator(".topbar .overflow-more-btn")
+                if more_btn.is_visible():
+                    more_btn.click()
+                    page.wait_for_timeout(40)
+            ops_btn.click()
             page.wait_for_selector("#tab-ops.active")
             page.wait_for_selector("#settings-save-btn")
             assert_spinner_lifecycle(page, "#settings-save-btn", "Saving...")

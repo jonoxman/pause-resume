@@ -171,7 +171,7 @@ def test_global_action_notice_bar_and_profile_field_highlights_e2e(tmp_path: Pat
             page.wait_for_selector("#rb-panel-template.active")
             orig_tpl = page.locator("#rb-template-editor").input_value()
             page.fill("#rb-template-editor", "")
-            page.click("#rb-save-template-btn")
+            page.click("#rb-save-all-btn")
             assert "error" in (page.locator("#action-notice-bar").get_attribute("class") or "")
             assert "template.tex cannot be empty" in page.locator("#action-notice-message").inner_text()
             assert page.locator("#action-notice-dismiss").is_visible()
@@ -237,7 +237,7 @@ def test_global_action_notice_bar_and_profile_field_highlights_e2e(tmp_path: Pat
 
             # 4. Save and verify highlights clear immediately and confirmation shows in #action-notice-bar
             issues_state["active"] = False
-            page.click("#rb-save-template-btn")
+            page.click("#rb-save-all-btn")
             page.wait_for_function("() => document.querySelectorAll('.rb-subtab-has-error').length === 0")
             assert page.locator("#tab-resume-bank .rb-field-error").count() == 0
             assert "Profile saved" in page.locator("#action-notice-message").inner_text()

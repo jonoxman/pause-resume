@@ -344,12 +344,10 @@ def test_danger_zone_reset_buttons_confirm_endpoints_and_refresh_wiring(tmp_path
     assert resp.status_code == 200
     js = resp.text.replace("\r\n", "\n")
 
-    # All 4 buttons listed in dangerResetIds and dangerConfigs
+    # Both buttons listed in dangerResetIds and dangerConfigs
     expected_routes = {
-        "reset-pipeline-data-btn": "/api/ops/reset/pipeline-data",
-        "reset-pipeline-metadata-btn": "/api/ops/reset/pipeline-metadata",
-        "reset-user-data-btn": "/api/ops/reset/user-data",
-        "reset-answer-pool-btn": "/api/ops/reset/answer-pool",
+        "reset-job-history-btn": "/api/ops/reset/job-history",
+        "reset-everything-btn": "/api/ops/reset/user-data",
     }
     for btn_id, endpoint in expected_routes.items():
         assert f'"{btn_id}"' in js
