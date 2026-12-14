@@ -30,7 +30,10 @@ def _mtime_iso(mtime: float) -> str:
 
 
 def _verify_sqlite_integrity(db_file: Path) -> None:
-    conn = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
+    try:
+        conn = get_connection(db_file)
+    except sqlite3.Error as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid SQLite backup file: {exc}") from exc
     try:
         rows = conn.execute("PRAGMA integrity_check").fetchall()
     except sqlite3.Error as exc:
@@ -412,7 +415,7 @@ def create_ops_admin_router(ctx: DashboardContext) -> APIRouter:
             safety_backup_name = safety_path.name
 
         ctx.db_path.parent.mkdir(parents=True, exist_ok=True)
-        src_conn = sqlite3.connect(f"file:{candidate}?mode=ro", uri=True)
+        src_conn = get_connection(candidate)
         dst_conn = get_connection(ctx.db_path)
         try:
             src_conn.backup(dst_conn)
