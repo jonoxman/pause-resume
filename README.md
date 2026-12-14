@@ -1,15 +1,15 @@
 # Resume Tailoring & HITL Apply Agent
 
-Automated job discovery, resume-grounded BM25 prefiltering, JSON-ID modular resume bank tailoring with deterministic 1-page LaTeX rendering, grounded answer drafting, and human-in-the-loop (HITL) application prefill for Windows 10/11.
+Automated job discovery, resume-grounded BM25 prefiltering, standalone AI fit filtering, JSON-ID modular resume bank tailoring with deterministic LaTeX rendering, grounded answer drafting, and human-in-the-loop (HITL) application prefill for Windows 10/11.
 
 ## Why Use This?
 
 Most LLM resume tools rewrite your bullets from scratch, producing generic AI phrasing, hallucinated metrics, and broken layouts. This pipeline treats resume tailoring as a **selection and layout problem**, not a text-generation problem.
 
-* **Zero AI Slop (100% Human Prose):** Instead of maintaining one static resume, you build a modular bank of roles, projects, tiered skills, and multiple angle-specific bullets per entry through a local web UI (or by importing an existing `.tex` file). The LLM never edits your words. It only returns IDs selecting the best subset for each role.
-* **Deterministic 1-Page LaTeX:** Python renders the chosen entries into a fixed template (the default single-column layout or your own custom `.tex`) and compiles with `pdflatex`. If a resume overflows or leaves excess whitespace, the fitter deterministically trims or promotes backup bullets and core skills to guarantee a clean single page.
-* **Two-Stage Filtering Funnel:** Discovery pulls from direct company ATS feeds, remote boards, and aggregators, then runs fast deterministic filters (titles, keywords, location, experience) before spending tokens on LLM fit scoring. Only high-scoring matches proceed to resume assembly.
-* **Local Job Board (Human-in-the-Loop):** Every matched listing lands in a local dashboard with its fit score, direct posting link, and tailored PDF ready on hand. You review and submit on your own terms instead of blindly spamming applications.
+* **Zero AI Slop (100% Human Prose):** Instead of maintaining one static resume, you build a modular bank of roles, projects, publications, tiered skills, and multiple angle-specific bullets per entry through a local web UI (or by importing an existing `.tex` file). The LLM never edits your words. It only returns IDs selecting the best subset for each role.
+* **Deterministic LaTeX Fitting:** Python renders the chosen entries into a fixed template (the default single-column layout or your own custom `.tex`) and compiles with `pdflatex`. If a resume overflows or leaves excess whitespace, the fitter deterministically trims or promotes backup bullets and core skills to hit your configured page limit (1 page by default, or optional 2-5 pages).
+* **Decoupled Multi-Stage Filtering Funnel:** Discovery pulls from direct company ATS feeds, remote boards, and aggregators with bounded caps and a 14-day ingested-jobs cache, then runs fast deterministic pre-filtering (titles, keywords, location, experience, BM25) before spending tokens on standalone AI fit scoring. Only high-scoring matches proceed to resume assembly.
+* **Local Job Board (Human-in-the-Loop):** Every matched listing lands in a local dashboard with its fit scores, direct posting link, and tailored PDF ready on hand. You review and submit on your own terms instead of blindly spamming applications.
 
 ## Quota Usage
 This project hooks into your own Google Antigravity CLI to use its agentic AI - it is designed to be used with a monthly Gemini plan. Therefore, running the agentic portions of the project will consume some of your Gemini quota. It is hard to quantify exactly how many tokens are used, and how this impacts your quota. If you rely on Gemini in Antigravity for other work, you should keep in mind that running this tool could interfere with your usage limits.
@@ -17,9 +17,10 @@ This project hooks into your own Google Antigravity CLI to use its agentic AI - 
 By default, the model used is Gemini 4 Hydrogen (Low), which consumes very little AI quota. In one test run, fit-scoring about 450 jobs and tailoring resumes for the resulting 130 good-fit jobs consumed about 20% of the 5-hour Gemini quota on a Pro plan as of December 2, 2026, which was less than 5% of the total weekly limit. This is no guarantee of performance, but can be used as a general reference point.
 
 ## Project Layout
-- Root (`*.bat`, `README.md`, `requirements.txt`): user-facing Windows CLI entrypoints.
+- Root numbered scripts (`00_launch_dashboard.bat` through `06_maintenance.bat`) and utility scripts (`setup_init.bat`, `run_pipeline.bat`, `reset_data.bat`): user-facing Windows CLI entrypoints.
+- `scripts/setup_scheduler.bat`: Windows Task Scheduler helper wrapper for daily automatic runs.
 - `.githooks/`: local `pre-commit` privacy hook blocking accidental commits of `user_data/` paths or personal contact tokens.
-- `resume_agent/`: internal Python package grouped into `core/`, `discovery/`, `tailoring/`, `apply/`, and `ops/`.
+- `resume_agent/`: internal Python package grouped into `core/`, `discovery/`, `filtering/`, `tailoring/`, `apply/`, and `ops/`.
 - `docs/`: developer reference docs ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)) and customizable dashboard homepage ([docs/dashboard_home.md](docs/dashboard_home.md)).
 - `templates/` (tracked): sanitized `resume_bank/`, `jobs.example.txt`, and `templates/config/*.example.yaml`.
 - `user_data/` (gitignored): your private `resume_bank/`, `jobs.txt`, and live `user_data/config/*.yaml` (override location via `RESUME_AGENT_USER_DIR`).
@@ -63,7 +64,7 @@ Once `user_data/` is configured, run the full pipeline from Command Prompt insid
    setup_init.bat
    setup_init.bat --check
    ```
-2. **Preview and run the end-to-end pipeline** (backup, job discovery, prefiltering, stale-link check, 1-page resume tailoring, question harvesting and answer pre-drafting, ghost check, and daily digest):
+2. **Preview and run the end-to-end pipeline** (backup, job discovery, deterministic pre-filtering, AI fit filtering, stale-link check, resume tailoring, question harvesting and answer pre-drafting, ghost check, and daily digest):
    ```bat
    run_pipeline.bat --dry-run
    run_pipeline.bat
@@ -79,12 +80,12 @@ Once `user_data/` is configured, run the full pipeline from Command Prompt insid
 Run the full pipeline from the local web dashboard (`http://127.0.0.1:8765`):
 
 1. Run `00_launch_dashboard.bat` to open the dashboard at `http://127.0.0.1:8765`.
-2. Open **Profile** to enter your details and click **Save**.
-3. Open **Sources** to add career boards and **Filters** to set criteria.
-4. Click **Find Jobs** in **Quick Actions** (twice to confirm) to pull openings.
-5. Click **Filter** in **Quick Actions** to score and shortlist jobs.
-6. Open **Jobs** to review matches, then click **Batch Tailor** in **Quick Actions** to generate resumes.
-7. Open **Q&A** to review drafted answers, then click **Batch Apply** in **Quick Actions** to start applications.
+2. Open **Profile** to enter your resume and application details, then click **Save** to save all sections.
+3. Open **Sources** to add career boards and **Filters** to set job criteria.
+4. Click **Find Jobs** in **Quick Actions** (twice within 2 seconds to confirm) to pull openings.
+5. Click **Pre-Filter** and **Filter** in **Quick Actions** to screen and AI-score matching jobs.
+6. Open **Jobs** to review matches, then click **Tailor** in **Quick Actions** to run a **Batch Tailor** pass for tailored resumes.
+7. Open **Q&A** to review drafted answers, then click **Apply** in **Quick Actions** to launch a **Batch Apply** session.
 8. Open **Analytics** to review progress and click **Maintenance** in **Quick Actions** to clean up and back up.
 
 ---
@@ -107,19 +108,19 @@ Creates missing `user_data/` files from `templates/`, activates the `.githooks` 
   - `setup_init.bat --force` (overwrite existing `user_data/` files with fresh templates)
   - `setup_init.bat --no-git-hooks` (skip configuring local `.githooks`)
 - Files in `user_data/` to review:
-  - `resume_bank/`: Modular YAML resume bank (`bank.yaml`, optional `template.tex` falling back to `templates/resume_bank/template.tex`, `experience.yaml`, `education.yaml`, `skills.yaml`, and `projects/*.yaml`).
+  - `resume_bank/`: Modular YAML resume bank (`bank.yaml`, optional `template.tex` falling back to `templates/resume_bank/template.tex`, `experience.yaml`, `education.yaml`, `publications.yaml`, `skills.yaml`, and `projects/*.yaml`).
   - `jobs.txt`: Optional manual job links or pasted descriptions separated by `===JOB===`.
   - `config/profile.yaml`: Country/postal code, work authorization, Equal Employment defaults, `never_auto_fill` topics, and optional overrides for contact info, links, and education (omitted or blank fields inherit from `user_data/resume_bank/` at runtime). Replace any remaining `FILL_ME` values. Keep `PAUSE_FOR_HUMAN` on fields you always want to answer yourself.
   - `config/filters.yaml`: Role titles, required skills (empty `keywords_any: []` defaults to `resume_bank/skills.yaml` at runtime), blocked words, max years of experience, allowed/disallowed locations (`allowed_locations`, optional `disallowed_locations`), geo-locked remote filtering, degree check (`enforce_degree_match`), resume match threshold (`min_resume_match_score`), and minimum fit score (`1`-`10`).
   - `config/sources.yaml`: Company job boards (Greenhouse global/EU, Lever global/EU, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, Workday with bounded pagination, Pinpoint, Breezy HR, Personio `.de`/`.com`, and Teamtailor), free remote JSON feeds (`public_feeds`: Himalayas, Remotive, Jobicy), optional env-var API aggregators (`api_aggregators`: Adzuna `ADZUNA_APP_ID`/`ADZUNA_APP_KEY`, JSearch `JSEARCH_API_KEY`), board harvesting, and multi-site JobSpy queries (with optional `proxies` and LinkedIn pacing/fallback settings).
-  - `config/settings.yaml`: Unified runtime settings for `llm` (centralized `cli_command` and `default_model` with optional stage overrides), `pipeline` (daily tailoring cap `max_tailor_per_run`, `tailor_batch_size`, parallel worker counts), `browser` & `pacing`, `safety`, `eligibility_guard`, `answer_drafting` (opt-in `enabled: false` toggle controlling AI auto-drafting of unmatched questions into `answer_pool`), `custom_site_assist` (including `allow_authenticated_portals`), `dashboard`, `lifecycle`, `maintenance`, and `scheduler`.
-- **Dashboard**: Run **Operations -> Setup Health Check -> Check Setup** (equivalent to `setup_init.bat --check`), import or edit your resume in **Profile** (including **Publications**, **Pinned Sections**, **Restore Defaults**, and the **Template** rich/raw LaTeX editor), and configure `profile.yaml`, `filters.yaml`, `sources.yaml`, and `settings.yaml` in **Profile -> App Profile**, **Filters**, **Sources**, and **Settings** (**AI Instructions** and **Browser -> Auto-Draft Unmatched Questions (AI)**).
+  - `config/settings.yaml`: Unified runtime settings for `llm` (centralized `cli_command` and `default_model` with optional stage overrides), `pipeline` (discovery caps `discover_max_new_jobs` / `discover_max_runtime_sec`, 14-day ingested-jobs cache `ingested_cache_ttl_days`, AI fit cap `ai_filter_max_jobs`, daily tailoring cap `max_tailor_per_run`, `tailor_batch_size`, optional multi-page resume settings `allow_multi_page_resume` / `max_resume_pages`, parallel worker counts), `browser` & `pacing`, `safety`, `eligibility_guard`, `answer_drafting` (opt-in `enabled: false` toggle controlling AI auto-drafting of unmatched questions into `answer_pool`), `custom_site_assist` (including `allow_authenticated_portals`), `dashboard`, `lifecycle`, `maintenance`, and `scheduler`.
+- **Dashboard**: Click **Initialize** in **Quick Actions** (or run **Operations -> Setup Health Check -> Check Setup**, equivalent to `setup_init.bat --check`), import or edit your resume in **Profile** (including **Publications**, **Pinned Sections**, **Restore Defaults**, cross-tab edit caching with unified **Save**, specific red overflow field highlights, and the **Template** rich/raw LaTeX editor), and configure `profile.yaml`, `filters.yaml`, `sources.yaml`, and `settings.yaml` in **Profile -> App Profile**, **Filters**, **Sources**, and **Settings** (**Pipeline**, **AI Settings**, **Browser**, **Detection**, **System**).
 
 ---
 
 ### 2. Full Daily Run (`run_pipeline.bat`)
 
-Runs your daily workflow in one step: backs up data, finds jobs, filters and ranks them against your resume, closes dead job links, builds tailored 1-page resumes up to your daily cap, pulls custom application questions for newly tailored jobs and pre-writes answers, marks 30-day unanswered applications as ghosted, and writes (or appends to) today's report.
+Runs your daily workflow in one step: backs up data, discovers jobs, runs deterministic pre-filtering, runs AI fit filtering, closes dead job links, builds tailored resumes up to your daily cap, pulls custom application questions for newly tailored jobs and pre-writes answers (when enabled), marks 30-day unanswered applications as ghosted, and writes (or appends to) today's report.
 
 - Run everything:
   ```bat
@@ -130,8 +131,10 @@ Runs your daily workflow in one step: backs up data, finds jobs, filters and ran
   run_pipeline.bat --dry-run
   ```
 - Common options:
+  - `run_pipeline.bat --max-ai-filter 20` (limit jobs AI-scored today)
   - `run_pipeline.bat --max-tailor 5` (limit resumes built today)
-  - `run_pipeline.bat --discover-only` (find, filter, and queue jobs only)
+  - `run_pipeline.bat --discover-only` (find and queue jobs only)
+  - `run_pipeline.bat --no-ai-filter` (skip AI fit filtering)
   - `run_pipeline.bat --no-tailor` (skip resume building)
   - `run_pipeline.bat --no-draft` (skip question harvesting and answer writing)
   - `run_pipeline.bat --ats-only` (check company boards only)
@@ -141,15 +144,15 @@ Runs your daily workflow in one step: backs up data, finds jobs, filters and ran
   - `run_pipeline.bat --no-feeds` / `--no-apis` (skip public feeds or API aggregators)
   - `run_pipeline.bat --no-harvest` (do not add new company boards)
   - `run_pipeline.bat --profile <name>` (use another filter preset)
-- **Dashboard**: Run **Operations -> Full Daily Pipeline** (toggle **Preview Only (Dry Run)** to simulate) and monitor streaming output and **Session Action Logs** in **Live Task Monitor**. Inspect results in **Analytics** (**Daily Pipeline Runs**, **Latest Daily Digest** with the **Past Digests** date picker) and watch topbar **Notifications** and the **AI Quota** bar.
+- **Dashboard**: Click **Run Whole Pipeline** in **Quick Actions** (2-click confirm), or run **Operations -> Full Daily Pipeline** (toggle **Preview Only (Dry Run)** to simulate) and monitor streaming output and **Session Action Logs** in **Live Task Monitor**. Inspect results in **Analytics** (**Daily Pipeline Runs**, **Latest Daily Digest** with the **Past Digests** date picker) and watch topbar **Notifications** and the **AI Quota** bar.
 
 ---
 
-### 3. Find & Filter Jobs (`01_find_jobs.bat`)
+### 3. Find Jobs (`01_find_jobs.bat`)
 
-Finds jobs from company boards (Greenhouse global & EU, Lever global & EU, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, Workday with paginated CXS polling, Pinpoint, Breezy HR, Personio, and Teamtailor), free structured remote JSON feeds (Himalayas, Remotive, Jobicy), optional env-var API aggregators (Adzuna, JSearch), and job search sites (with optional `proxies`, automatic LinkedIn pacing/429 circuit-breaker, and search-engine fallback), discovers new company boards, filters out sponsorship/clearance, PhD, and geo-locked remote knockouts, scores how closely each job matches `user_data/resume_bank/` (`min_resume_match_score`), streams unbuffered stage progress/ETA, and queues matching jobs for tailoring.
+Discovers jobs from company boards (Greenhouse global & EU, Lever global & EU, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, Workday with paginated CXS polling, Pinpoint, Breezy HR, Personio, and Teamtailor), free structured remote JSON feeds (Himalayas, Remotive, Jobicy), optional env-var API aggregators (Adzuna, JSearch), and job search sites (with optional `proxies`, automatic LinkedIn pacing/429 circuit-breaker, and search-engine fallback), harvests new company boards, skips previously seen postings early via the 14-day disk-backed ingested-jobs cache (`data/ingested_jobs_cache.json`, configurable via `ingested_cache_ttl_days`), enforces optional discovery caps (`discover_max_new_jobs`, `discover_max_runtime_sec`), and records new openings as `DISCOVERED`.
 
-- Run discovery and queue matches:
+- Run discovery:
   ```bat
   01_find_jobs.bat
   ```
@@ -158,6 +161,8 @@ Finds jobs from company boards (Greenhouse global & EU, Lever global & EU, Ashby
   01_find_jobs.bat --dry-run
   ```
 - Common options:
+  - `01_find_jobs.bat --max-new-jobs 50` (stop after inserting N new unique jobs)
+  - `01_find_jobs.bat --max-runtime-sec 300` (stop discovery cleanly after N seconds)
   - `01_find_jobs.bat --ats-only` (company boards only)
   - `01_find_jobs.bat --jobspy-only` (search sites only)
   - `01_find_jobs.bat --feeds-only` (free remote JSON feeds only)
@@ -170,30 +175,46 @@ Finds jobs from company boards (Greenhouse global & EU, Lever global & EU, Ashby
   - `01_find_jobs.bat --ats <provider>` (check one ATS provider)
   - `01_find_jobs.bat --query <name>` (run one search query)
   - `01_find_jobs.bat --profile <name>` (use another filter preset)
-- **Dashboard**: Click **Find Jobs** in **Quick Actions** (twice within 5s to confirm) to discover across all enabled sources, or use **Operations -> Find Jobs (Discovery Only)** to pick a source and monitor **Live Task Monitor** / **Session Action Logs**. Click **Filter** in **Quick Actions** (or **Refilter** in **Jobs**) to apply your active **Filters** preset, and manage boards/feeds in **Sources** (click the **Active Boards** topbar KPI tile to jump to **Sources -> Boards**).
+- **Manual Job Links (`user_data/jobs.txt`)**: Paste URLs or `===JOB===`-separated descriptions in **Jobs -> + Add Job**, edit/import `user_data/jobs.txt` in **Sources -> Boards -> Manual Job Links (`jobs.txt`)** (**Save Links** / **Import Links Now**), bulk-import career pages via **Sources -> Boards -> Bulk Import Company Career Pages**, or run `python -m resume_agent.discovery.prep_queue [--profile <name>]` from CLI.
+- **Dashboard**: Adjust inline **Max New** and **Time Limit** dropdowns on the **Find Jobs** tile in **Quick Actions** and click twice within 2 seconds to run across all enabled sources, or use **Operations -> Discovery (Find Jobs)** to pick a single source. Manage boards/feeds in **Sources** (click the **Active Boards** topbar KPI tile to jump to **Sources -> Boards**).
 
 ---
 
-### 4. Add Jobs Manually (`prep_batch.bat`)
+### 4. Pre-Filter Jobs (`02_pre_filter.bat`)
 
-Loads job links (including Greenhouse, Lever, Ashby, and company career pages) or pasted job descriptions from `user_data/jobs.txt`, ignores `#` comment lines, filters listings, and queues matches for tailoring.
+Applies deterministic rules from your active `user_data/config/filters.yaml` preset (merged with SQLite `company_overrides`), filters out sponsorship/clearance, PhD, and geo-locked remote knockouts, and scores each job against `user_data/resume_bank/` using BM25 + skill overlap (`min_resume_match_score`), marking jobs `PREFILTER_PASSED` or `REJECTED_RULES`.
 
-1. Open `user_data/jobs.txt`.
-2. Paste one or more job URLs or full job descriptions, separated by `===JOB===` on its own line.
-3. Run:
-   ```bat
-   prep_batch.bat
-   ```
-- Optional filter preset: `prep_batch.bat --profile <name>`
-- **Dashboard**: Add URLs or `===JOB===`-separated descriptions in **Jobs -> + Add Job**, edit/import `jobs.txt` in **Sources -> Boards -> Manual Job Links (`jobs.txt`)** (**Save Links** / **Import Links Now**), or bulk-import career pages via **Sources -> Boards -> Bulk Import Company Career Pages**.
+- Re-evaluate discovered and open jobs:
+  ```bat
+  02_pre_filter.bat
+  ```
+- Common options:
+  - `02_pre_filter.bat --profile <name>` (run using a specific filter preset)
+- **Dashboard**: Set inline **Batch**, **Profile**, and **Min Score** dropdowns on the **Pre-Filter** tile in **Quick Actions** (2-click confirm), click **Refilter** in **Jobs**, or click **Run Pre-Filter** in **Operations**.
 
 ---
 
-### 5. Tailor Resumes (`04_tailor.bat`)
+### 5. AI Fit Filtering (`03_ai_filter.bat`)
 
-Scores queued jobs in concurrent 10-job batches against `user_data/resume_bank/`, enforces hard geo-residency checks, skips low-scoring jobs, and selects priority-ordered experience/project/bullet/skill IDs in JSON using direct `stdin` prompts and configurable 3-job selection batches (`tailor_batch_size: 3`, daily cap `max_tailor_per_run: 5`), then deterministically renders `.tex` (preserving original YAML bullet order) and fits verified 1-page PDFs with live progress and rolling ETA.
+Runs standalone batched AI fit scoring (`fit_model`, default `gemini-4-hydrogen-low`, `fit_batch_size: 10`, `fit_max_workers: 2`) on `PREFILTER_PASSED` jobs grounded on `user_data/resume_bank/`, enforcing hard geo-residency checks and promoting matching jobs (`>= min_llm_fit_score`) to `AI_FILTER_PASSED` (or marking low matches `REJECTED_LLM`).
 
-- Tailor all queued jobs:
+- Run AI fit filtering (up to `ai_filter_max_jobs`, default 20):
+  ```bat
+  03_ai_filter.bat
+  ```
+- Common options:
+  - `03_ai_filter.bat --max-jobs 50` (or `0` for all `PREFILTER_PASSED` jobs)
+  - `03_ai_filter.bat --dry-run` (preview eligible jobs without calling the LLM)
+  - `03_ai_filter.bat --batch-size 10 --workers 2 --timeout-sec 120` (override batching/concurrency)
+- **Dashboard**: Set inline **Batch**, **Profile**, and **Min Fit** dropdowns on the **Filter** tile (marked with an AI sparkle icon) in **Quick Actions** (2-click confirm), or use **Operations -> AI Fit Filtering** (`Filter 5`/`10`/`20`/`Filter All` or **Run Custom**). You can also inspect and recalculate individual scores in **Jobs -> Fit Assessment** (**Recalculate Deterministic Fit** / **Recalculate AI Fit**).
+
+---
+
+### 6. Tailor Resumes (`04_tailor.bat`)
+
+Tailors resumes for `AI_FILTER_PASSED` jobs (plus `PREFILTER_PASSED` jobs only when `allow_tailor_without_ai_filter` is enabled) by selecting priority-ordered experience/project/publication/bullet/skill IDs in JSON using direct `stdin` prompts and configurable 3-job selection batches (`tailor_batch_size: 3`, daily cap `max_tailor_per_run: 5`), then deterministically renders `.tex` (preserving original YAML bullet order) and fits verified 1-page (or configured 2-5 page) PDFs with live progress and rolling ETA.
+
+- Tailor queued `AI_FILTER_PASSED` jobs:
   ```bat
   04_tailor.bat
   ```
@@ -205,30 +226,26 @@ Scores queued jobs in concurrent 10-job batches against `user_data/resume_bank/`
   - `04_tailor.bat --workers 4` (override `tailor_max_workers` parallel workers, default `3`)
   - `04_tailor.bat --batch-size 3` (override `tailor_batch_size` jobs per selection call, default `3`)
   - `04_tailor.bat --job-id <id> --yes` (regenerate a specific job without interactive submitted-job prompt)
-  - `04_tailor.bat --skip-fit-prepass` (skip batch fit pre-scoring and score during tailoring)
+  - `04_tailor.bat --run-fit-prepass` (opt-in legacy inline fit pre-pass before tailoring)
 - Results are saved in `tailored_resumes/` alongside `batch_summary.csv`.
-- **Dashboard**: Click **Batch Tailor** in **Quick Actions** (2-click confirm), select rows in **Jobs** for **Bulk Actions -> Tailor Selected**, or open **Operations -> Batch Tailoring** (`Tailor 5`/`10`/`20`/`All` or **Run Custom**). For a single job, open it in **Jobs** to inspect split **Fit Assessment** (**Deterministic Fit Score** / **AI Fit Assessment**) and click **Generate** / **Regenerate** in **Tailored Resume PDF**.
+- **Dashboard**: Set the inline **Batch** dropdown on the **Tailor** tile (marked with an AI sparkle icon) in **Quick Actions** (2-click confirm), select rows in **Jobs** for **Bulk Actions -> Tailor Selected**, or open **Operations -> Batch Tailoring** (`Tailor 5`/`10`/`20`/`Tailor All`, **Run Custom**, or **Include jobs not yet AI-filtered**). For a single job, open it in **Jobs** and click **Generate** / **Regenerate** in **Tailored Resume PDF**.
 
 ---
 
-### 6. Pre-Write Application Answers (`draft_answers.bat`)
+### 7. Pre-Write & Reuse Application Answers (Q&A / Answer Pool)
 
-Pulls custom application questions for tailored Greenhouse, Lever, and Ashby jobs and resolves them against the centralized **Answer Pool** (`answer_pool` table with `Human` and `Auto` tags) using exact normalized-text matching plus compact LLM semantic fit (`resume_agent/apply/answer_matcher.py`). When `answer_drafting.enabled` is `true` (via `config/settings.yaml` or **Settings -> Browser -> Auto-Draft Unmatched Questions (AI)**), unmatched questions get concise grounded generic answers saved into `answer_pool` tagged `Auto`; when `false` (default), unmatched questions remain blank for manual review. Always skips sensitive topics listed in `never_auto_fill`.
+Custom application questions for tailored Greenhouse, Lever, and Ashby jobs are resolved against the centralized **Answer Pool** (`answer_pool` table with `Human` and `Auto` tags) using exact normalized-text matching plus compact LLM semantic fit (`resume_agent/apply/answer_matcher.py`). When `answer_drafting.enabled` is `true` (via `config/settings.yaml`, the inline **AI Draft** control on the **Apply** Quick Action tile, or **Settings -> AI Settings -> Auto-Draft Unmatched Questions (AI)**), unmatched questions get concise grounded generic answers saved into `answer_pool` tagged `Auto`; when `false` (default), unmatched questions remain blank for manual review. Always skips sensitive topics listed in `never_auto_fill`.
 
-- Draft answers for all pending questions:
+- Run standalone answer drafting from CLI (optional; also runs inside `run_pipeline.bat` when enabled):
   ```bat
-  draft_answers.bat
+  python -m resume_agent.apply.draft_answers
   ```
-- Common options:
-  - `draft_answers.bat --dry-run` (preview what would be reused, skipped, or drafted)
-  - `draft_answers.bat --job-id <id>` (draft for one job)
-  - `draft_answers.bat --force` (replace existing answers on open jobs)
-  - `draft_answers.bat --no-harvest-questions` (skip fetching new questions from ATS boards)
-- **Dashboard**: Open **Q&A** to search, filter (`All Tags`, `Human`, `Auto`), add (**+ Add Answer**), edit (promoting `Auto` to `Human`), or delete entries in the **Answer Pool**, and toggle **Settings -> Browser -> Auto-Draft Unmatched Questions (AI)** (`answer_drafting.enabled`).
+- Common CLI options: `--dry-run`, `--job-id <id>`, `--force`, `--no-harvest-questions`.
+- **Dashboard**: Open **Q&A** to search, filter (`All Tags`, `Human`, `Auto`), add (**+ Add Answer**), edit (promoting `Auto` to `Human`), or delete entries in the **Answer Pool**, and toggle **AI Draft** on the **Apply** Quick Action tile or **Settings -> AI Settings -> Auto-Draft Unmatched Questions (AI)**.
 
 ---
 
-### 7. Fill & Review Applications (`05_apply.bat`)
+### 8. Fill & Review Applications (`05_apply.bat`)
 
 Opens a visible browser window, uploads your tailored PDF (plus a short grounded cover letter only when a form marks cover letter as required), navigates embedded ATS iframes and multi-step `Next` / `Continue` pages, fills work/education sections and known profile fields, and fills matched **Answer Pool** entries (or AI-drafted `Auto` answers when `answer_drafting.enabled` is `true`, marking `Auto` answers with `[REVIEW]` in the prompt card).
 
@@ -260,11 +277,11 @@ After the form is prefilled, review the browser page, click Submit yourself if r
 - `x` : Mark **Closed / Skip**
 - `f` : Mark **Failed** (saves an error screenshot)
 - `q` : **Quit** session without changing the current job
-- **Dashboard**: Click **Batch Apply** in **Quick Actions** (2-click confirm), set **Job Limit** and **Parallel Tabs** in **Operations -> Batch Apply**, or click **Apply** on a job in **Jobs -> Review Actions**. Record outcomes (**Submitted**, **Defer**, **Skip**, **Failed**) and track **Application Outcome & Follow-Up** and **Notes & Follow-Up** in **Jobs**.
+- **Dashboard**: Configure inline **Batch** and **AI Draft** on the **Apply** tile in **Quick Actions** (2-click confirm), set **Job Limit** and **Parallel Tabs** in **Operations -> Batch Apply**, or click **Apply** on a job in **Jobs -> Review Actions**. Record outcomes (**Submitted**, **Defer**, **Skip**, **Failed**) and track **Application Outcome & Follow-Up** and **Notes & Follow-Up** in **Jobs**.
 
 ---
 
-### 8. Review & Track Dashboard (`00_launch_dashboard.bat`)
+### 9. Review & Track Dashboard (`00_launch_dashboard.bat`)
 
 Opens a local web page (`http://127.0.0.1:8765`) to add jobs, trigger runs, review resumes, launch applications, edit reusable answers, and track interviews.
 
@@ -278,21 +295,33 @@ Opens a local web page (`http://127.0.0.1:8765`) to add jobs, trigger runs, revi
   - `00_launch_dashboard.bat --check` (verify dashboard setup without modifying data and exit)
 - Press `Ctrl+C` in Command Prompt to stop the dashboard.
 
-#### Dashboard Tabs (**Pause-Resume**)
-Click **Pause-Resume** at the top-left anytime to return to the default **Homepage** (renders customizable Markdown from `docs/dashboard_home.md`). The topbar includes summary KPI shortcuts (including the clickable **Active Boards** tile and the **Notifications** alert tile), 5 **Quick Actions** tiles with 2-click (5s) confirmation (**Find Jobs**, **Filter**, **Batch Tailor**, **Batch Apply**, **Maintenance**), a live **AI Quota** bar (5-hour and weekly remaining percentages), and light/dark theme and refresh icons at the top-right.
+#### Dashboard Topbar, Quick Actions & Tabs (**Pause-Resume**)
+Click **Pause-Resume** at the top-left anytime to return to the default **Homepage** (renders customizable Markdown from `docs/dashboard_home.md`).
+- **Topbar KPI Strip**: Summary shortcut cards for **Tailored**, **Ready for Review**, **Submitted**, **Prefilter Passed**, **AI Filtered**, **Active Boards** (jumps to **Sources -> Boards**), **Answer Pool** (jumps to **Q&A**), and **Notifications** (red non-dismissible alerts like `profile_outdated` or `resume_layout_overflow`, plus yellow snoozable alerts). Light/dark theme and refresh icons sit at the top-right.
+- **8 Quick Actions Tiles**: `Initialize -> Find Jobs -> Pre-Filter -> Filter -> Tailor -> Apply -> Maintenance -> Run Whole Pipeline`, each with:
+  - **Inline setting controls** persisted directly via `PATCH /api/ops/quick-settings` (Max New & Time Limit on **Find Jobs**; Batch, Profile & Min Score on **Pre-Filter**; Batch, Profile & Min Fit on **Filter**; Batch on **Tailor**; Batch & AI Draft on **Apply**; Tasks multi-select on **Maintenance**).
+  - **2-click (2-second) confirm & interrupt**: click twice to start an idle tile, or click twice on a running tile to stop it. Non-conflicting actions (such as Discovery, Pre-Filter, Filter, Tailor, and Apply) can run concurrently; conflicting actions (such as **Maintenance** or **Run Whole Pipeline**) lock safely while incompatible work runs.
+  - **Status colors, AI icons & eligible counts**: green/yellow/red tile readiness borders (clicking a red tile shakes it and highlights prerequisite tiles), AI sparkle icons on AI-powered tiles (**Filter**, **Tailor**, **Apply**), and live eligible/tracked counts per stage.
+- **2-Line AI Quota Bar & Global Confirmation Bar**: Below Quick Actions, the **AI Quota** strip renders 2-line `Weekly` and `5-Hour` remaining health bars (green/yellow/red) per configured model family with a manual refresh icon. Directly beneath AI Quota sits the dedicated global inline confirmation bar (`#action-notice-bar`, dismissible, with no floating popups).
 
+#### Main Dashboard Tabs
 - **Jobs**: Add jobs via **+ Add Job** (with a **Filter Preset** selector), run manual **Refilter**, click **Export Spreadsheet** for CSV export, toggle **Convert pay to annual** for the **Pay** column, configure **Per Page** and page through results with **Jobs pagination**, select rows for **Bulk Actions** (**Skip Selected**, **Defer Selected**, **Tailor Selected**, **Delete Selected**), inspect capped 5-location rows (`and another X`) and collapsible **Job Posting** text, review split **Fit Assessment** (**Deterministic Fit Score** + **Recalculate Deterministic Fit**, **AI Fit Assessment** + **Recalculate AI Fit**), save **Notes & Follow-Up**, **Generate** / **Regenerate** tailored PDFs on demand, click **Apply** to launch `05_apply.bat`, mark **Prefer** / **Block** on companies (updates only the active preset in `filters.yaml`), and track interview outcomes and follow-up dates.
 - **Analytics**: View your cumulative **Pipeline Conversion Funnel** chart, **Daily Pipeline Runs** table, **Latest Daily Digest** with the **Past Digests** date picker, **Fit Score Tiers**, and **Source & ATS Breakdown**.
 - **Q&A**: Search, filter by tag (`All Tags`, `Human`, `Auto`), add (`+ Add Answer`), edit (editing an `Auto` answer automatically promotes it to `Human`), or delete reusable generic answers in the centralized **Answer Pool** (`/api/answer-pool`, with `/api/answer-vault` alias).
-- **Profile**: View, edit, import (`.tex` paste verbatim/smart), and preview your modular resume (`Header` with **Pinned Sections** and **Restore Defaults**, `Experience`, `Education`, `Publications`, `Skills`, `Projects`, `Template` with a compact rich/raw LaTeX editor) in **Base Resume Preview** (`default` 1-page selection, `Show all entries`, or **Preview** unsaved edits), plus edit `user_data/config/profile.yaml` in **App Profile** (shows `Pulled from Resume` inherited fields with optional overrides and `PAUSE_FOR_HUMAN` controls). Saving Resume Bank changes triggers a non-dismissible `profile_outdated` notification instead of auto-resetting existing jobs; saving **App Profile** does not affect tailored jobs.
-- **Filters**: Visually create, switch, activate, delete, and edit presets in `user_data/config/filters.yaml` (with automatic resume-skill fallback preview when `keywords_any` is empty). Saving updates `filters.yaml` without auto-refiltering; click **Refilter** in **Jobs** (or the **Filter** Quick-Action tile) when ready.
+- **Profile**: View, edit, import (`.tex` paste verbatim/smart), and preview your modular resume (`Header` with **Pinned Sections** and **Restore Defaults**, `Experience`, `Education`, `Publications`, `Skills`, `Projects`, `Template` with a compact rich/raw LaTeX editor) in **Base Resume Preview** (`default` selection, `Unrestricted Preview`, or **Preview** unsaved edits), plus edit `user_data/config/profile.yaml` in **App Profile** (shows `Pulled from Resume` inherited fields with optional overrides and `PAUSE_FOR_HUMAN` controls). Unsaved edits are cached across Resume Bank subtabs so clicking **Save** on any Resume Bank subtab saves all resume sections atomically (`PUT /api/resume-bank/all`). Layout overflows highlight the exact offending subtabs and individual fields in red. Saving Resume Bank changes triggers a non-dismissible `profile_outdated` notification instead of auto-resetting existing jobs; saving **App Profile** does not affect tailored jobs.
+- **Filters**: Visually create, switch, activate, delete, and edit presets in `user_data/config/filters.yaml` (with automatic resume-skill fallback preview when `keywords_any` is empty). Saving updates `filters.yaml` without auto-refiltering; click **Refilter** in **Jobs** (or **Pre-Filter** in **Quick Actions**) when ready.
 - **Sources**: Manage `user_data/config/sources.yaml` and tracked boards across 5 sub-tabs: **Boards** (inline top-row **Add** with `Pinned` dropdown, enable/disable, block/unblock, remove, 12 ATS platforms, **Manual Job Links (`jobs.txt`)** editor/importer, and **Bulk Import Company Career Pages**), **Feeds & APIs** (Himalayas, Remotive, Jobicy, plus structured Adzuna/JSearch query cards with env-var status badges), **JobSpy**, **Discovery** (board harvesting and polling settings), and **Runs** (recent discovery history).
-- **Operations**: Toggle **Preview Only (Dry Run)**, monitor streaming stdout/stderr and **Session Action Logs** in **Live Task Monitor** (**Clear** / **Stop**), run **Full Daily Pipeline**, **Find Jobs (Discovery Only)**, **Batch Tailoring** (`Tailor 5`/`10`/`20`/`All` or **Run Custom**), **Batch Apply** (**Job Limit** & **Parallel Tabs**), **Pipeline Maintenance** (`Run All Maintenance`, `Check Broken Links`, `Mark Ghosted`, `Clean Up Old Files`), **Setup Health Check** (`Check Setup`), **Database Backups & Restore** (`Backup DB`, restore/delete snapshots), and the red **Danger Zone** resets via `/api/ops/reset/*`.
-- **Settings**: Manage unified `user_data/config/settings.yaml` across 5 sub-tabs: **AI & Pipeline** (models, `max_tailor_per_run`, `tailor_batch_size`, workers), **AI Instructions** (custom prompt overrides in `data/prompts/` with a token/cost warning banner and **Save** / **Reset to Default** controls), **Browser** (browser/pacing, **Auto-Draft Unmatched Questions (AI)** toggle synced to `answer_drafting.enabled`, custom site assist, and locked safety indicators), **Detection** (unified pill tag editor for closed and knockout phrases), and **System** (dashboard loopback host/port, lifecycle thresholds, retention, and **Windows Task Scheduler** controls: **Check Status**, **Enable Schedule**, **Disable Schedule**).
+- **Operations**: Toggle **Preview Only (Dry Run)**, monitor streaming stdout/stderr and **Session Action Logs** in **Live Task Monitor** (**Clear** / **Stop**), run **Full Daily Pipeline**, **Discovery (Find Jobs)**, **Pre-Filter (Deterministic Rules)**, **AI Fit Filtering** (`Filter 5`/`10`/`20`/`Filter All` or **Run Custom**), **Batch Tailoring** (`Tailor 5`/`10`/`20`/`Tailor All`, **Run Custom**, or **Include jobs not yet AI-filtered**), **Batch Apply** (**Job Limit** & **Parallel Tabs**), **Pipeline Maintenance** (`Run All Maintenance`, `Check Broken Links`, `Mark Ghosted`, `Clean Up Old Files`), **Setup Health Check** (`Check Setup`), **Database Backups & Restore** (`Backup DB`, restore/delete snapshots), and the red **Danger Zone** resets via `/api/ops/reset/*`.
+- **Settings**: Manage unified `user_data/config/settings.yaml` across 5 reorganized sub-tabs:
+  - **Pipeline**: Aligned directly with the Quick Actions stages (**Find Jobs** caps & 14-day ingested-jobs cache, **Pre-Filter**, **Filter (AI)**, **Tailor** including multi-page resume toggle, **Apply**, **Maintenance** lifecycle & retention).
+  - **AI Settings**: **LLM Configuration** (default model, CLI command, per-stage model overrides), **Answer Drafting** (**Auto-Draft Unmatched Questions (AI)** toggle synced to `answer_drafting.enabled`, word/similarity/em-dash controls), and custom AI instruction overrides in `data/prompts/` with a token/cost warning banner and **Save** / **Reset to Default** controls.
+  - **Browser**: Locked safety indicators, browser/pacing settings, error screenshots, and custom site assist limits.
+  - **Detection**: Unified pill tag editors for closed-job and knockout phrases.
+  - **System**: **Dashboard Server** loopback host/port, **Pipeline Execution & Paths** (lockfile, digest, backup, and rotating log paths), and **Windows Task Scheduler** controls (**Check Status**, **Enable Schedule**, **Disable Schedule**).
 
 ---
 
-### 9. Clean Up & Back Up Data (`06_maintenance.bat`)
+### 10. Clean Up & Back Up Data (`06_maintenance.bat`)
 
 Checks open jobs for closed links (including Ashby board status and active-form checks), marks 30-day unanswered submissions as ghosted, prunes stored full posting text (`raw_text`) from `REJECTED_RULES` and `REJECTED_LLM` jobs to save disk space, refreshes `batch_summary.csv`, backs up your job database, and deletes expired error screenshots and old digests.
 
@@ -309,11 +338,11 @@ Checks open jobs for closed links (including Ashby board status and active-form 
   - `06_maintenance.bat --mark-ghosted`
   - `06_maintenance.bat --backup`
   - `06_maintenance.bat --cleanup`
-- **Dashboard**: Click **Maintenance** in **Quick Actions** (2-click confirm), or use **Operations -> Pipeline Maintenance** (**Run All Maintenance**, **Check Broken Links**, **Mark Ghosted**, **Clean Up Old Files** with **Preview Only (Dry Run)**) and **Operations -> Database Backups & Restore** (**Backup DB**, restore, or delete snapshots).
+- **Dashboard**: Pick tasks from the inline **Tasks** dropdown on the **Maintenance** tile in **Quick Actions** (2-click confirm), or use **Operations -> Pipeline Maintenance** (**Run All Maintenance**, **Check Broken Links**, **Mark Ghosted**, **Clean Up Old Files** with **Preview Only (Dry Run)**) and **Operations -> Database Backups & Restore** (**Backup DB**, restore, or delete snapshots).
 
 ---
 
-### 10. Schedule Daily Runs (`scripts/setup_scheduler.bat`)
+### 11. Schedule Daily Runs (`scripts/setup_scheduler.bat`)
 
 Creates or removes a daily Windows Task Scheduler job that runs `run_pipeline.bat` automatically (configured to run on battery and catch up automatically as soon as your PC wakes from sleep).
 
@@ -341,7 +370,7 @@ Creates or removes a daily Windows Task Scheduler job that runs `run_pipeline.ba
 
 ---
 
-### 11. Reset Pipeline Data (`reset_data.bat` & Dashboard Danger Zone)
+### 12. Reset Pipeline Data (`reset_data.bat` & Dashboard Danger Zone)
 
 The lock-checked, path-jailed reset engine in `resume_agent/ops/reset_data.py` supports 4 reset modes:
 - **Reset All Pipeline Data** (`reset_data.bat` CLI or **Operations -> Danger Zone** -> `POST /api/ops/reset/pipeline-data`): deletes `data/jobs.db`, backups, digests, logs, error screenshots, lockfiles, `queue/`, `sandbox/`, `tailored_resumes/`, and stray root LaTeX build files while keeping pipeline source code, `user_data/` (`resume_bank/`, `jobs.txt`, `config/*.yaml`), and your Patchright `data/browser_profile/` login session intact by default.
