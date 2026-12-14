@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
-import sqlite3
 import sys
 from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
@@ -14,6 +13,7 @@ import yaml
 
 from resume_agent import PROJECT_ROOT
 from resume_agent.core import config_loader, db, ops_utils
+from resume_agent.core.db import connection as db_connection
 from resume_agent.ops import init_workspace
 
 _PROTECTED_DIR_NAMES = (
@@ -476,7 +476,7 @@ def clear_pipeline_metadata(
     if dry_run:
         deleted_counts = {table: 0 for table in db._PIPELINE_METADATA_TABLES}
         if target_db.is_file():
-            conn = sqlite3.connect(str(target_db), timeout=5.0)
+            conn = db_connection.get_connection(target_db)
             try:
                 existing_tables = {
                     str(r[0])
@@ -626,7 +626,7 @@ def reset_answer_pool(
     if dry_run:
         deleted_count = 0
         if target_db.is_file():
-            conn = sqlite3.connect(str(target_db), timeout=5.0)
+            conn = db_connection.get_connection(target_db)
             try:
                 has_pool = conn.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='answer_pool'"
