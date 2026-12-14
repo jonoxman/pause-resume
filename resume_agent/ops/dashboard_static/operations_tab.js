@@ -19,52 +19,11 @@
     healthChecks: null,
   };
 
+  const C = window.PauseResumeCommon || {};
+  const { el, apiFetch, showToast, withButtonSpinner } = C;
+
   function pr() {
     return window.PauseResume || {};
-  }
-
-  function el(id) {
-    return typeof pr().el === "function" ? pr().el(id) : document.getElementById(id);
-  }
-
-  function apiFetch(url, options) {
-    if (typeof pr().apiFetch === "function") {
-      return pr().apiFetch(url, options);
-    }
-    return fetch(url, options).then(async (resp) => {
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        throw new Error(data.detail || `HTTP ${resp.status}`);
-      }
-      return data;
-    });
-  }
-
-  function showToast(msg, kind) {
-    if (typeof pr().showToast === "function") {
-      pr().showToast(msg, kind);
-    }
-  }
-
-  async function withButtonSpinner(btn, fn) {
-    if (typeof pr().withButtonSpinner === "function") {
-      return pr().withButtonSpinner(btn, fn);
-    }
-    if (!btn) {
-      return fn();
-    }
-    const prevDisabled = Boolean(btn.disabled);
-    btn.disabled = true;
-    const spinner = document.createElement("span");
-    spinner.className = "btn-spinner";
-    spinner.setAttribute("aria-hidden", "true");
-    btn.insertBefore(spinner, btn.firstChild);
-    try {
-      return await fn();
-    } finally {
-      spinner.remove();
-      btn.disabled = prevDisabled;
-    }
   }
 
   function formatTimestamp(iso) {
