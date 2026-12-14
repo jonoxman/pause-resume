@@ -109,6 +109,7 @@ def test_task_runner_lifecycle_utf8_rolling_buffer_and_conflict():
         "started_at": None,
         "exit_code": None,
         "lines": [],
+        "active_tasks": {},
     }
 
     script = (

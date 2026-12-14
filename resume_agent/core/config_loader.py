@@ -1849,6 +1849,7 @@ _SETTINGS_PIPELINE_SPECS: dict[str, tuple[Any, Any]] = {
     "discover_max_new_jobs": (None, _validate_optional_pos_int),
     "discover_max_runtime_sec": (None, _validate_optional_pos_number),
     "ingested_cache_ttl_days": (14, _require_nonneg_int),
+    "prefilter_batch_size": (0, _require_nonneg_int),
     "ai_filter_max_jobs": (20, _require_nonneg_int),
     "fit_model": ("gemini-4-hydrogen-low", _require_str),
     "fit_batch_size": (10, _require_pos_int),
@@ -1865,6 +1866,9 @@ _SETTINGS_PIPELINE_SPECS: dict[str, tuple[Any, Any]] = {
     "max_resume_pages": (2, _validate_max_resume_pages),
     "run_stale_check_before_tailor": (True, _require_bool),
     "run_answer_drafting": (True, _require_bool),
+    "status_stale_days": (3, _require_pos_int),
+    "status_many_candidates_threshold": (20, _require_pos_int),
+    "maintenance_tasks": (["check_links", "mark_ghosted", "cleanup", "backup"], _require_str_list),
     "lockfile_path": ("data/pipeline.lock", _require_str),
     "digest_dir": ("data/digests", _require_str),
 }
