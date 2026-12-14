@@ -3,7 +3,7 @@
 
   const SUBTABS = [
     { id: "ai-pipeline", label: "Pipeline" },
-    { id: "ai-prompts", label: "AI Instructions" },
+    { id: "ai-prompts", label: "AI Settings" },
     { id: "browser-assist", label: "Browser" },
     { id: "detection-phrases", label: "Detection" },
     { id: "system-scheduler", label: "System" },
@@ -20,7 +20,7 @@
       dashboard: "Host/port changes take effect on next dashboard restart.",
       scheduler: "Run setup_scheduler.bat --install after changing scheduler settings.",
     },
-    banner: null, // { type: "success" | "error", text: string }
+    loadError: null,
     schedulerStatus: null,
     schedulerLoading: false,
     schedulerAction: null,
@@ -94,9 +94,16 @@
       btn.addEventListener("click", () => {
         state.activeSubtab = tab.id;
         if (tab.id === "ai-prompts") {
+          let triggeredLoad = false;
+          if (!state.loaded && !state.loading) {
+            triggeredLoad = true;
+            loadSettings();
+          }
           if (!state.promptsLoaded && !state.promptsLoading) {
+            triggeredLoad = true;
             loadPrompts();
-          } else {
+          }
+          if (!triggeredLoad) {
             render();
           }
         } else if (!state.loaded && !state.loading) {
@@ -263,52 +270,91 @@
     return Number.isNaN(n) ? fallback : n;
   }
 
+  function parseOptionalPosInt(val) {
+    const trimmed = String(val ?? "").trim();
+    if (trimmed === "") return null;
+    const n = Number.parseInt(trimmed, 10);
+    return Number.isNaN(n) || n < 1 ? null : n;
+  }
+
   function renderAiPipeline(container, s) {
-    const llm = (s.llm = s.llm || {});
     const pipe = (s.pipeline = s.pipeline || {});
+    const apply = (s.apply = s.apply || {});
+    const life = (s.lifecycle = s.lifecycle || {});
+    const maint = (s.maintenance = s.maintenance || {});
 
-    const llmCard = createFieldGroup(
-      "LLM Configuration",
-      "Default model, CLI command, and non-pipeline stage overrides (leave blank to use default_model)."
-    );
-    addTextField(llmCard.stack, "Default Model", llm.default_model, (v) => {
-      llm.default_model = v.trim();
-    });
-    addTextField(llmCard.stack, "CLI Command", llm.cli_command, (v) => {
-      llm.cli_command = v.trim();
-    });
-    addTextField(
-      llmCard.stack,
-      "Answer Drafting Model (Optional)",
-      llm.answer_drafting_model,
-      (v) => {
-        llm.answer_drafting_model = parseNullableString(v);
-      },
-      { placeholder: "Uses default_model" }
+    // 1. Find Jobs
+    const findJobsCard = createFieldGroup(
+      "Find Jobs",
+      "Discovery caps, ingested cache expiry, and stale job thresholds."
     );
     addTextField(
-      llmCard.stack,
-      "Custom Site Assist Model (Optional)",
-      llm.custom_site_assist_model,
+      findJobsCard.stack,
+      "Max New Jobs per Run",
+      pipe.discover_max_new_jobs ?? "",
       (v) => {
-        llm.custom_site_assist_model = parseNullableString(v);
+        pipe.discover_max_new_jobs = parseOptionalPosInt(v);
       },
-      { placeholder: "Uses default_model" }
+      { type: "number", min: 1, placeholder: "Unlimited", hint: "Leave blank for unlimited." }
     );
-    container.appendChild(llmCard.section);
+    addTextField(
+      findJobsCard.stack,
+      "Max Run Time (seconds)",
+      pipe.discover_max_runtime_sec ?? "",
+      (v) => {
+        pipe.discover_max_runtime_sec = parseOptionalPosInt(v);
+      },
+      { type: "number", min: 1, placeholder: "Unlimited", hint: "Leave blank for unlimited." }
+    );
+    addTextField(
+      findJobsCard.stack,
+      "Ingested Jobs Cache Expiry (days)",
+      pipe.ingested_cache_ttl_days ?? 14,
+      (v) => {
+        pipe.ingested_cache_ttl_days = parseIntOr(v, 14);
+      },
+      { type: "number", min: 1 }
+    );
+    addTextField(
+      findJobsCard.stack,
+      "Mark Stale After (days)",
+      pipe.status_stale_days ?? 3,
+      (v) => {
+        pipe.status_stale_days = parseIntOr(v, 3);
+      },
+      { type: "number", min: 1 }
+    );
+    container.appendChild(findJobsCard.section);
 
+    // 2. Pre-Filter
+    const preFilterCard = createFieldGroup(
+      "Pre-Filter",
+      "Deterministic rule filtering batch size and candidate highlight threshold."
+    );
+    addTextField(
+      preFilterCard.stack,
+      "Pre-Filter Batch Size (0 = all)",
+      pipe.prefilter_batch_size ?? 0,
+      (v) => {
+        pipe.prefilter_batch_size = parseIntOr(v, 0);
+      },
+      { type: "number", min: 0 }
+    );
+    addTextField(
+      preFilterCard.stack,
+      "Highlight Yellow Threshold (eligible jobs)",
+      pipe.status_many_candidates_threshold ?? 20,
+      (v) => {
+        pipe.status_many_candidates_threshold = parseIntOr(v, 20);
+      },
+      { type: "number", min: 1 }
+    );
+    container.appendChild(preFilterCard.section);
+
+    // 3. Filter (AI)
     const aiFilterCard = createFieldGroup(
-      "AI Filtering",
+      "Filter (AI)",
       "LLM fit-scoring pass that evaluates PREFILTER_PASSED jobs before tailoring."
-    );
-    addTextField(
-      aiFilterCard.stack,
-      "AI Filter Fit Model (Optional)",
-      llm.fit_model,
-      (v) => {
-        llm.fit_model = parseNullableString(v);
-      },
-      { placeholder: "Uses default_model" }
     );
     addTextField(
       aiFilterCard.stack,
@@ -348,27 +394,10 @@
     );
     container.appendChild(aiFilterCard.section);
 
+    // 4. Tailor
     const tailorCard = createFieldGroup(
-      "Tailoring",
-      "Resume tailoring model overrides, batch sizing, and page-limit controls."
-    );
-    addTextField(
-      tailorCard.stack,
-      "Tailor Model (Optional)",
-      llm.tailor_model,
-      (v) => {
-        llm.tailor_model = parseNullableString(v);
-      },
-      { placeholder: "Uses default_model" }
-    );
-    addTextField(
-      tailorCard.stack,
-      "Tailor Fallback Model (Optional)",
-      llm.tailor_fallback_model,
-      (v) => {
-        llm.tailor_fallback_model = parseNullableString(v);
-      },
-      { placeholder: "Optional fallback" }
+      "Tailor",
+      "Resume tailoring batch sizing, pre-checks, and page-limit controls."
     );
     addTextField(
       tailorCard.stack,
@@ -417,6 +446,14 @@
         hint: "When enabled, batch tailoring can also target PREFILTER_PASSED jobs without prior AI fit scoring.",
       }
     );
+    addCheckboxField(
+      tailorCard.stack,
+      "Run Stale Check Before Tailor",
+      pipe.run_stale_check_before_tailor,
+      (checked) => {
+        pipe.run_stale_check_before_tailor = checked;
+      }
+    );
     let maxPagesField = null;
     addCheckboxField(
       tailorCard.stack,
@@ -462,33 +499,118 @@
     maxPagesField.row.style.display = pipe.allow_multi_page_resume ? "" : "none";
     container.appendChild(tailorCard.section);
 
-    const pipeCard = createFieldGroup(
-      "Pipeline Execution & Paths",
-      "Control lockfile/digest paths and pre/post-tailor pipeline hooks."
+    // 5. Apply
+    const applyCard = createFieldGroup(
+      "Apply",
+      "Batch apply limits, parallel browser tabs, and pre-apply AI answer drafting."
     );
-    addTextField(pipeCard.stack, "Lockfile Path", pipe.lockfile_path, (v) => {
-      pipe.lockfile_path = v.trim();
-    });
-    addTextField(pipeCard.stack, "Digest Directory", pipe.digest_dir, (v) => {
-      pipe.digest_dir = v.trim();
-    });
-    addCheckboxField(
-      pipeCard.stack,
-      "Run Stale Check Before Tailor",
-      pipe.run_stale_check_before_tailor,
-      (checked) => {
-        pipe.run_stale_check_before_tailor = checked;
-      }
+    addTextField(
+      applyCard.stack,
+      "Apply Batch Limit",
+      apply.limit ?? pipe.batch_apply_limit ?? 5,
+      (v) => {
+        apply.limit = parseIntOr(v, 5);
+      },
+      { type: "number", min: 1 }
+    );
+    addTextField(
+      applyCard.stack,
+      "Parallel Browser Tabs",
+      apply.parallel_tabs ?? pipe.parallel_tabs ?? 3,
+      (v) => {
+        apply.parallel_tabs = parseIntOr(v, 3);
+      },
+      { type: "number", min: 1 }
     );
     addCheckboxField(
-      pipeCard.stack,
-      "Run Answer Drafting",
+      applyCard.stack,
+      "Run AI Answer Drafting",
       pipe.run_answer_drafting,
       (checked) => {
         pipe.run_answer_drafting = checked;
       }
     );
-    container.appendChild(pipeCard.section);
+    container.appendChild(applyCard.section);
+
+    // 6. Maintenance
+    const maintCard = createFieldGroup(
+      "Maintenance",
+      "Job lifecycle thresholds, retention windows, and link-check settings."
+    );
+    addTextField(
+      maintCard.stack,
+      "Stale Review Days",
+      life.stale_review_days,
+      (v) => {
+        life.stale_review_days = parseIntOr(v, 7);
+      },
+      { type: "number", min: 1 }
+    );
+    addTextField(
+      maintCard.stack,
+      "Follow-Up After Days",
+      life.followup_after_days,
+      (v) => {
+        life.followup_after_days = parseIntOr(v, 10);
+      },
+      { type: "number", min: 1 }
+    );
+    addTextField(
+      maintCard.stack,
+      "Ghosted After Days",
+      life.ghosted_after_days,
+      (v) => {
+        life.ghosted_after_days = parseIntOr(v, 30);
+      },
+      { type: "number", min: 1 }
+    );
+    addTextField(
+      maintCard.stack,
+      "Backup Keep Count",
+      maint.backup_keep_count,
+      (v) => {
+        maint.backup_keep_count = parseIntOr(v, 14);
+      },
+      { type: "number", min: 1 }
+    );
+    addTextField(
+      maintCard.stack,
+      "Screenshot Retention Days",
+      maint.screenshot_retention_days,
+      (v) => {
+        maint.screenshot_retention_days = parseIntOr(v, 30);
+      },
+      { type: "number", min: 1 }
+    );
+    addTextField(
+      maintCard.stack,
+      "Digest Retention Days (blank disables)",
+      maint.digest_retention_days,
+      (v) => {
+        const trimmed = String(v || "").trim();
+        maint.digest_retention_days = trimmed === "" ? null : parseIntOr(trimmed, 60);
+      },
+      { type: "number", min: 1, placeholder: "Null disables pruning" }
+    );
+    addTextField(
+      maintCard.stack,
+      "Link Check Timeout (sec)",
+      maint.link_check_timeout_sec,
+      (v) => {
+        maint.link_check_timeout_sec = parseIntOr(v, 12);
+      },
+      { type: "number", min: 1 }
+    );
+    addTextField(
+      maintCard.stack,
+      "Link Check Max Workers",
+      maint.link_check_max_workers,
+      (v) => {
+        maint.link_check_max_workers = parseIntOr(v, 6);
+      },
+      { type: "number", min: 1 }
+    );
+    container.appendChild(maintCard.section);
   }
 
   function renderBrowserAssist(container, s) {
@@ -595,57 +717,6 @@
       safety.screenshot_dir = v.trim();
     });
     container.appendChild(diagCard.section);
-
-    const draft = (s.answer_drafting = s.answer_drafting || {});
-    const draftCard = createFieldGroup("Answer Drafting");
-    addCheckboxField(
-      draftCard.stack,
-      "Auto-Draft Unmatched Questions (AI)",
-      draft.enabled,
-      (c) => {
-        draft.enabled = c;
-        draft.auto_draft_on_apply = c;
-      },
-      {
-        hint: "When off, unmatched application questions stay blank. When on, AI drafts answers and tags them 'Auto' in Q&A for review.",
-      }
-    );
-    addCheckboxField(
-      draftCard.stack,
-      "Forbid Em-Dashes",
-      draft.forbid_em_dashes,
-      (c) => {
-        draft.forbid_em_dashes = c;
-      }
-    );
-    addTextField(
-      draftCard.stack,
-      "Timeout (sec)",
-      draft.timeout_sec,
-      (v) => {
-        draft.timeout_sec = parseIntOr(v, 90);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      draftCard.stack,
-      "Max Words Default",
-      draft.max_words_default,
-      (v) => {
-        draft.max_words_default = parseIntOr(v, 120);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      draftCard.stack,
-      "Similarity Reuse Threshold",
-      draft.similarity_reuse_threshold,
-      (v) => {
-        draft.similarity_reuse_threshold = parseFloatOr(v, 0.88);
-      },
-      { type: "number", min: 0, max: 1, step: 0.01 }
-    );
-    container.appendChild(draftCard.section);
 
     const assist = (s.custom_site_assist = s.custom_site_assist || {});
     const assistCard = createFieldGroup("Custom Site Assist");
@@ -866,56 +937,26 @@
     );
     container.appendChild(dashCard.section);
 
-    const life = (s.lifecycle = s.lifecycle || {});
-    const lifeCard = createFieldGroup("Job Lifecycle Thresholds (Days)");
-    addTextField(
-      lifeCard.stack,
-      "Stale Review Days",
-      life.stale_review_days,
-      (v) => {
-        life.stale_review_days = parseIntOr(v, 7);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      lifeCard.stack,
-      "Follow-Up After Days",
-      life.followup_after_days,
-      (v) => {
-        life.followup_after_days = parseIntOr(v, 10);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      lifeCard.stack,
-      "Ghosted After Days",
-      life.ghosted_after_days,
-      (v) => {
-        life.ghosted_after_days = parseIntOr(v, 30);
-      },
-      { type: "number", min: 1 }
-    );
-    container.appendChild(lifeCard.section);
-
+    const pipe = (s.pipeline = s.pipeline || {});
     const maint = (s.maintenance = s.maintenance || {});
-    const maintCard = createFieldGroup("Maintenance, Backups & Retention");
-    addTextField(maintCard.stack, "Backup Dir", maint.backup_dir, (v) => {
+    const pathsCard = createFieldGroup(
+      "Pipeline Execution & Paths",
+      "Control lockfile, digest, backup, and rotating log paths."
+    );
+    addTextField(pathsCard.stack, "Lockfile Path", pipe.lockfile_path, (v) => {
+      pipe.lockfile_path = v.trim();
+    });
+    addTextField(pathsCard.stack, "Digest Directory", pipe.digest_dir, (v) => {
+      pipe.digest_dir = v.trim();
+    });
+    addTextField(pathsCard.stack, "Backup Dir", maint.backup_dir, (v) => {
       maint.backup_dir = v.trim();
     });
-    addTextField(
-      maintCard.stack,
-      "Backup Keep Count",
-      maint.backup_keep_count,
-      (v) => {
-        maint.backup_keep_count = parseIntOr(v, 14);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(maintCard.stack, "Log Dir", maint.log_dir, (v) => {
+    addTextField(pathsCard.stack, "Log Dir", maint.log_dir, (v) => {
       maint.log_dir = v.trim();
     });
     addTextField(
-      maintCard.stack,
+      pathsCard.stack,
       "Log Max Bytes",
       maint.log_max_bytes,
       (v) => {
@@ -924,7 +965,7 @@
       { type: "number", min: 1024 }
     );
     addTextField(
-      maintCard.stack,
+      pathsCard.stack,
       "Log Backup Count",
       maint.log_backup_count,
       (v) => {
@@ -932,44 +973,7 @@
       },
       { type: "number", min: 1 }
     );
-    addTextField(
-      maintCard.stack,
-      "Screenshot Retention Days",
-      maint.screenshot_retention_days,
-      (v) => {
-        maint.screenshot_retention_days = parseIntOr(v, 30);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      maintCard.stack,
-      "Digest Retention Days (blank disables)",
-      maint.digest_retention_days,
-      (v) => {
-        const trimmed = String(v || "").trim();
-        maint.digest_retention_days = trimmed === "" ? null : parseIntOr(trimmed, 60);
-      },
-      { type: "number", min: 1, placeholder: "Null disables pruning" }
-    );
-    addTextField(
-      maintCard.stack,
-      "Link Check Timeout (sec)",
-      maint.link_check_timeout_sec,
-      (v) => {
-        maint.link_check_timeout_sec = parseIntOr(v, 12);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      maintCard.stack,
-      "Link Check Max Workers",
-      maint.link_check_max_workers,
-      (v) => {
-        maint.link_check_max_workers = parseIntOr(v, 6);
-      },
-      { type: "number", min: 1 }
-    );
-    container.appendChild(maintCard.section);
+    container.appendChild(pathsCard.section);
 
     const sched = (s.scheduler = s.scheduler || {});
     const schedCard = createFieldGroup("Windows Task Scheduler");
@@ -1154,6 +1158,117 @@
       state.promptsLoading = false;
       render();
     }
+  }
+
+  function renderAiSettingsConfig(container, s) {
+    const llm = (s.llm = s.llm || {});
+    const llmCard = createFieldGroup(
+      "LLM Configuration",
+      "Default model, CLI command, and stage model overrides (leave blank to use default_model)."
+    );
+    addTextField(llmCard.stack, "Default Model", llm.default_model, (v) => {
+      llm.default_model = v.trim();
+    });
+    addTextField(llmCard.stack, "CLI Command", llm.cli_command, (v) => {
+      llm.cli_command = v.trim();
+    });
+    addTextField(
+      llmCard.stack,
+      "AI Filter Fit Model (Optional)",
+      llm.fit_model,
+      (v) => {
+        llm.fit_model = parseNullableString(v);
+      },
+      { placeholder: "Uses default_model" }
+    );
+    addTextField(
+      llmCard.stack,
+      "Tailor Model (Optional)",
+      llm.tailor_model,
+      (v) => {
+        llm.tailor_model = parseNullableString(v);
+      },
+      { placeholder: "Uses default_model" }
+    );
+    addTextField(
+      llmCard.stack,
+      "Tailor Fallback Model (Optional)",
+      llm.tailor_fallback_model,
+      (v) => {
+        llm.tailor_fallback_model = parseNullableString(v);
+      },
+      { placeholder: "Optional fallback" }
+    );
+    addTextField(
+      llmCard.stack,
+      "Answer Drafting Model (Optional)",
+      llm.answer_drafting_model,
+      (v) => {
+        llm.answer_drafting_model = parseNullableString(v);
+      },
+      { placeholder: "Uses default_model" }
+    );
+    addTextField(
+      llmCard.stack,
+      "Custom Site Assist Model (Optional)",
+      llm.custom_site_assist_model,
+      (v) => {
+        llm.custom_site_assist_model = parseNullableString(v);
+      },
+      { placeholder: "Uses default_model" }
+    );
+    container.appendChild(llmCard.section);
+
+    const draft = (s.answer_drafting = s.answer_drafting || {});
+    const draftCard = createFieldGroup("Answer Drafting");
+    addCheckboxField(
+      draftCard.stack,
+      "Auto-Draft Unmatched Questions (AI)",
+      draft.enabled,
+      (c) => {
+        draft.enabled = c;
+        draft.auto_draft_on_apply = c;
+      },
+      {
+        hint: "When off, unmatched application questions stay blank. When on, AI drafts answers and tags them 'Auto' in Q&A for review.",
+      }
+    );
+    addCheckboxField(
+      draftCard.stack,
+      "Forbid Em-Dashes",
+      draft.forbid_em_dashes,
+      (c) => {
+        draft.forbid_em_dashes = c;
+      }
+    );
+    addTextField(
+      draftCard.stack,
+      "Timeout (sec)",
+      draft.timeout_sec,
+      (v) => {
+        draft.timeout_sec = parseIntOr(v, 90);
+      },
+      { type: "number", min: 1 }
+    );
+    addTextField(
+      draftCard.stack,
+      "Max Words Default",
+      draft.max_words_default,
+      (v) => {
+        draft.max_words_default = parseIntOr(v, 120);
+      },
+      { type: "number", min: 1 }
+    );
+    addTextField(
+      draftCard.stack,
+      "Similarity Reuse Threshold",
+      draft.similarity_reuse_threshold,
+      (v) => {
+        draft.similarity_reuse_threshold = parseFloatOr(v, 0.88);
+      },
+      { type: "number", min: 0, max: 1, step: 0.01 }
+    );
+    container.appendChild(draftCard.section);
   }
 
   function renderAiPrompts(container) {
@@ -1341,7 +1456,6 @@
   async function saveSettings() {
     if (!state.settings || state.saving) return;
     state.saving = true;
-    state.banner = null;
     render();
 
     try {
@@ -1354,17 +1468,12 @@
       state.settings = deepClone(data.settings || payload);
       state.lockedSafety = data.locked_safety || state.lockedSafety;
       state.notices = data.notices || state.notices;
-      state.banner = {
-        type: "success",
-        text: "Settings saved to settings.yaml and applied to dashboard actions.",
-      };
-      showToast("Settings saved", "success");
+      showToast(
+        "Settings saved to settings.yaml and applied to dashboard actions.",
+        "success"
+      );
       window.dispatchEvent(new CustomEvent("pr:settings-saved"));
     } catch (err) {
-      state.banner = {
-        type: "error",
-        text: `Save failed: ${err.message || String(err)}`,
-      };
       showToast(`Settings save failed: ${err.message || String(err)}`, "error");
     } finally {
       state.saving = false;
@@ -1375,7 +1484,7 @@
   async function loadSettings() {
     if (state.loading) return;
     state.loading = true;
-    state.banner = null;
+    state.loadError = null;
     render();
     try {
       const data = await apiFetch("/api/settings");
@@ -1384,70 +1493,15 @@
       state.notices = data.notices || state.notices;
       state.loaded = true;
     } catch (err) {
-      state.banner = {
-        type: "error",
-        text: `Failed to load settings: ${err.message || String(err)}`,
-      };
+      state.loadError = err.message || String(err);
+      showToast(`Failed to load settings: ${state.loadError}`, "error");
     } finally {
       state.loading = false;
       render();
     }
   }
 
-  function render() {
-    const els = ensureContainers();
-    if (!els) return;
-    const { subtabsBar, configPanels } = els;
-
-    renderSubtabsBar(subtabsBar);
-
-    configPanels.style.display = "";
-    configPanels.innerHTML = "";
-
-    if (state.activeSubtab === "ai-prompts") {
-      const body = document.createElement("div");
-      body.className = "settings-config-body";
-      renderAiPrompts(body);
-      configPanels.appendChild(body);
-      return;
-    }
-
-    if (state.banner) {
-      const banner = document.createElement("div");
-      banner.className = `settings-banner settings-banner-${state.banner.type}`;
-      banner.textContent = state.banner.text;
-      configPanels.appendChild(banner);
-    }
-
-    if (state.loading && !state.settings) {
-      const loading = document.createElement("p");
-      loading.className = "settings-loading";
-      loading.textContent = "Loading settings...";
-      configPanels.appendChild(loading);
-      return;
-    }
-
-    if (!state.settings) {
-      const empty = document.createElement("p");
-      empty.className = "settings-loading";
-      empty.textContent = "Settings unavailable.";
-      configPanels.appendChild(empty);
-      return;
-    }
-
-    const body = document.createElement("div");
-    body.className = "settings-config-body";
-    if (state.activeSubtab === "ai-pipeline") {
-      renderAiPipeline(body, state.settings);
-    } else if (state.activeSubtab === "browser-assist") {
-      renderBrowserAssist(body, state.settings);
-    } else if (state.activeSubtab === "detection-phrases") {
-      renderDetectionPhrases(body, state.settings);
-    } else if (state.activeSubtab === "system-scheduler") {
-      renderSystemScheduler(body, state.settings);
-    }
-    configPanels.appendChild(body);
-
+  function appendStickySaveBar(configPanels) {
     const stickyBar = document.createElement("div");
     stickyBar.className = "settings-sticky-save-bar";
     const saveBtn = document.createElement("button");
@@ -1464,36 +1518,99 @@
     configPanels.appendChild(stickyBar);
   }
 
+  function render() {
+    const els = ensureContainers();
+    if (!els) return;
+    const { subtabsBar, configPanels } = els;
+
+    renderSubtabsBar(subtabsBar);
+
+    configPanels.style.display = "";
+    configPanels.innerHTML = "";
+
+    if (state.activeSubtab === "ai-prompts") {
+      const body = document.createElement("div");
+      body.className = "settings-config-body";
+      if (state.loading && !state.settings) {
+        const loading = document.createElement("p");
+        loading.className = "settings-loading";
+        loading.textContent = "Loading settings...";
+        body.appendChild(loading);
+      } else if (state.settings) {
+        renderAiSettingsConfig(body, state.settings);
+      } else if (state.loadError) {
+        const empty = document.createElement("p");
+        empty.className = "settings-loading";
+        empty.textContent = `Failed to load settings: ${state.loadError}`;
+        body.appendChild(empty);
+      }
+      renderAiPrompts(body);
+      configPanels.appendChild(body);
+      if (state.settings) {
+        appendStickySaveBar(configPanels);
+      }
+      return;
+    }
+
+    if (state.loading && !state.settings) {
+      const loading = document.createElement("p");
+      loading.className = "settings-loading";
+      loading.textContent = "Loading settings...";
+      configPanels.appendChild(loading);
+      return;
+    }
+
+    if (!state.settings) {
+      const empty = document.createElement("p");
+      empty.className = "settings-loading";
+      empty.textContent = state.loadError
+        ? `Failed to load settings: ${state.loadError}`
+        : "Settings unavailable.";
+      configPanels.appendChild(empty);
+      return;
+    }
+
+    const body = document.createElement("div");
+    body.className = "settings-config-body";
+    if (state.activeSubtab === "ai-pipeline") {
+      renderAiPipeline(body, state.settings);
+    } else if (state.activeSubtab === "browser-assist") {
+      renderBrowserAssist(body, state.settings);
+    } else if (state.activeSubtab === "detection-phrases") {
+      renderDetectionPhrases(body, state.settings);
+    } else if (state.activeSubtab === "system-scheduler") {
+      renderSystemScheduler(body, state.settings);
+    }
+    configPanels.appendChild(body);
+    appendStickySaveBar(configPanels);
+  }
+
   window.addEventListener("pause-resume:tab", (ev) => {
     if (ev && ev.detail && ev.detail.tab === "ops") {
       render();
+      if (!state.loaded && !state.loading) {
+        loadSettings();
+      }
       if (state.activeSubtab === "ai-prompts") {
         if (!state.promptsLoaded && !state.promptsLoading) {
           loadPrompts();
         }
-      } else {
-        if (!state.loaded && !state.loading) {
-          loadSettings();
-        }
-        if (
-          state.activeSubtab === "system-scheduler" &&
-          !state.schedulerStatus &&
-          !state.schedulerLoading
-        ) {
-          runSchedulerAction("status", { silent: true });
-        }
+      } else if (
+        state.activeSubtab === "system-scheduler" &&
+        !state.schedulerStatus &&
+        !state.schedulerLoading
+      ) {
+        runSchedulerAction("status", { silent: true });
       }
     }
   });
 
   window.addEventListener("pause-resume:refresh", () => {
+    loadSettings();
     if (state.activeSubtab === "ai-prompts") {
       loadPrompts();
-    } else {
-      loadSettings();
-      if (state.activeSubtab === "system-scheduler") {
-        runSchedulerAction("status", { silent: true });
-      }
+    } else if (state.activeSubtab === "system-scheduler") {
+      runSchedulerAction("status", { silent: true });
     }
   });
 
