@@ -119,36 +119,90 @@
     return detail ? String(detail) : "";
   }
 
-  function dismissToast() {
+  const NOTICE_QUEUE_MAX = 10;
+  const NOTICE_IDLE_PLACEHOLDER = "Status messages and confirmations will appear here.";
+  const noticeQueue = [];
+
+  function ensureNoticeCountEl(bar, dismissBtn) {
+    let countEl = el("action-notice-count");
+    if (!countEl) {
+      countEl = document.createElement("span");
+      countEl.id = "action-notice-count";
+      countEl.className = "action-notice-count hidden";
+      countEl.setAttribute("aria-live", "off");
+      if (dismissBtn && dismissBtn.parentNode === bar) {
+        bar.insertBefore(countEl, dismissBtn);
+      } else {
+        bar.appendChild(countEl);
+      }
+    }
+    return countEl;
+  }
+
+  function renderNoticeBar() {
     const bar = el("action-notice-bar");
     if (!bar) return;
     const msgEl = el("action-notice-message");
     const dismissBtn = el("action-notice-dismiss");
-    if (msgEl) msgEl.textContent = "";
-    bar.className = "action-notice-bar is-empty";
-    if (dismissBtn) dismissBtn.classList.add("hidden");
+    const countEl = ensureNoticeCountEl(bar, dismissBtn);
+
+    if (noticeQueue.length === 0) {
+      bar.className = "action-notice-bar is-empty";
+      if (msgEl) {
+        msgEl.textContent = "";
+        msgEl.dataset.placeholder = NOTICE_IDLE_PLACEHOLDER;
+      }
+      if (countEl) {
+        countEl.textContent = "";
+        countEl.classList.add("hidden");
+      }
+      if (dismissBtn) dismissBtn.classList.add("hidden");
+      return;
+    }
+
+    const current = noticeQueue[0];
+    const waiting = noticeQueue.length - 1;
+    bar.className = `action-notice-bar ${current.kind}`;
+    if (msgEl) {
+      delete msgEl.dataset.placeholder;
+      msgEl.textContent = current.message;
+    } else {
+      bar.textContent = current.message;
+    }
+    if (countEl) {
+      if (waiting > 0) {
+        countEl.textContent = `(+${waiting})`;
+        countEl.classList.remove("hidden");
+      } else {
+        countEl.textContent = "";
+        countEl.classList.add("hidden");
+      }
+    }
+    if (dismissBtn) dismissBtn.classList.remove("hidden");
+  }
+
+  function dismissToast() {
+    if (noticeQueue.length > 0) {
+      noticeQueue.shift();
+    }
+    renderNoticeBar();
   }
 
   function showToast(message, kind = "info") {
     const bar = el("action-notice-bar");
     if (!bar) return;
-    const msgEl = el("action-notice-message");
-    const dismissBtn = el("action-notice-dismiss");
     const text = message ? String(message) : "";
+    if (!text) {
+      renderNoticeBar();
+      return;
+    }
     const normalizedKind =
       kind === "error" || kind === "success" || kind === "warn" ? kind : "info";
-    if (msgEl) {
-      msgEl.textContent = text;
-    } else {
-      bar.textContent = text;
+    while (noticeQueue.length >= NOTICE_QUEUE_MAX) {
+      noticeQueue.shift();
     }
-    if (text) {
-      bar.className = `action-notice-bar ${normalizedKind}`;
-      if (dismissBtn) dismissBtn.classList.remove("hidden");
-    } else {
-      bar.className = "action-notice-bar is-empty";
-      if (dismissBtn) dismissBtn.classList.add("hidden");
-    }
+    noticeQueue.push({ message: text, kind: normalizedKind });
+    renderNoticeBar();
   }
 
   async function apiFetch(url, options = {}) {
@@ -3662,6 +3716,7 @@
 
     el("theme-toggle-btn").addEventListener("click", toggleTheme);
     el("action-notice-dismiss")?.addEventListener("click", dismissToast);
+    renderNoticeBar();
     el("rb-latex-warnings-dismiss").addEventListener("click", () => {
       el("rb-latex-warnings").classList.add("hidden");
     });
@@ -4294,6 +4349,8 @@
   window.PauseResume = {
     apiFetch,
     showToast,
+    dismissToast,
+    getNoticeQueue: () => noticeQueue.map((item) => ({ ...item })),
     el,
     activateTab,
     loadHome,

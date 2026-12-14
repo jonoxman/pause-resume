@@ -331,6 +331,37 @@ h1, h2, h3, p {
   color: var(--text-muted);
 }
 
+.action-notice-bar.is-empty .notify-text::before {
+  content: attr(data-placeholder);
+  color: var(--text-muted);
+  opacity: 0.65;
+  font-weight: 400;
+  font-style: italic;
+  pointer-events: none;
+  user-select: none;
+}
+
+.action-notice-count {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  background: var(--badge-neutral-bg);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.action-notice-count.hidden {
+  display: none;
+}
+
 .action-notice-bar.info {
   border-color: var(--accent-border);
   background: var(--accent-soft);
