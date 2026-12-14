@@ -1008,11 +1008,15 @@
     if (!parent) return null;
 
     const wrap = document.createElement("div");
-    wrap.className = "le-wrap";
+    wrap.className = "le-wrap le-root";
     if (opts.inline) wrap.classList.add("le-inline");
     if (opts.bulletMode === "single") wrap.classList.add("le-bullet-single");
     if (opts.bulletMode === "notes") wrap.classList.add("le-bullet-notes");
     if (targetEl.classList.contains("rb-row-grow")) wrap.classList.add("rb-row-grow");
+    if (targetEl.classList.contains("rb-field-error")) {
+      wrap.classList.add("rb-field-error");
+      if (targetEl.title) wrap.title = targetEl.title;
+    }
 
     parent.insertBefore(wrap, targetEl);
 
@@ -1122,6 +1126,9 @@
     }
     if (targetEl.getAttribute("placeholder")) {
       richEl.dataset.placeholder = targetEl.getAttribute("placeholder");
+    }
+    if (targetEl.classList.contains("rb-field-error") && targetEl.title) {
+      richEl.title = targetEl.title;
     }
     body.appendChild(richEl);
 

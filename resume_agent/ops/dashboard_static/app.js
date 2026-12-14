@@ -120,25 +120,35 @@
   }
 
   function dismissToast() {
-    const toast = el("toast");
-    if (!toast) return;
-    window.clearTimeout(showToast._timer);
-    toast.classList.add("hidden");
+    const bar = el("action-notice-bar");
+    if (!bar) return;
+    const msgEl = el("action-notice-message");
+    const dismissBtn = el("action-notice-dismiss");
+    if (msgEl) msgEl.textContent = "";
+    bar.className = "action-notice-bar is-empty";
+    if (dismissBtn) dismissBtn.classList.add("hidden");
   }
 
   function showToast(message, kind = "info") {
-    const toast = el("toast");
-    const msgEl = el("toast-message");
+    const bar = el("action-notice-bar");
+    if (!bar) return;
+    const msgEl = el("action-notice-message");
+    const dismissBtn = el("action-notice-dismiss");
+    const text = message ? String(message) : "";
+    const normalizedKind =
+      kind === "error" || kind === "success" || kind === "warn" ? kind : "info";
     if (msgEl) {
-      msgEl.textContent = message;
+      msgEl.textContent = text;
     } else {
-      toast.textContent = message;
+      bar.textContent = text;
     }
-    toast.className = `toast ${kind === "error" ? "error" : kind === "success" ? "success" : ""}`;
-    window.clearTimeout(showToast._timer);
-    showToast._timer = window.setTimeout(() => {
-      toast.classList.add("hidden");
-    }, 5500);
+    if (text) {
+      bar.className = `action-notice-bar ${normalizedKind}`;
+      if (dismissBtn) dismissBtn.classList.remove("hidden");
+    } else {
+      bar.className = "action-notice-bar is-empty";
+      if (dismissBtn) dismissBtn.classList.add("hidden");
+    }
   }
 
   async function apiFetch(url, options = {}) {
@@ -1747,14 +1757,6 @@
 
   function showRbResetFeedback(actionLabel, _data) {
     const msg = `${actionLabel} Profile saved. Run Filter in Jobs to refresh job scores and resumes.`;
-    const banner = el("rb-status-banner");
-    const bannerText = el("rb-status-banner-text");
-    if (bannerText) {
-      bannerText.textContent = msg;
-    } else {
-      banner.textContent = msg;
-    }
-    banner.classList.remove("hidden");
     showToast(msg, "success");
   }
 
@@ -1807,6 +1809,11 @@
       node.removeAttribute("title");
     }
     delete node.dataset.rbErrTitle;
+    if (node.classList.contains("le-wrap") || node.classList.contains("le-root")) {
+      const rich = node.querySelector(".le-rich-surface");
+      if (rich) rich.removeAttribute("title");
+      node.querySelectorAll(":scope > .rb-field-error-msg").forEach((m) => m.remove());
+    }
   }
 
   function markRbErrorEl(node, detail) {
@@ -1820,6 +1827,17 @@
       node.title = node.dataset.rbErrTitle && node.title && node.title !== detail && !node.dataset.rbOrigTitle
         ? `${node.title}\n${detail}`
         : detail;
+      if (node.classList.contains("le-wrap") || node.classList.contains("le-root")) {
+        const rich = node.querySelector(".le-rich-surface");
+        if (rich) rich.title = node.title;
+        let msgEl = node.querySelector(":scope > .rb-field-error-msg");
+        if (!msgEl) {
+          msgEl = document.createElement("div");
+          msgEl.className = "rb-field-error-msg";
+          node.appendChild(msgEl);
+        }
+        msgEl.textContent = node.title;
+      }
     }
   }
 
@@ -1899,7 +1917,7 @@
 
       for (const target of targets) {
         markRbErrorEl(target, detail);
-        const leWrap = target.closest ? target.closest(".le-wrap") : null;
+        const leWrap = target.closest ? target.closest(".le-wrap, .le-root") : null;
         if (leWrap) markRbErrorEl(leWrap, detail);
       }
     }
@@ -2703,11 +2721,9 @@
       row.className = "rb-bullet-card rb-skill-card";
       row.dataset.tier = String(tierVal);
       row.dataset.catIdx = String(catIdx);
-      if (sk.always_include) {
-        row.dataset.rbSubtab = "skills";
-        row.dataset.rbEntryId = sk.category || "";
-        row.dataset.rbField = "skills";
-      }
+      row.dataset.rbSubtab = "skills";
+      row.dataset.rbEntryId = sk.category || "";
+      row.dataset.rbField = "skills";
 
       const r1 = document.createElement("div");
       r1.className = "rb-row";
@@ -3645,10 +3661,7 @@
     });
 
     el("theme-toggle-btn").addEventListener("click", toggleTheme);
-    el("toast-dismiss-btn").addEventListener("click", dismissToast);
-    el("rb-status-banner-dismiss").addEventListener("click", () => {
-      el("rb-status-banner").classList.add("hidden");
-    });
+    el("action-notice-dismiss")?.addEventListener("click", dismissToast);
     el("rb-latex-warnings-dismiss").addEventListener("click", () => {
       el("rb-latex-warnings").classList.add("hidden");
     });

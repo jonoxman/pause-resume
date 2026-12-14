@@ -417,10 +417,10 @@ def test_quick_actions_concurrency_lock_blocks_and_shows_error_toast(tmp_path: P
                 assert page.locator(".quick-action-tile.is-confirming").count() == 0
                 assert len(recorded_calls) == 1
 
-                toast = page.locator("#toast")
-                assert toast.is_visible()
-                assert "error" in (toast.get_attribute("class") or "")
-                assert "already running" in toast.inner_text().lower()
+                notice = page.locator("#action-notice-bar")
+                assert notice.is_visible()
+                assert "error" in (notice.get_attribute("class") or "")
+                assert "already running" in notice.inner_text().lower()
 
                 assert "is-loading" in (page.locator("#qa-discover").get_attribute("class") or "")
                 assert page.locator("#qa-discover .quick-action-spinner").is_visible()
@@ -429,7 +429,7 @@ def test_quick_actions_concurrency_lock_blocks_and_shows_error_toast(tmp_path: P
             page.locator("#qa-discover").click()
             assert len(recorded_calls) == 1
             assert page.locator(".quick-action-tile.is-confirming").count() == 0
-            assert "error" in (page.locator("#toast").get_attribute("class") or "")
+            assert "error" in (page.locator("#action-notice-bar").get_attribute("class") or "")
 
             # Finish task -> lock releases and tiles can execute again
             task_poll_state["running"] = False
@@ -498,7 +498,7 @@ def test_quick_actions_sync_refilter_lock_prevents_concurrent_clicks(tmp_path: P
             page.locator("#qa-discover").click()
             assert page.locator(".quick-action-tile.is-confirming").count() == 0
             assert len(recorded_calls) == 1
-            assert "error" in (page.locator("#toast").get_attribute("class") or "")
+            assert "error" in (page.locator("#action-notice-bar").get_attribute("class") or "")
             assert page.locator("#qa-refilter .quick-action-spinner").is_visible()
 
             # Fulfill held refilter route and wait for lock to release

@@ -196,6 +196,8 @@
         titleIn.dataset.rbEntryId = pub.id;
         authorsIn.dataset.rbEntryId = pub.id;
         venueIn.dataset.rbEntryId = pub.id;
+        formatIn.dataset.rbEntryId = pub.id;
+        notesIn.dataset.rbEntryId = pub.id;
       });
 
       card.appendChild(row2);
@@ -215,6 +217,9 @@
       const formatIn = document.createElement("input");
       formatIn.type = "text";
       formatIn.placeholder = "Journal, Conference, Workshop, Preprint";
+      formatIn.dataset.rbSubtab = "publications";
+      formatIn.dataset.rbEntryId = pub.id || "";
+      formatIn.dataset.rbField = "format";
       formatIn.value = pub.format || "";
       formatIn.addEventListener("input", () => {
         pub.format = formatIn.value;
@@ -239,6 +244,9 @@
       const notesIn = document.createElement("input");
       notesIn.type = "text";
       notesIn.placeholder = "Optional notes (e.g. Best Paper Award, Oral Presentation)";
+      notesIn.dataset.rbSubtab = "publications";
+      notesIn.dataset.rbEntryId = pub.id || "";
+      notesIn.dataset.rbField = "notes";
       notesIn.value = Array.isArray(pub.notes) ? pub.notes.join("; ") : pub.notes || "";
       notesIn.addEventListener("input", () => {
         pub.notes = notesIn.value;

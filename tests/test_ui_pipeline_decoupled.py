@@ -424,7 +424,7 @@ def test_browser_operations_decoupled_steps_and_sync(tmp_path: Path) -> None:
             # Step 3: Pre-Filter
             page.click("#ops-prefilter-btn")
             page.wait_for_function(
-                "() => document.getElementById('ops-action-status-msg')?.textContent?.includes('Pre-Filter complete: 4 passed')"
+                "() => document.getElementById('action-notice-message')?.textContent?.includes('Pre-Filter complete: 4 passed')"
             )
             assert page.evaluate("() => window.__refilterEvents") == 1
 

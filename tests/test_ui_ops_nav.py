@@ -704,7 +704,7 @@ def test_browser_non_persistent_theme_and_nav_analytics_ops_settings_flows(
 
             page.click("#reset-answer-pool-btn")
             page.wait_for_function(
-                "() => document.getElementById('danger-zone-status-msg').textContent.includes('Answer Pool reset complete')"
+                "() => document.getElementById('action-notice-message').textContent.includes('Answer Pool reset complete')"
             )
 
             # 4. Settings tab: default ai-pipeline, no operations subtab, AI Instructions save/reset, System scheduler

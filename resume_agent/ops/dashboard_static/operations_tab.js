@@ -88,13 +88,6 @@
     return Boolean(el("ops-dry-run-toggle")?.checked);
   }
 
-  function setActionStatus(msg) {
-    const node = el("ops-action-status-msg");
-    if (node) {
-      node.textContent = msg || "";
-    }
-  }
-
   function taskStatusBadgeClass(status) {
     switch (status) {
       case "running":
@@ -402,7 +395,6 @@
 
   async function handleTaskLaunchResponse(res, fallbackLabel) {
     const msg = res?.message || `${fallbackLabel} started.`;
-    setActionStatus(msg);
     if (res?.task_id) {
       state.wasRunning = true;
       state.userSelectedLog = false;
@@ -615,10 +607,7 @@
       buttons.forEach((b) => {
         b.disabled = true;
       });
-      const statusEl = el("danger-zone-status-msg");
-      if (statusEl) {
-        statusEl.textContent = opts.pendingText;
-      }
+      showToast(opts.pendingText, "info");
       await withButtonSpinner(triggerBtn, async () => {
         try {
           const res = await apiFetch(opts.endpoint, {
@@ -627,10 +616,8 @@
           });
           const msg = opts.formatResult(res);
           const errList = Array.isArray(res?.errors) ? res.errors : [];
-          if (statusEl) {
-            statusEl.textContent = errList.length ? `${msg} Errors: ${errList.join("; ")}` : msg;
-          }
-          showToast(msg, errList.length ? "error" : "success");
+          const fullMsg = errList.length ? `${msg} Errors: ${errList.join("; ")}` : msg;
+          showToast(fullMsg, errList.length ? "error" : "success");
           if (opts.clearSelection && typeof pr().clearJobSelection === "function") {
             pr().clearJobSelection();
           }
@@ -647,9 +634,6 @@
           await Promise.allSettled(refreshes);
         } catch (err) {
           const errMsg = `${opts.label} failed: ${err.message}`;
-          if (statusEl) {
-            statusEl.textContent = errMsg;
-          }
           showToast(errMsg, "error");
           await loadTaskHistory();
         } finally {
@@ -775,7 +759,6 @@
             const rejected = res?.rejected ?? 0;
             const staged = res?.staged ?? 0;
             const msg = `Pre-Filter complete: ${passed} passed, ${rejected} rejected, ${staged} staged.`;
-            setActionStatus(msg);
             showToast(msg, "success");
             window.dispatchEvent(new CustomEvent("pr:refilter-done"));
             await refreshAfterTaskCompletion();
@@ -909,7 +892,6 @@
             await handleTaskLaunchResponse(res, `Maintenance (${taskName})`);
           } else {
             const msg = `Maintenance complete: checked ${res?.links_checked ?? 0} links (${res?.links_closed ?? 0} closed), ghosted ${res?.ghosted_count ?? 0}.`;
-            setActionStatus(msg);
             showToast(msg, "success");
             await refreshAfterTaskCompletion();
           }
