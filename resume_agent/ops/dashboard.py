@@ -17,7 +17,7 @@ import yaml
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 import uvicorn
 
 from resume_agent.core import config_loader
@@ -111,6 +111,14 @@ class FilterCompanyRuleRequest(BaseModel):
 
 class RefilterJobsRequest(BaseModel):
     profile: Optional[str] = None
+    max_jobs: Optional[int] = Field(default=None, ge=0)
+
+    @field_validator("max_jobs", mode="before")
+    @classmethod
+    def _reject_bool_max_jobs(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("max_jobs must be an integer >= 0, not bool.")
+        return value
 
 
 class LaunchApplyRequest(BaseModel):
@@ -609,8 +617,13 @@ def create_app(
         active_task_runner = task_runner
         if getattr(active_task_runner, "_session_logs", None) is None:
             active_task_runner._session_logs = active_session_logs
+        if getattr(active_task_runner, "_db_path", None) is None:
+            active_task_runner._db_path = resolved_db
     else:
-        active_task_runner = ops_task_runner.TaskRunner(session_logs=active_session_logs)
+        active_task_runner = ops_task_runner.TaskRunner(
+            session_logs=active_session_logs,
+            db_path=resolved_db,
+        )
     app.state.task_runner = active_task_runner
     app.state.session_logs = active_session_logs
 
@@ -814,7 +827,25 @@ def create_app(
 
     @app.get("/api/summary")
     def get_summary() -> dict[str, Any]:
-        return db.get_dashboard_summary(db_path=resolved_db)
+        live_cfg = _load_live_settings()
+        pipe_cfg = live_cfg.get("pipeline") or {}
+        workspace_ok = (
+            resolved_profile.is_file()
+            and resolved_filters_cfg.is_file()
+            and resolved_sources_cfg.is_file()
+            and resolved_settings_cfg.is_file()
+        )
+        return db.get_dashboard_summary(
+            db_path=resolved_db,
+            status_stale_days=int(pipe_cfg.get("status_stale_days", 3)),
+            status_many_candidates_threshold=int(
+                pipe_cfg.get("status_many_candidates_threshold", 20)
+            ),
+            allow_tailor_without_ai_filter=bool(
+                pipe_cfg.get("allow_tailor_without_ai_filter", False)
+            ),
+            workspace_initialized=workspace_ok,
+        )
 
     @app.get("/api/jobs")
     def list_jobs(
@@ -1216,12 +1247,18 @@ def create_app(
         profile_override = (
             body.profile.strip() if body and body.profile and body.profile.strip() else None
         )
+        max_jobs_override = (
+            body.max_jobs
+            if body is not None and body.max_jobs is not None
+            else int(_load_live_settings()["pipeline"].get("prefilter_batch_size", 0))
+        )
         try:
             stats = prefilter.run_prefilter(
                 db_path=resolved_db,
                 filters_path=resolved_filters_cfg,
                 profile_override=profile_override,
                 recheck=True,
+                max_jobs=max_jobs_override,
                 resume_bank_dir=resolved_bank_dir,
                 profile_path=resolved_profile,
                 settings_path=resolved_settings_cfg if settings_path is not None else None,

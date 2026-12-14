@@ -3352,7 +3352,284 @@ def get_job_detail(
     return job
 
 
-def get_dashboard_summary(db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, Any]:
+def _ensure_action_runs_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS action_runs (
+            action TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            finished_at TEXT NOT NULL
+        )
+        """
+    )
+
+
+def record_action_run(
+    action: str,
+    status: str,
+    *,
+    finished_at: Optional[str] = None,
+    db_path: Path | str = DEFAULT_DB_PATH,
+) -> None:
+    """Persists the latest run status and completion timestamp for a dashboard action."""
+    init_db(db_path)
+    ts = finished_at or utc_now_iso()
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            _ensure_action_runs_table(conn)
+            conn.execute(
+                """
+                INSERT INTO action_runs (action, status, finished_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(action) DO UPDATE SET
+                    status = excluded.status,
+                    finished_at = excluded.finished_at
+                """,
+                (str(action), str(status), str(ts)),
+            )
+    finally:
+        conn.close()
+
+
+def fetch_action_runs(db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, dict[str, Any]]:
+    """Returns persisted latest run records keyed by action name."""
+    if not Path(db_path).exists():
+        return {}
+    conn = get_connection(db_path)
+    try:
+        _ensure_action_runs_table(conn)
+        rows = conn.execute(
+            "SELECT action, status, finished_at FROM action_runs"
+        ).fetchall()
+        return {
+            str(row["action"]): {
+                "action": str(row["action"]),
+                "status": str(row["status"]),
+                "finished_at": str(row["finished_at"]),
+            }
+            for row in rows
+        }
+    finally:
+        conn.close()
+
+
+def _parse_iso_utc(raw: Optional[str]) -> Optional[datetime]:
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _compute_action_statuses(
+    *,
+    eligible_counts: dict[str, int],
+    action_runs: dict[str, dict[str, Any]],
+    status_stale_days: int = 3,
+    status_many_candidates_threshold: int = 20,
+    allow_tailor_without_ai_filter: bool = False,
+    workspace_initialized: Optional[bool] = None,
+) -> dict[str, dict[str, Any]]:
+    """Computes green/yellow/red status metadata for each dashboard action tile."""
+    now = datetime.now(timezone.utc)
+    stale_seconds = max(1, int(status_stale_days)) * 86400
+    many_threshold = max(1, int(status_many_candidates_threshold))
+
+    def _run_info(action_key: str) -> tuple[Optional[str], Optional[str], Optional[datetime]]:
+        rec = action_runs.get(action_key)
+        if not rec:
+            return None, None, None
+        finished_at = rec.get("finished_at")
+        return rec.get("status"), finished_at, _parse_iso_utc(finished_at)
+
+    def _timed_status(
+        action_key: str,
+        *,
+        eligible: int,
+        empty_reason: str,
+        prereqs: list[str],
+    ) -> dict[str, Any]:
+        run_status, last_run_at, last_dt = _run_info(action_key)
+        if eligible <= 0:
+            return {
+                "color": "red",
+                "reason": empty_reason,
+                "prereqs": prereqs,
+                "last_run_at": last_run_at,
+                "eligible": 0,
+            }
+        if run_status != "completed" or last_dt is None:
+            reason = (
+                "Last run did not complete successfully."
+                if last_run_at is not None
+                else "Never run yet."
+            )
+            return {
+                "color": "yellow",
+                "reason": reason,
+                "prereqs": prereqs,
+                "last_run_at": last_run_at,
+                "eligible": eligible,
+            }
+        age_sec = (now - last_dt).total_seconds()
+        if age_sec >= stale_seconds:
+            age_days = max(1, int(age_sec // 86400))
+            return {
+                "color": "yellow",
+                "reason": f"Last run was {age_days}d ago (>= {status_stale_days}d).",
+                "prereqs": prereqs,
+                "last_run_at": last_run_at,
+                "eligible": eligible,
+            }
+        return {
+            "color": "green",
+            "reason": "Ran recently and succeeded.",
+            "prereqs": prereqs,
+            "last_run_at": last_run_at,
+            "eligible": eligible,
+        }
+
+    def _count_status(
+        action_key: str,
+        *,
+        eligible: int,
+        empty_reason: str,
+        prereqs: list[str],
+    ) -> dict[str, Any]:
+        run_status, last_run_at, _ = _run_info(action_key)
+        if eligible <= 0:
+            return {
+                "color": "red",
+                "reason": empty_reason,
+                "prereqs": prereqs,
+                "last_run_at": last_run_at,
+                "eligible": 0,
+            }
+        if eligible >= many_threshold:
+            return {
+                "color": "yellow",
+                "reason": f"{eligible} eligible job(s) waiting (>= {many_threshold}).",
+                "prereqs": prereqs,
+                "last_run_at": last_run_at,
+                "eligible": eligible,
+            }
+        if run_status != "completed" or last_run_at is None:
+            return {
+                "color": "yellow",
+                "reason": f"{eligible} eligible job(s) waiting; not run yet.",
+                "prereqs": prereqs,
+                "last_run_at": last_run_at,
+                "eligible": eligible,
+            }
+        return {
+            "color": "green",
+            "reason": f"Ran recently; {eligible} job(s) waiting (< {many_threshold}).",
+            "prereqs": prereqs,
+            "last_run_at": last_run_at,
+            "eligible": eligible,
+        }
+
+    init_status, init_last_run_at, _ = _run_info("initialize")
+    if workspace_initialized is False:
+        init_entry = {
+            "color": "yellow",
+            "reason": "Workspace files not yet initialized.",
+            "prereqs": [],
+            "last_run_at": init_last_run_at,
+            "eligible": 1,
+        }
+    elif init_status == "completed" or workspace_initialized is True:
+        init_entry = {
+            "color": "green",
+            "reason": "Workspace initialized.",
+            "prereqs": [],
+            "last_run_at": init_last_run_at,
+            "eligible": 1,
+        }
+    else:
+        init_entry = {
+            "color": "yellow",
+            "reason": "Workspace initialization has not been run yet.",
+            "prereqs": [],
+            "last_run_at": init_last_run_at,
+            "eligible": 1,
+        }
+
+    tailor_eligible = (
+        int(eligible_counts.get("tailor_with_override", 0))
+        if allow_tailor_without_ai_filter
+        else int(eligible_counts.get("tailor", 0))
+    )
+    tailor_prereqs = ["prefilter"] if allow_tailor_without_ai_filter else ["ai-filter"]
+    tailor_empty = (
+        "No AI_FILTER_PASSED or PREFILTER_PASSED jobs available for tailoring."
+        if allow_tailor_without_ai_filter
+        else "No AI_FILTER_PASSED jobs available for tailoring."
+    )
+
+    discover_eligible = int(eligible_counts.get("discover", 0))
+    maint_eligible = max(1, int(eligible_counts.get("maintenance", 0)))
+
+    return {
+        "initialize": init_entry,
+        "discover": _timed_status(
+            "discover",
+            eligible=discover_eligible,
+            empty_reason="No active job boards configured.",
+            prereqs=[],
+        ),
+        "prefilter": _count_status(
+            "prefilter",
+            eligible=int(eligible_counts.get("prefilter", 0)),
+            empty_reason="No discovered jobs to pre-filter. Run Discover first.",
+            prereqs=["discover"],
+        ),
+        "ai-filter": _count_status(
+            "ai-filter",
+            eligible=int(eligible_counts.get("ai_filter", 0)),
+            empty_reason="No PREFILTER_PASSED jobs available. Run Pre-Filter first.",
+            prereqs=["prefilter"],
+        ),
+        "tailor": _count_status(
+            "tailor",
+            eligible=tailor_eligible,
+            empty_reason=tailor_empty,
+            prereqs=tailor_prereqs,
+        ),
+        "batch-apply": _count_status(
+            "batch-apply",
+            eligible=int(eligible_counts.get("batch_apply", 0)),
+            empty_reason="No tailored jobs ready for apply. Run Tailor first.",
+            prereqs=["tailor"],
+        ),
+        "maintenance": _timed_status(
+            "maintenance",
+            eligible=maint_eligible,
+            empty_reason="No active jobs for maintenance.",
+            prereqs=[],
+        ),
+        "run-pipeline": _timed_status(
+            "run-pipeline",
+            eligible=discover_eligible,
+            empty_reason="No active job boards configured.",
+            prereqs=[],
+        ),
+    }
+
+
+def get_dashboard_summary(
+    db_path: Path | str = DEFAULT_DB_PATH,
+    *,
+    status_stale_days: int = 3,
+    status_many_candidates_threshold: int = 20,
+    allow_tailor_without_ai_filter: bool = False,
+    workspace_initialized: Optional[bool] = None,
+) -> dict[str, Any]:
     """Returns aggregate job, ATS, board, discovery run, and unanswered-question metrics."""
     status_counts = get_status_counts(db_path=db_path)
     ats_counts = get_ats_counts(db_path=db_path)
@@ -3414,10 +3691,21 @@ def get_dashboard_summary(db_path: Path | str = DEFAULT_DB_PATH) -> dict[str, An
         ),
     }
 
+    action_runs = fetch_action_runs(db_path=db_path)
+    action_statuses = _compute_action_statuses(
+        eligible_counts=eligible_counts,
+        action_runs=action_runs,
+        status_stale_days=status_stale_days,
+        status_many_candidates_threshold=status_many_candidates_threshold,
+        allow_tailor_without_ai_filter=allow_tailor_without_ai_filter,
+        workspace_initialized=workspace_initialized,
+    )
+
     return {
         "total_jobs": sum(status_counts.values()),
         "status_counts": status_counts,
         "eligible_counts": eligible_counts,
+        "action_statuses": action_statuses,
         "ats_counts": ats_counts,
         "board_counts": board_counts,
         "recent_discovery_runs": recent_runs,

@@ -11,13 +11,18 @@ from typing import Any, Callable, Optional
 
 from fastapi import APIRouter, Body, HTTPException
 from pydantic import BaseModel, Field, field_validator
+import yaml
 
 from resume_agent import PROJECT_ROOT
-from resume_agent.core import db, ops_utils
+from resume_agent.core import config_loader, db, ops_utils, resume_bank
 from resume_agent.discovery import prefilter, prep_queue
 from resume_agent.ops import daily_pipeline, init_workspace, setup_scheduler
 from resume_agent.ops.session_logs import SessionLogStore
-from resume_agent.ops.task_runner import TaskAlreadyRunningError, TaskRunner
+from resume_agent.ops.task_runner import (
+    TaskAlreadyRunningError,
+    TaskRunner,
+    normalize_action,
+)
 
 _ALLOWED_SOURCE_MODES = frozenset({"all", "ats", "jobspy", "feeds", "aggregators"})
 _MAINTENANCE_TASK_FLAGS = {
@@ -26,6 +31,13 @@ _MAINTENANCE_TASK_FLAGS = {
     "mark_ghosted": "--mark-ghosted",
     "cleanup": "--cleanup",
 }
+_MAINTENANCE_MULTI_TASK_FLAGS = {
+    **_MAINTENANCE_TASK_FLAGS,
+    "backup": "--backup",
+}
+_ALLOWED_MAINTENANCE_TASKS = frozenset(
+    {"check_links", "mark_ghosted", "cleanup", "backup", "health_check"}
+)
 
 
 class RunAgentRequest(BaseModel):
@@ -56,15 +68,67 @@ class AiFilterRequest(BaseModel):
 class DiscoverRequest(BaseModel):
     source_mode: str = "all"
     dry_run: bool = False
+    max_new_jobs: Optional[int] = Field(default=None, ge=1)
+    max_runtime_sec: Optional[int] = Field(default=None, ge=1)
+
+    @field_validator("max_new_jobs", "max_runtime_sec", mode="before")
+    @classmethod
+    def _reject_bool_ints(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("Expected integer, got bool.")
+        return value
 
 
 class RunPipelineRequest(BaseModel):
     dry_run: bool = False
+    profile: Optional[str] = None
+    max_ai_filter: Optional[int] = Field(default=None, ge=0)
+    max_tailor: Optional[int] = Field(default=None, ge=0)
+    no_ai_filter: bool = False
+    no_tailor: bool = False
+    no_draft: bool = False
+
+    @field_validator("max_ai_filter", "max_tailor", mode="before")
+    @classmethod
+    def _reject_bool_caps(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("Expected integer, got bool.")
+        return value
 
 
 class MaintenanceRequest(BaseModel):
     task: str = "all"
+    tasks: Optional[list[str]] = None
     dry_run: bool = False
+
+
+class InitWorkspaceRequest(BaseModel):
+    force: bool = False
+    sync_from_resume: bool = False
+    no_git_hooks: bool = False
+    dry_run: bool = False
+
+
+class QuickSettingsRequest(BaseModel):
+    pipeline: Optional[dict[str, Any]] = None
+    apply: Optional[dict[str, Any]] = None
+    active_profile: Optional[str] = None
+    min_resume_match_score: Optional[float] = None
+    min_llm_fit_score: Optional[int] = None
+
+    @field_validator("min_llm_fit_score", mode="before")
+    @classmethod
+    def _reject_bool_llm_score(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("min_llm_fit_score must be an integer, not bool.")
+        return value
+
+    @field_validator("min_resume_match_score", mode="before")
+    @classmethod
+    def _reject_bool_resume_score(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("min_resume_match_score must be a number, not bool.")
+        return value
 
 
 class BatchApplyRequest(BaseModel):
@@ -183,26 +247,33 @@ def create_ops_router(
         live_cfg = load_live_settings_fn()
         return _resolve_dir_against_root(live_cfg["pipeline"]["digest_dir"], project_root)
 
-    def _ensure_idle_and_unlocked() -> Path:
-        if task_runner.is_running():
+    def _ensure_idle_and_unlocked(action: Optional[str] = None) -> Path:
+        if action is not None:
+            try:
+                task_runner.check_conflict(action)
+            except TaskAlreadyRunningError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+        elif task_runner.is_running():
             raise HTTPException(
                 status_code=409,
                 detail="An operations background task is already running.",
             )
         lock_path = _get_lock_path()
-        lock = ops_utils.PipelineLock(lock_path)
-        try:
-            lock.acquire()
-        except ops_utils.PipelineAlreadyRunningError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        finally:
-            lock.release()
+        if not task_runner.is_running():
+            lock = ops_utils.PipelineLock(lock_path)
+            try:
+                lock.acquire()
+            except ops_utils.PipelineAlreadyRunningError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            finally:
+                lock.release()
         return lock_path
 
     def _start_task(
         name: str,
         cmd: list[str],
         *,
+        action: Optional[str] = None,
         lock_path: Path,
         label: Optional[str] = None,
         path: str = "",
@@ -214,6 +285,7 @@ def create_ops_router(
             return task_runner.start(
                 name,
                 cmd,
+                action=action,
                 cwd=project_root,
                 env=env_overrides or None,
                 lock_path=lock_path,
@@ -297,7 +369,7 @@ def create_ops_router(
                 "message": "No PREFILTER_PASSED jobs available for AI filtering.",
             }
 
-        lock_path = _ensure_idle_and_unlocked()
+        lock_path = _ensure_idle_and_unlocked(action="ai-filter")
         cmd = [
             sys.executable,
             "-m",
@@ -331,6 +403,7 @@ def create_ops_router(
         task_id = _start_task(
             "ai-filter",
             cmd,
+            action="ai-filter",
             lock_path=lock_path,
             label=f"AI Filter ({cap_label})",
             path="/api/ops/ai-filter",
@@ -410,7 +483,7 @@ def create_ops_router(
                 "message": empty_msg,
             }
 
-        lock_path = _ensure_idle_and_unlocked()
+        lock_path = _ensure_idle_and_unlocked(action="tailor")
         filters_for_stage = effective_filters if effective_filters is not None else resolved_filters_cfg
         queued_count = prep_queue.stage_jobs_by_ids(
             selected_ids,
@@ -472,7 +545,7 @@ def create_ops_router(
                 detail=f"Invalid source_mode {req.source_mode!r}. Allowed: {sorted(_ALLOWED_SOURCE_MODES)}",
             )
 
-        lock_path = _ensure_idle_and_unlocked()
+        lock_path = _ensure_idle_and_unlocked(action="discover")
         cmd = [
             sys.executable,
             "-m",
@@ -491,12 +564,17 @@ def create_ops_router(
             cmd.append("--apis-only")
         if req.dry_run:
             cmd.append("--dry-run")
+        if req.max_new_jobs is not None:
+            cmd.extend(["--max-new-jobs", str(req.max_new_jobs)])
+        if req.max_runtime_sec is not None:
+            cmd.extend(["--max-runtime-sec", str(req.max_runtime_sec)])
         _append_pipeline_path_args(cmd)
 
         suffix = " (dry run)" if req.dry_run else ""
         task_id = _start_task(
             f"discover:{mode}",
             cmd,
+            action="discover",
             lock_path=lock_path,
             label=f"Discover ({mode}){suffix}",
             path="/api/ops/discover",
@@ -507,12 +585,8 @@ def create_ops_router(
             "message": f"Started discovery ({mode}){suffix}.",
         }
 
-    @router.post("/api/ops/run-pipeline")
-    def run_pipeline_endpoint(
-        body: Optional[RunPipelineRequest] = Body(default=None),
-    ) -> dict[str, Any]:
-        dry_run = bool(body.dry_run) if body is not None else False
-        lock_path = _ensure_idle_and_unlocked()
+    def _start_whole_pipeline(req: RunPipelineRequest, endpoint_path: str) -> dict[str, Any]:
+        lock_path = _ensure_idle_and_unlocked(action="run-pipeline")
 
         cmd = [
             sys.executable,
@@ -521,22 +595,91 @@ def create_ops_router(
             "--trigger",
             "dashboard",
         ]
-        if dry_run:
+        if req.dry_run:
             cmd.append("--dry-run")
+        if req.profile and req.profile.strip():
+            cmd.extend(["--profile", req.profile.strip()])
+        if req.max_ai_filter is not None:
+            cmd.extend(["--max-ai-filter", str(req.max_ai_filter)])
+        if req.max_tailor is not None:
+            cmd.extend(["--max-tailor", str(req.max_tailor)])
+        if req.no_ai_filter:
+            cmd.append("--no-ai-filter")
+        if req.no_tailor:
+            cmd.append("--no-tailor")
+        if req.no_draft:
+            cmd.append("--no-draft")
         _append_pipeline_path_args(cmd)
 
-        suffix = " (dry run)" if dry_run else ""
+        suffix = " (dry run)" if req.dry_run else ""
         task_id = _start_task(
             "run-pipeline",
             cmd,
+            action="run-pipeline",
             lock_path=lock_path,
             label=f"Daily Pipeline{suffix}",
-            path="/api/ops/run-pipeline",
+            path=endpoint_path,
         )
         return {
             "ok": True,
             "task_id": task_id,
             "message": f"Started daily pipeline{suffix}.",
+        }
+
+    @router.post("/api/ops/run-pipeline")
+    def run_pipeline_endpoint(
+        body: Optional[RunPipelineRequest] = Body(default=None),
+    ) -> dict[str, Any]:
+        req = body if body is not None else RunPipelineRequest()
+        return _start_whole_pipeline(req, "/api/ops/run-pipeline")
+
+    @router.post("/api/ops/run-whole-pipeline")
+    def run_whole_pipeline_endpoint(
+        body: Optional[RunPipelineRequest] = Body(default=None),
+    ) -> dict[str, Any]:
+        req = body if body is not None else RunPipelineRequest()
+        return _start_whole_pipeline(req, "/api/ops/run-whole-pipeline")
+
+    @router.post("/api/ops/init-workspace")
+    def init_workspace_endpoint(
+        body: Optional[InitWorkspaceRequest] = Body(default=None),
+    ) -> dict[str, Any]:
+        req = body if body is not None else InitWorkspaceRequest()
+        if req.dry_run:
+            return {
+                "ok": True,
+                "task_id": None,
+                "dry_run": True,
+                "message": "Dry run: would initialize workspace.",
+            }
+        lock_path = _ensure_idle_and_unlocked(action="initialize")
+        cmd = [
+            sys.executable,
+            "-m",
+            "resume_agent.ops.init_workspace",
+            "--project-root",
+            str(project_root),
+            "--user-dir",
+            str(user_dir),
+        ]
+        if req.force:
+            cmd.append("--force")
+        if req.sync_from_resume:
+            cmd.append("--sync-from-resume")
+        if req.no_git_hooks:
+            cmd.append("--no-git-hooks")
+        task_id = _start_task(
+            "initialize",
+            cmd,
+            action="initialize",
+            lock_path=lock_path,
+            label="Initialize Workspace",
+            path="/api/ops/init-workspace",
+        )
+        return {
+            "ok": True,
+            "task_id": task_id,
+            "message": "Started workspace initialization.",
         }
 
     @router.post("/api/ops/maintenance")
@@ -552,6 +695,10 @@ def create_ops_router(
                 operations_path=operations_path,
                 apply_config_path=resolved_apply_cfg if apply_config_path is not None else None,
             )
+            try:
+                db.record_action_run("maintenance", "completed", db_path=db_path)
+            except Exception:
+                pass
             links = summary.get("links") or {}
             ghosted = summary.get("ghosted") or {}
             backup = summary.get("backup") or {}
@@ -568,6 +715,63 @@ def create_ops_router(
                 "summary": summary,
             }
 
+        if body.tasks is not None:
+            cleaned_tasks = [str(t).strip().lower() for t in body.tasks if str(t).strip()]
+            if not cleaned_tasks:
+                raise HTTPException(status_code=422, detail="tasks list must not be empty.")
+            invalid = [t for t in cleaned_tasks if t not in _ALLOWED_MAINTENANCE_TASKS]
+            if invalid:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Invalid maintenance task(s) {invalid!r}. Allowed: {sorted(_ALLOWED_MAINTENANCE_TASKS)}",
+                )
+            lock_path = _ensure_idle_and_unlocked(action="maintenance")
+            maint_flags = [_MAINTENANCE_MULTI_TASK_FLAGS[t] for t in cleaned_tasks if t in _MAINTENANCE_MULTI_TASK_FLAGS]
+            if maint_flags:
+                cmd = [
+                    sys.executable,
+                    "-m",
+                    "resume_agent.ops.maintenance",
+                    *maint_flags,
+                    "--db-path",
+                    str(db_path),
+                ]
+                if body.dry_run:
+                    cmd.append("--dry-run")
+                if settings_path is not None:
+                    cmd.extend(["--settings-path", str(resolved_settings_cfg)])
+                elif operations_path is not None:
+                    cmd.extend(["--operations-path", str(operations_path)])
+                elif apply_config_path is not None:
+                    cmd.extend(["--apply-config-path", str(resolved_apply_cfg)])
+            else:
+                cmd = [
+                    sys.executable,
+                    "-m",
+                    "resume_agent.ops.init_workspace",
+                    "--check",
+                    "--project-root",
+                    str(project_root),
+                    "--user-dir",
+                    str(user_dir),
+                ]
+            task_label = ",".join(cleaned_tasks)
+            suffix = " (dry run)" if body.dry_run else ""
+            task_id = _start_task(
+                f"maintenance:{task_label}",
+                cmd,
+                action="maintenance",
+                lock_path=lock_path,
+                label=f"Maintenance ({task_label}){suffix}",
+                path="/api/ops/maintenance",
+            )
+            return {
+                "ok": True,
+                "task_id": task_id,
+                "tasks": cleaned_tasks,
+                "message": f"Started maintenance ({task_label}){suffix}.",
+            }
+
         task_key = (body.task or "all").strip().lower()
         flag = _MAINTENANCE_TASK_FLAGS.get(task_key)
         if flag is None:
@@ -576,7 +780,7 @@ def create_ops_router(
                 detail=f"Invalid maintenance task {body.task!r}. Allowed: {sorted(_MAINTENANCE_TASK_FLAGS)}",
             )
 
-        lock_path = _ensure_idle_and_unlocked()
+        lock_path = _ensure_idle_and_unlocked(action="maintenance")
         cmd = [
             sys.executable,
             "-m",
@@ -598,6 +802,7 @@ def create_ops_router(
         task_id = _start_task(
             f"maintenance:{task_key}",
             cmd,
+            action="maintenance",
             lock_path=lock_path,
             label=f"Maintenance ({task_key}){suffix}",
             path="/api/ops/maintenance",
@@ -613,7 +818,7 @@ def create_ops_router(
         body: Optional[BatchApplyRequest] = Body(default=None),
     ) -> dict[str, Any]:
         req = body if body is not None else BatchApplyRequest()
-        lock_path = _ensure_idle_and_unlocked()
+        lock_path = _ensure_idle_and_unlocked(action="batch-apply")
 
         cmd = [
             sys.executable,
@@ -641,6 +846,7 @@ def create_ops_router(
         task_id = _start_task(
             "batch-apply",
             cmd,
+            action="batch-apply",
             lock_path=lock_path,
             label=f"Batch Apply ({req.limit}){suffix}",
             path="/api/ops/batch-apply",
@@ -665,6 +871,124 @@ def create_ops_router(
             "ok": True,
             "cancelled": cancelled,
             "message": "Active task cancelled." if cancelled else "No active task running.",
+        }
+
+    @router.post("/api/ops/tasks/{action}/cancel")
+    def cancel_action_task_endpoint(action: str) -> dict[str, Any]:
+        canonical = normalize_action(action)
+        cancelled = task_runner.cancel(canonical)
+        return {
+            "ok": True,
+            "cancelled": cancelled,
+            "action": canonical,
+            "message": (
+                f"Task '{canonical}' cancelled."
+                if cancelled
+                else f"No active task running for '{canonical}'."
+            ),
+        }
+
+    @router.patch("/api/ops/quick-settings")
+    def quick_settings_endpoint(
+        body: QuickSettingsRequest,
+    ) -> dict[str, Any]:
+        settings_updated = False
+        filters_updated = False
+
+        settings_data = load_live_settings_fn()
+        if body.pipeline is not None or body.apply is not None:
+            if body.pipeline is not None:
+                pipe_dict = dict(settings_data.get("pipeline") or {})
+                pipe_dict.update(body.pipeline)
+                settings_data["pipeline"] = pipe_dict
+            if body.apply is not None:
+                apply_dict = dict(settings_data.get("apply") or {})
+                apply_dict.update(body.apply)
+                settings_data["apply"] = apply_dict
+            try:
+                validated_settings = config_loader.validate_settings_data(
+                    settings_data,
+                    str(resolved_settings_cfg),
+                )
+            except config_loader.ConfigValidationError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            resolved_settings_cfg.parent.mkdir(parents=True, exist_ok=True)
+            resume_bank._atomic_write_text(
+                resolved_settings_cfg,
+                yaml.safe_dump(validated_settings, sort_keys=False, allow_unicode=True),
+            )
+            settings_data = validated_settings
+            settings_updated = True
+
+        tpl_filters = project_root / "templates" / "config" / "filters.example.yaml"
+        filters_source = (
+            resolved_filters_cfg
+            if resolved_filters_cfg.is_file()
+            else (tpl_filters if tpl_filters.is_file() else None)
+        )
+        filters_data: dict[str, Any] = (
+            config_loader.load_filters(filters_source)
+            if filters_source is not None
+            else {"active_profile": "default", "profiles": {}}
+        )
+        if (
+            body.active_profile is not None
+            or body.min_resume_match_score is not None
+            or body.min_llm_fit_score is not None
+        ):
+            if body.active_profile is not None:
+                filters_data["active_profile"] = body.active_profile.strip()
+            active_name = str(filters_data.get("active_profile") or "")
+            profiles = filters_data.get("profiles") or {}
+            if active_name not in profiles:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Unknown filter profile '{active_name}'.",
+                )
+            if body.min_resume_match_score is not None:
+                profiles[active_name]["min_resume_match_score"] = body.min_resume_match_score
+            if body.min_llm_fit_score is not None:
+                profiles[active_name]["min_llm_fit_score"] = body.min_llm_fit_score
+            try:
+                validated_filters = config_loader.validate_filters_data(
+                    filters_data,
+                    str(resolved_filters_cfg),
+                )
+            except config_loader.ConfigValidationError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            resolved_filters_cfg.parent.mkdir(parents=True, exist_ok=True)
+            resume_bank._atomic_write_text(
+                resolved_filters_cfg,
+                yaml.safe_dump(validated_filters, sort_keys=False, allow_unicode=True),
+            )
+            filters_data = validated_filters
+            filters_updated = True
+
+        pipe_cfg = settings_data.get("pipeline") or {}
+        workspace_ok = (
+            resolved_profile.is_file()
+            and resolved_filters_cfg.is_file()
+            and resolved_sources_cfg.is_file()
+            and resolved_settings_cfg.is_file()
+        )
+        summary = db.get_dashboard_summary(
+            db_path=db_path,
+            status_stale_days=int(pipe_cfg.get("status_stale_days", 3)),
+            status_many_candidates_threshold=int(
+                pipe_cfg.get("status_many_candidates_threshold", 20)
+            ),
+            allow_tailor_without_ai_filter=bool(
+                pipe_cfg.get("allow_tailor_without_ai_filter", False)
+            ),
+            workspace_initialized=workspace_ok,
+        )
+        return {
+            "ok": True,
+            "settings_updated": settings_updated,
+            "filters_updated": filters_updated,
+            "settings": settings_data,
+            "filters": filters_data,
+            "summary": summary,
         }
 
     @router.get("/api/ops/tasks/history")

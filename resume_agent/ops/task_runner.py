@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import os
@@ -14,12 +15,62 @@ import threading
 from typing import Any, Callable, Mapping, Optional, Sequence
 import uuid
 
-from resume_agent.core import ops_utils
+from resume_agent.core import db as core_db, ops_utils
 from resume_agent.ops.session_logs import SessionLogStore
 
 
 class TaskAlreadyRunningError(RuntimeError):
-    """Raised when attempting to start a background task while one is already running."""
+    """Raised when attempting to start a background task while a conflicting task is running."""
+
+
+KNOWN_ACTIONS: frozenset[str] = frozenset(
+    {
+        "initialize",
+        "discover",
+        "prefilter",
+        "ai-filter",
+        "tailor",
+        "batch-apply",
+        "maintenance",
+        "run-pipeline",
+    }
+)
+
+TASK_CONFLICTS: dict[str, frozenset[str]] = {
+    "run-pipeline": KNOWN_ACTIONS,
+    "maintenance": frozenset(
+        {"initialize", "discover", "prefilter", "ai-filter", "tailor", "maintenance", "run-pipeline"}
+    ),
+    "initialize": frozenset({"initialize", "maintenance", "run-pipeline"}),
+    "discover": frozenset({"discover", "maintenance", "run-pipeline"}),
+    "prefilter": frozenset({"prefilter", "maintenance", "run-pipeline"}),
+    "ai-filter": frozenset({"ai-filter", "maintenance", "run-pipeline"}),
+    "tailor": frozenset({"tailor", "maintenance", "run-pipeline"}),
+    "batch-apply": frozenset({"batch-apply", "run-pipeline"}),
+}
+
+
+def normalize_action(name: str) -> str:
+    """Maps a task name (e.g. 'discover:ats', 'run-agent') to its canonical action key."""
+    raw = str(name or "").strip().lower()
+    if raw == "run-agent":
+        return "tailor"
+    if ":" in raw:
+        prefix = raw.split(":", 1)[0]
+        if prefix in KNOWN_ACTIONS:
+            return prefix
+    return raw
+
+
+def tasks_conflict(action_a: str, action_b: str) -> bool:
+    """Returns True if two canonical action keys cannot run concurrently."""
+    a = normalize_action(action_a)
+    b = normalize_action(action_b)
+    if a == b:
+        return True
+    if a not in TASK_CONFLICTS or b not in TASK_CONFLICTS:
+        return True
+    return b in TASK_CONFLICTS[a] or a in TASK_CONFLICTS[b]
 
 
 def _utc_now_iso() -> str:
@@ -128,8 +179,39 @@ def release_stale_lock_if_safe(
     return False
 
 
+@dataclass
+class _TaskEntry:
+    task_id: str
+    action: str
+    name: str
+    status: str = "running"
+    started_at: str = field(default_factory=_utc_now_iso)
+    exit_code: Optional[int] = None
+    lines: deque[str] = field(default_factory=deque)
+    proc: Any = None
+    reader_thread: Optional[threading.Thread] = None
+    cancel_requested: bool = False
+    lock_path: Optional[Path] = None
+    log_id: Optional[str] = None
+
+    def to_dict(self, include_log_id: bool = False) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "running": self.status == "running",
+            "task_id": self.task_id,
+            "action": self.action,
+            "name": self.name,
+            "status": self.status,
+            "started_at": self.started_at,
+            "exit_code": self.exit_code,
+            "lines": list(self.lines),
+        }
+        if include_log_id:
+            payload["log_id"] = self.log_id
+        return payload
+
+
 class TaskRunner:
-    """Manages a single active background subprocess with rolling UTF-8 output capture."""
+    """Manages concurrent background subprocesses with conflict checks and rolling UTF-8 output."""
 
     def __init__(
         self,
@@ -138,6 +220,8 @@ class TaskRunner:
         popen_fn: Callable[..., Any] = subprocess.Popen,
         default_lock_path: Optional[Path | str] = None,
         session_logs: Optional[SessionLogStore] = None,
+        db_path: Optional[Path | str] = None,
+        on_finish: Optional[Callable[[str, str, Optional[int]], None]] = None,
     ) -> None:
         if isinstance(max_lines, bool) or int(max_lines) < 1:
             raise ValueError(f"max_lines must be >= 1, got {max_lines!r}.")
@@ -145,36 +229,103 @@ class TaskRunner:
         self._popen_fn = popen_fn
         self._default_lock_path = Path(default_lock_path) if default_lock_path is not None else None
         self._session_logs = session_logs
+        self._db_path = Path(db_path) if db_path is not None else None
+        self._on_finish = on_finish
         self._lock = threading.Lock()
-        self._task_id: Optional[str] = None
-        self._log_id: Optional[str] = None
-        self._name: Optional[str] = None
-        self._status: str = "idle"
-        self._started_at: Optional[str] = None
-        self._exit_code: Optional[int] = None
-        self._lines: deque[str] = deque(maxlen=self._max_lines)
-        self._proc: Any = None
-        self._reader_thread: Optional[threading.Thread] = None
-        self._cancel_requested: bool = False
-        self._current_lock_path: Optional[Path] = None
+        self._tasks: dict[str, _TaskEntry] = {}
+        self._primary_action: Optional[str] = None
 
-    def is_running(self) -> bool:
+    @property
+    def _log_id(self) -> Optional[str]:
         with self._lock:
-            return self._status == "running"
+            entry = self._select_primary_entry_locked()
+            return entry.log_id if entry is not None else None
+
+    def _select_primary_entry_locked(self) -> Optional[_TaskEntry]:
+        if self._primary_action and self._primary_action in self._tasks:
+            primary = self._tasks[self._primary_action]
+            if primary.status == "running":
+                return primary
+        for entry in reversed(list(self._tasks.values())):
+            if entry.status == "running":
+                return entry
+        if self._primary_action and self._primary_action in self._tasks:
+            return self._tasks[self._primary_action]
+        return None
+
+    def is_running(self, action: Optional[str] = None) -> bool:
+        with self._lock:
+            if action is not None:
+                key = normalize_action(action)
+                entry = self._tasks.get(key)
+                return entry is not None and entry.status == "running"
+            return any(e.status == "running" for e in self._tasks.values())
+
+    def active_pids(self) -> set[int]:
+        with self._lock:
+            pids: set[int] = set()
+            for entry in self._tasks.values():
+                if entry.status == "running" and entry.proc is not None:
+                    pid = getattr(entry.proc, "pid", None)
+                    if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+                        pids.add(pid)
+            return pids
+
+    def check_conflict(self, action: str) -> None:
+        key = normalize_action(action)
+        with self._lock:
+            self._check_conflict_locked(key)
+
+    def _check_conflict_locked(self, action_key: str) -> None:
+        for running_key, entry in self._tasks.items():
+            if entry.status != "running":
+                continue
+            if running_key == action_key:
+                raise TaskAlreadyRunningError(
+                    f"Task '{entry.name}' ({entry.task_id}) is already running."
+                )
+            if tasks_conflict(action_key, running_key):
+                raise TaskAlreadyRunningError(
+                    f"Action '{action_key}' conflicts with running task '{entry.name}' ({entry.task_id})."
+                )
 
     def get_status(self) -> dict[str, Any]:
         with self._lock:
-            payload: dict[str, Any] = {
-                "running": self._status == "running",
-                "task_id": self._task_id,
-                "name": self._name,
-                "status": self._status,
-                "started_at": self._started_at,
-                "exit_code": self._exit_code,
-                "lines": list(self._lines),
+            include_log_id = self._session_logs is not None
+            active_tasks: dict[str, dict[str, Any]] = {
+                key: entry.to_dict(include_log_id=include_log_id)
+                for key, entry in self._tasks.items()
+                if entry.status == "running"
             }
-            if self._session_logs is not None:
-                payload["log_id"] = self._log_id
+            primary = self._select_primary_entry_locked()
+            if primary is None:
+                payload: dict[str, Any] = {
+                    "running": False,
+                    "task_id": None,
+                    "name": None,
+                    "status": "idle",
+                    "started_at": None,
+                    "exit_code": None,
+                    "lines": [],
+                    "active_tasks": active_tasks,
+                }
+                if include_log_id:
+                    payload["log_id"] = None
+                return payload
+
+            any_running = bool(active_tasks)
+            payload = {
+                "running": any_running,
+                "task_id": primary.task_id,
+                "name": primary.name,
+                "status": "running" if any_running else primary.status,
+                "started_at": primary.started_at,
+                "exit_code": None if any_running and primary.status != "running" else primary.exit_code,
+                "lines": list(primary.lines),
+                "active_tasks": active_tasks,
+            }
+            if include_log_id:
+                payload["log_id"] = primary.log_id
             return payload
 
     def start(
@@ -182,6 +333,7 @@ class TaskRunner:
         name: str,
         cmd: Sequence[str],
         *,
+        action: Optional[str] = None,
         cwd: Optional[Path | str] = None,
         env: Optional[Mapping[str, str]] = None,
         lock_path: Optional[Path | str] = None,
@@ -192,12 +344,10 @@ class TaskRunner:
         argv = [str(part) for part in cmd]
         if not argv:
             raise ValueError("cmd must not be empty.")
+        action_key = normalize_action(action or name)
 
         with self._lock:
-            if self._status == "running":
-                raise TaskAlreadyRunningError(
-                    f"Task '{self._name}' ({self._task_id}) is already running."
-                )
+            self._check_conflict_locked(action_key)
 
             task_id = uuid.uuid4().hex[:12]
             child_env = os.environ.copy()
@@ -227,18 +377,7 @@ class TaskRunner:
                 popen_kwargs.pop("start_new_session", None)
                 proc = self._popen_fn(argv, **popen_kwargs)
 
-            self._task_id = task_id
-            self._name = str(name)
-            self._status = "running"
-            self._started_at = _utc_now_iso()
-            self._exit_code = None
-            self._lines = deque(maxlen=self._max_lines)
-            self._proc = proc
-            self._cancel_requested = False
-            self._current_lock_path = (
-                Path(lock_path) if lock_path is not None else self._default_lock_path
-            )
-            self._log_id = (
+            log_id = (
                 self._session_logs.create_entry(
                     name=str(name),
                     label=str(label or name),
@@ -249,18 +388,50 @@ class TaskRunner:
                 if self._session_logs is not None
                 else None
             )
+            entry = _TaskEntry(
+                task_id=task_id,
+                action=action_key,
+                name=str(name),
+                status="running",
+                started_at=_utc_now_iso(),
+                exit_code=None,
+                lines=deque(maxlen=self._max_lines),
+                proc=proc,
+                cancel_requested=False,
+                lock_path=Path(lock_path) if lock_path is not None else self._default_lock_path,
+                log_id=log_id,
+            )
+            self._tasks[action_key] = entry
+            self._primary_action = action_key
 
             reader = threading.Thread(
                 target=self._read_output,
-                args=(task_id, proc),
+                args=(action_key, task_id, proc),
                 name=f"ops-task-{task_id}",
                 daemon=True,
             )
-            self._reader_thread = reader
+            entry.reader_thread = reader
             reader.start()
             return task_id
 
-    def _read_output(self, task_id: str, proc: Any) -> None:
+    def _record_finish(self, action_key: str, final_status: str, exit_code: Optional[int]) -> None:
+        if self._db_path is not None and action_key in KNOWN_ACTIONS:
+            try:
+                core_db.record_action_run(
+                    action_key,
+                    final_status,
+                    finished_at=_utc_now_iso(),
+                    db_path=self._db_path,
+                )
+            except Exception:
+                pass
+        if self._on_finish is not None:
+            try:
+                self._on_finish(action_key, final_status, exit_code)
+            except Exception:
+                pass
+
+    def _read_output(self, action_key: str, task_id: str, proc: Any) -> None:
         stream = getattr(proc, "stdout", None)
         try:
             if stream is not None:
@@ -273,9 +444,10 @@ class TaskRunner:
                     else:
                         line = str(raw_line).rstrip("\r\n")
                     with self._lock:
-                        if self._task_id == task_id:
-                            self._lines.append(line)
-                            log_id = self._log_id
+                        entry = self._tasks.get(action_key)
+                        if entry is not None and entry.task_id == task_id:
+                            entry.lines.append(line)
+                            log_id = entry.log_id
                             session_logs = self._session_logs
                         else:
                             log_id = None
@@ -285,9 +457,10 @@ class TaskRunner:
         except Exception as exc:
             err_line = f"[task_runner] output stream error: {exc}"
             with self._lock:
-                if self._task_id == task_id:
-                    self._lines.append(err_line)
-                    log_id = self._log_id
+                entry = self._tasks.get(action_key)
+                if entry is not None and entry.task_id == task_id:
+                    entry.lines.append(err_line)
+                    log_id = entry.log_id
                     session_logs = self._session_logs
                 else:
                     log_id = None
@@ -314,32 +487,36 @@ class TaskRunner:
                 rc = None
 
         with self._lock:
-            if self._task_id != task_id:
+            entry = self._tasks.get(action_key)
+            if entry is None or entry.task_id != task_id:
                 return
-            lock_path = self._current_lock_path
+            lock_path = entry.lock_path
             killed_pid = getattr(proc, "pid", None)
-            was_cancelled = self._cancel_requested or self._status == "cancelled"
+            was_cancelled = entry.cancel_requested or entry.status == "cancelled"
 
         if was_cancelled or (rc is not None and rc != 0):
             release_stale_lock_if_safe(lock_path, expected_pid=killed_pid)
 
         with self._lock:
-            if self._task_id != task_id:
+            entry = self._tasks.get(action_key)
+            if entry is None or entry.task_id != task_id:
                 return
-            self._exit_code = rc
-            if self._cancel_requested or self._status == "cancelled":
-                self._status = "cancelled"
+            entry.exit_code = rc
+            if entry.cancel_requested or entry.status == "cancelled":
+                entry.status = "cancelled"
             elif rc == 0 or rc is None:
-                self._status = "completed"
+                entry.status = "completed"
             else:
-                self._status = "failed"
-            self._proc = None
-            final_status = self._status
-            log_id = self._log_id
+                entry.status = "failed"
+            entry.proc = None
+            final_status = entry.status
+            log_id = entry.log_id
             session_logs = self._session_logs
 
         if session_logs is not None and log_id is not None:
             session_logs.finish_entry(log_id, final_status, exit_code=rc)
+
+        self._record_finish(action_key, final_status, rc)
 
         try:
             from resume_agent.ops import quota_tracker
@@ -348,15 +525,16 @@ class TaskRunner:
         except Exception:
             pass
 
-    def cancel(self, *, timeout_sec: float = 5.0) -> bool:
+    def _cancel_entry(self, action_key: str, *, timeout_sec: float = 5.0) -> bool:
         with self._lock:
-            if self._status != "running" or self._proc is None:
+            entry = self._tasks.get(action_key)
+            if entry is None or entry.status != "running" or entry.proc is None:
                 return False
-            self._cancel_requested = True
-            proc = self._proc
-            task_id = self._task_id
-            reader = self._reader_thread
-            lock_path = self._current_lock_path
+            entry.cancel_requested = True
+            proc = entry.proc
+            task_id = entry.task_id
+            reader = entry.reader_thread
+            lock_path = entry.lock_path
             killed_pid = getattr(proc, "pid", None)
 
         _terminate_process_tree(proc)
@@ -374,17 +552,18 @@ class TaskRunner:
         release_stale_lock_if_safe(lock_path, expected_pid=killed_pid)
 
         with self._lock:
-            if self._task_id == task_id:
-                self._status = "cancelled"
-                if self._exit_code is None:
+            entry = self._tasks.get(action_key)
+            if entry is not None and entry.task_id == task_id:
+                entry.status = "cancelled"
+                if entry.exit_code is None:
                     poll_fn = getattr(proc, "poll", None)
                     if callable(poll_fn):
                         polled = poll_fn()
                         if isinstance(polled, int) and not isinstance(polled, bool):
-                            self._exit_code = polled
-                self._proc = None
-                log_id = self._log_id
-                exit_code = self._exit_code
+                            entry.exit_code = polled
+                entry.proc = None
+                log_id = entry.log_id
+                exit_code = entry.exit_code
                 session_logs = self._session_logs
             else:
                 log_id = None
@@ -399,12 +578,37 @@ class TaskRunner:
                 summary_lines=["[task_runner] Task cancelled by user."],
             )
 
+        self._record_finish(action_key, "cancelled", exit_code)
         return True
 
-    def wait(self, timeout_sec: Optional[float] = None) -> dict[str, Any]:
-        """Waits for the current reader thread to finish (useful in tests)."""
+    def cancel(self, action: Optional[str] = None, *, timeout_sec: float = 5.0) -> bool:
+        if action is not None:
+            return self._cancel_entry(normalize_action(action), timeout_sec=timeout_sec)
         with self._lock:
-            reader = self._reader_thread
-        if reader is not None and reader.is_alive():
-            reader.join(timeout=timeout_sec)
+            running_keys = [
+                key for key, entry in self._tasks.items() if entry.status == "running"
+            ]
+        if not running_keys:
+            return False
+        any_cancelled = False
+        for key in running_keys:
+            if self._cancel_entry(key, timeout_sec=timeout_sec):
+                any_cancelled = True
+        return any_cancelled
+
+    def wait(self, timeout_sec: Optional[float] = None, *, action: Optional[str] = None) -> dict[str, Any]:
+        """Waits for active reader thread(s) to finish (useful in tests)."""
+        with self._lock:
+            if action is not None:
+                entry = self._tasks.get(normalize_action(action))
+                readers = [entry.reader_thread] if entry and entry.reader_thread is not None else []
+            else:
+                readers = [
+                    entry.reader_thread
+                    for entry in self._tasks.values()
+                    if entry.reader_thread is not None
+                ]
+        for reader in readers:
+            if reader.is_alive():
+                reader.join(timeout=timeout_sec)
         return self.get_status()

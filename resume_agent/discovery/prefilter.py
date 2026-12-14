@@ -830,6 +830,7 @@ def run_prefilter(
     filters_path: Optional[Path | str] = None,
     profile_override: Optional[str] = None,
     recheck: bool = False,
+    max_jobs: Optional[int] = None,
     include_db_overrides: bool = False,
     resume_bank_dir: Optional[Path | str] = None,
     profile_path: Optional[Path | str] = None,
@@ -841,6 +842,11 @@ def run_prefilter(
     Normal mode evaluates DISCOVERED jobs.
     --recheck mode re-evaluates DISCOVERED, REJECTED_RULES, and PREFILTER_PASSED jobs.
     """
+    if max_jobs is not None:
+        if isinstance(max_jobs, bool) or int(max_jobs) < 0:
+            raise ValueError(f"max_jobs must be >= 0, got {max_jobs!r}.")
+        max_jobs = int(max_jobs)
+
     profile_name, profile = load_effective_filter_profile(
         filters_path,
         profile_override=profile_override,
@@ -858,6 +864,8 @@ def run_prefilter(
         ["DISCOVERED", "REJECTED_RULES", "PREFILTER_PASSED"] if recheck else ["DISCOVERED"]
     )
     jobs = db.fetch_jobs_by_status(target_statuses, db_path=db_path)
+    if max_jobs is not None and max_jobs > 0:
+        jobs = jobs[:max_jobs]
 
     summary = {
         "evaluated": 0,
@@ -933,6 +941,10 @@ def run_prefilter(
 
     if jobs:
         reporter.finish(f"passed={summary['passed']} rejected={summary['rejected']}")
+    try:
+        db.record_action_run("prefilter", "completed", db_path=db_path)
+    except Exception:
+        pass
     return summary
 
 
