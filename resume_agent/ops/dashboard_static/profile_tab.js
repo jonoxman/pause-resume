@@ -265,7 +265,11 @@
       ? state.inherited.education
       : [];
     const wa = state.profile.work_authorization;
-    const isAuthPause = wa.authorized_countries === PAUSE_TOKEN;
+    const isAuthPause =
+      wa.authorized_countries === PAUSE_TOKEN ||
+      (Array.isArray(wa.authorized_countries) &&
+        wa.authorized_countries.length === 1 &&
+        wa.authorized_countries[0] === PAUSE_TOKEN);
     const authCountries = Array.isArray(wa.authorized_countries)
       ? wa.authorized_countries
       : [];
@@ -364,7 +368,7 @@
                       .map(
                         (c, idx) => `
                         <span class="ap-chip">
-                          ${escHtml(c)}
+                          ${escHtml(c === PAUSE_TOKEN ? PAUSE_LABEL : c)}
                           <button type="button" class="ap-remove-auth-country" data-idx="${idx}" aria-label="Remove">&times;</button>
                         </span>`
                       )
@@ -519,8 +523,12 @@
       authToggle.addEventListener("click", () => {
         syncFromDom();
         const wa = state.profile.work_authorization;
-        wa.authorized_countries =
-          wa.authorized_countries === PAUSE_TOKEN ? [] : PAUSE_TOKEN;
+        const wasPause =
+          wa.authorized_countries === PAUSE_TOKEN ||
+          (Array.isArray(wa.authorized_countries) &&
+            wa.authorized_countries.length === 1 &&
+            wa.authorized_countries[0] === PAUSE_TOKEN);
+        wa.authorized_countries = wasPause ? [] : PAUSE_TOKEN;
         render();
       });
     }
