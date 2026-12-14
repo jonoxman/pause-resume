@@ -10,7 +10,12 @@ from typing import Any, Mapping, Optional, Sequence
 from resume_agent import PROJECT_ROOT
 from resume_agent.apply import answer_drafter, field_mapper
 from resume_agent.apply.field_mapper import FieldSpec
-from resume_agent.apply.llm_client import LLMClient, LLMClientError, invoke_llm
+from resume_agent.core.llm_client import (
+    LLMClient,
+    LLMClientError,
+    invoke_llm,
+    strip_json_fences as _strip_json_fences,
+)
 from resume_agent.core import db
 
 
@@ -23,15 +28,6 @@ def _clean_valid_answer(answer_text: Any) -> Optional[str]:
         return None
     if cleaned.upper() in field_mapper.SENTINEL_VALUES:
         return None
-    return cleaned
-
-
-def _strip_json_fences(raw_text: str) -> str:
-    """Strips optional surrounding markdown code fences from an LLM JSON response."""
-    cleaned = str(raw_text or "").strip()
-    fence_match = re.match(r"^```[a-zA-Z0-9_-]*\s*\n?(.*?)\n?```$", cleaned, flags=re.DOTALL)
-    if fence_match:
-        return fence_match.group(1).strip()
     return cleaned
 
 

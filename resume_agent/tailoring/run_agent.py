@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from resume_agent import PROJECT_ROOT
-from resume_agent.apply.llm_client import LLMClient, LLMClientError, invoke_llm
+from resume_agent.core.llm_client import LLMClient, LLMClientError, invoke_llm
 from resume_agent.core import config_loader, db, resume_bank
 from resume_agent.core.progress import ProgressReporter
 from resume_agent.tailoring import build_resume, fit_scorer

@@ -21,6 +21,7 @@ from resume_agent.apply.browser import (
     select_option_best_match,
     upload_resume,
 )
+from resume_agent.core.llm_client import strip_json_fences as _strip_json_fences
 from resume_agent.apply.field_mapper import (
     FieldDecision,
     FieldSpec,
@@ -78,15 +79,6 @@ _SUBMIT_DOM_CHECK_JS = """(el) => {
     }
     return false;
 }"""
-
-
-def _strip_json_fences(raw: str) -> str:
-    """Strips optional markdown code fences around a JSON payload."""
-    text = str(raw or "").strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", text)
-        text = re.sub(r"\s*```$", "", text)
-    return text.strip()
 
 
 def _invoke_llm(client: Any, prompt: str) -> str:
@@ -285,7 +277,7 @@ class CustomAIAdapter(BaseATSAdapter):
     def _get_llm_client(self) -> Any:
         if self.llm_client is not None:
             return self.llm_client
-        from resume_agent.apply.llm_client import LLMClient
+        from resume_agent.core.llm_client import LLMClient
 
         cfg = self._custom_ai_config()
         return LLMClient(
