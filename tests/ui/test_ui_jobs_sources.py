@@ -357,7 +357,7 @@ def test_jobs_and_sources_ui_playwright_interactions(tmp_path: Path) -> None:
         page.locator("#jobs-tbody tr").nth(1).click()
         page.wait_for_selector("#detail-content:not(.hidden)")
 
-        assert "72%" in page.locator("#detail-det-fit-score").inner_text()
+        assert page.locator("#detail-det-fit-score").inner_text() == "7/10"
         assert page.locator("#detail-det-fit-reason").inner_text() == "Matched Python, Backend"
         assert page.locator("#detail-llm-fit-score").inner_text() == "4/10"
         assert page.locator("#job-user-notes").input_value() == "Check referral"
@@ -366,7 +366,7 @@ def test_jobs_and_sources_ui_playwright_interactions(tmp_path: Path) -> None:
         # Recalculate Deterministic Fit
         page.click("#recalc-det-fit-btn")
         page.wait_for_timeout(100)
-        assert "85%" in page.locator("#detail-det-fit-score").inner_text()
+        assert page.locator("#detail-det-fit-score").inner_text() == "9/10"
         assert page.locator("#detail-det-fit-reason").inner_text() == "BM25 0.85 + 5 skills"
 
         # Recalculate AI Fit

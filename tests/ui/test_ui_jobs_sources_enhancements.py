@@ -393,11 +393,11 @@ def test_split_fit_assessment_markup_and_js_hooks(tmp_path: Path) -> None:
 
     # jobs_enhancements.js handles score formatting, detail rendering, and POST recalculate routes
     det_fmt = _extract_js_block(jobs_js, "function formatDeterministicScore(score)")
-    assert "Math.round(num * 100)" in det_fmt
-    assert "num.toFixed(2)" in det_fmt
+    assert "Math.round(num * 10)" in det_fmt
+    assert "/10" in det_fmt
 
     llm_fmt = _extract_js_block(jobs_js, "function formatAiFitScore(score)")
-    assert "`${num}/10`" in llm_fmt
+    assert "`${Math.round(num)}/10`" in llm_fmt
 
     split_render = _extract_js_block(jobs_js, "function renderSplitFitAndNotes(job)")
     assert "job.resume_match_score" in split_render
@@ -415,7 +415,8 @@ def test_split_fit_assessment_markup_and_js_hooks(tmp_path: Path) -> None:
     assert "`/api/jobs/${job.id}/fit/llm`" in llm_bind
     assert 'method: "POST"' in llm_bind
     assert "res?.status_upgraded" in llm_bind
-    assert "Status upgraded to ${nextStatus}" in llm_bind
+    assert "formatStatusLabel" in llm_bind
+    assert "Status upgraded to ${friendlyStatus}" in llm_bind
     assert "pr().loadSummary?." in llm_bind
 
 
@@ -948,7 +949,7 @@ def test_jobs_and_sources_enhancements_browser_flow(tmp_path: Path) -> None:
             page.locator(f'#jobs-tbody tr:has(.job-row-checkbox[data-job-id="{job1_id}"])').click()
             page.wait_for_selector("#detail-content:not(.hidden)")
 
-            assert page.locator("#detail-det-fit-score").inner_text() == "72% (0.72)"
+            assert page.locator("#detail-det-fit-score").inner_text() == "7/10"
             assert page.locator("#detail-det-fit-reason").inner_text() == "Matched Python, Backend"
             assert page.locator("#detail-llm-fit-score").inner_text() == "4/10"
             assert page.locator("#detail-fit-reason").inner_text() == "Initial LLM reason"
@@ -958,16 +959,16 @@ def test_jobs_and_sources_enhancements_browser_flow(tmp_path: Path) -> None:
             # Recalculate Deterministic Fit
             page.click("#recalc-det-fit-btn")
             page.wait_for_timeout(120)
-            assert page.locator("#detail-det-fit-score").inner_text() == "85% (0.85)"
+            assert page.locator("#detail-det-fit-score").inner_text() == "9/10"
             assert page.locator("#detail-det-fit-reason").inner_text() == "BM25 0.85 + 5 skills"
 
             # Recalculate AI Fit -> status upgrade toast queued behind det-fit notice (FIFO)
             page.click("#recalc-llm-fit-btn")
             page.wait_for_timeout(120)
             assert page.locator("#detail-llm-fit-score").inner_text() == "8/10"
-            assert "Deterministic fit recalculated for job #1." in page.locator("#action-notice-message").inner_text()
+            assert "Resume match recalculated for job #1." in page.locator("#action-notice-message").inner_text()
             page.click("#action-notice-dismiss")
-            assert "Status upgraded to PREFILTER_PASSED" in page.locator("#action-notice-message").inner_text()
+            assert "Status upgraded to Passed Rules" in page.locator("#action-notice-message").inner_text()
 
             # Save Notes & Follow-Up
             page.fill("#job-user-notes", "Reached out to Alice")
