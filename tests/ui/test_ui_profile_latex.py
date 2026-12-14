@@ -97,9 +97,11 @@ def test_latex_editor_assets_served_and_offline_clean(tmp_path: Path) -> None:
         assert "cdn." not in asset.lower()
 
     # Concise Selection Limits labels and one-line CSS rules
-    for lbl in ("Max Exp", "Exp Bullets", "Max Projects", "Proj Bullets", "Max Skills", "Max Pubs", "Min Fill"):
+    for lbl in ("Max Exp", "Exp Bullets", "Max Projects", "Proj Bullets", "Max Skills", "Max Pubs"):
         assert lbl in html
-    assert "rb-limits-grid-7" in html
+    assert "rb-limits-grid-6" in html
+    assert 'id="rb-advanced-layout"' in html
+    assert "Min Page Fill Ratio" in html
     assert ".rb-limits-grid.rb-limits-grid-6" in styles
     rb_js = client.get("/static/resume_bank_tab.js").text
     assert "window.LatexEditor" in le_js
@@ -138,22 +140,22 @@ def test_profile_limits_one_line_and_latex_editor_browser_e2e(tmp_path: Path) ->
                 page.set_viewport_size({"width": width, "height": 900})
                 box_tops = page.evaluate(
                     """() => Array.from(
-                        document.querySelectorAll('#rb-panel-header .rb-limits-grid .filter-group')
+                        document.querySelectorAll('#rb-panel-header .rb-limits-grid.rb-limits-grid-6 .filter-group')
                     ).map(el => {
                         const r = el.getBoundingClientRect();
                         return { top: Math.round(r.top), bottom: Math.round(r.bottom), width: Math.round(r.width) };
                     })"""
                 )
-                assert len(box_tops) == 7
+                assert len(box_tops) == 6
                 tops = {b["top"] for b in box_tops}
-                assert len(tops) == 1, f"Expected all 7 Selection Limits on one line at {width}px, got {box_tops}"
+                assert len(tops) == 1, f"Expected all 6 Selection Limits on one line at {width}px, got {box_tops}"
                 assert all(b["width"] >= 70 for b in box_tops)
 
             # Mobile viewport wraps gracefully without overflowing Selection Limits card
             page.set_viewport_size({"width": 375, "height": 812})
             limits_overflow = page.evaluate(
                 """() => {
-                    const grid = document.querySelector('#rb-panel-header .rb-limits-grid');
+                    const grid = document.querySelector('#rb-panel-header .rb-limits-grid.rb-limits-grid-6');
                     const r = grid.getBoundingClientRect();
                     return grid.scrollWidth > grid.clientWidth + 2 || r.width > window.innerWidth;
                 }"""
@@ -161,7 +163,7 @@ def test_profile_limits_one_line_and_latex_editor_browser_e2e(tmp_path: Path) ->
             assert not limits_overflow
             mobile_rows = page.evaluate(
                 """() => new Set(
-                    Array.from(document.querySelectorAll('#rb-panel-header .rb-limits-grid .filter-group'))
+                    Array.from(document.querySelectorAll('#rb-panel-header .rb-limits-grid.rb-limits-grid-6 .filter-group'))
                         .map(el => Math.round(el.getBoundingClientRect().top))
                 ).size"""
             )
@@ -299,8 +301,10 @@ def test_profile_limits_one_line_and_latex_editor_browser_e2e(tmp_path: Path) ->
             assert "Bold" in after_clear
 
             # Save Experience and confirm backend validation accepts all generated LaTeX
-            page.click("#rb-save-exp-btn")
-            page.wait_for_timeout(400)
+            with page.expect_response("**/api/resume-bank/all") as exp_save_resp:
+                page.click("#rb-save-all-btn")
+            assert exp_save_resp.value.status == 200
+            page.wait_for_function("() => !document.querySelector('#rb-save-all-btn')?.disabled")
             reloaded = resume_bank.load_resume_bank(fx["bank_dir"])
             assert r"\textit{Italic}" in reloaded.experiences[0].bullets[0].text
             assert r"\href{https://example.com/my_repo}{Link}" in reloaded.experiences[0].bullets[0].text
@@ -317,9 +321,9 @@ def test_profile_limits_one_line_and_latex_editor_browser_e2e(tmp_path: Path) ->
             assert "GPA: 3.85/4.00\nDean's Honors List (Top 5\\%)" == edu_notes_raw
 
             with page.expect_response("**/api/resume-bank/all") as edu_save_resp:
-                page.click("#rb-save-edu-btn")
+                page.click("#rb-save-all-btn")
             assert edu_save_resp.value.status == 200
-            page.wait_for_function("() => !document.querySelector('#rb-save-edu-btn')?.disabled")
+            page.wait_for_function("() => !document.querySelector('#rb-save-all-btn')?.disabled")
             reloaded_edu = resume_bank.load_resume_bank(fx["bank_dir"])
             assert list(reloaded_edu.educations[0].notes) == [
                 "GPA: 3.85/4.00",

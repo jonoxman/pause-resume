@@ -107,20 +107,16 @@
     }
 
     pubs.forEach((pub, idx) => {
+      if (!pub.id) {
+        pub.id = `pub_${idx + 1}_${Date.now().toString().slice(-4)}`;
+      }
       const card = document.createElement("div");
       card.className = "rb-entry-card rb-pub-card";
       card.dataset.rbSubtab = "publications";
-      card.dataset.rbEntryId = pub.id || "";
+      card.dataset.rbEntryId = pub.id;
 
       const head = document.createElement("div");
       head.className = "rb-row";
-
-      const idIn = document.createElement("input");
-      idIn.type = "text";
-      idIn.placeholder = "Publication ID";
-      idIn.className = "mono";
-      idIn.value = pub.id || "";
-      head.appendChild(idIn);
 
       const titleIn = document.createElement("input");
       titleIn.type = "text";
@@ -189,16 +185,6 @@
       });
       row2.appendChild(createLabeledField("Venue / Journal", venueIn, true));
       attachLatexField(venueIn, { defaultMode: "rich", inline: true });
-
-      idIn.addEventListener("input", () => {
-        pub.id = idIn.value;
-        card.dataset.rbEntryId = pub.id;
-        titleIn.dataset.rbEntryId = pub.id;
-        authorsIn.dataset.rbEntryId = pub.id;
-        venueIn.dataset.rbEntryId = pub.id;
-        formatIn.dataset.rbEntryId = pub.id;
-        notesIn.dataset.rbEntryId = pub.id;
-      });
 
       card.appendChild(row2);
 
@@ -305,31 +291,6 @@
       } finally {
         if (btn) btn.disabled = false;
       }
-    }
-
-    const saveBtn = document.getElementById("rb-save-pub-btn");
-    if (saveBtn) {
-      saveBtn.addEventListener("click", async () => {
-        const rb = getResumeBank();
-        if (!rb) return;
-        if (typeof ctx.saveAllResumeBankSections === "function") {
-          await ctx.saveAllResumeBankSections("Saved Resume Bank.", saveBtn);
-          return;
-        }
-        await runWithSpinner(saveBtn, async () => {
-          try {
-            const res = await apiFetch("/api/resume-bank/publications", {
-              method: "PUT",
-              body: JSON.stringify({ publications: rb.publications || [] }),
-            });
-            applyLoadedResumeBank(res);
-            showRbResetFeedback("Saved publications.yaml.", res);
-            await afterResumeBankMutation();
-          } catch (err) {
-            showToast(`Save publications.yaml failed: ${err.message}`, "error");
-          }
-        }, "Saving...");
-      });
     }
 
     const previewBtn = document.getElementById("rb-preview-unsaved-pub-btn");

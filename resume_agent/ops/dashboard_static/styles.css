@@ -2071,3 +2071,64 @@ tbody tr.selected {
   color: var(--text-muted);
   user-select: none;
 }
+
+/* Form Responses (Vault) Subtabs & Profile UX Overhaul */
+.vault-toolbar {
+  justify-content: space-between;
+}
+
+.vault-toolbar-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.vault-subtabs {
+  flex: 0 0 auto;
+}
+
+.vault-subpanel {
+  display: none;
+}
+
+.vault-subpanel.active {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.rb-save-all-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.rb-advanced-layout {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: var(--surface-alt);
+}
+
+.rb-advanced-layout summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text);
+  user-select: none;
+}
+
+.rb-advanced-layout[open] summary {
+  margin-bottom: 10px;
+}
+
+.rb-info-banner {
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--accent-border, var(--border-strong));
+  background: var(--accent-soft, var(--surface-alt));
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+  margin-bottom: 10px;
+}

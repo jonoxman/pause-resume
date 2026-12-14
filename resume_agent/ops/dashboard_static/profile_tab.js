@@ -2,6 +2,7 @@
   "use strict";
 
   const PAUSE_TOKEN = "PAUSE_FOR_HUMAN";
+  const PAUSE_LABEL = "Force Manual Fill";
   const DEFAULT_WORK_MODES = ["Remote", "Hybrid", "On-site"];
   const EEO_FIELDS = [
     { key: "gender", label: "Gender" },
@@ -130,7 +131,7 @@
 
   async function loadProfile() {
     const { el, apiFetch } = getShell();
-    const panel = el("rb-panel-app-profile");
+    const panel = el("vault-panel-app-profile");
     if (!panel) return;
     state.loading = true;
     try {
@@ -159,6 +160,10 @@
     state.saving = true;
     renderSaveButton();
     try {
+      const latest = await apiFetch("/api/profile").catch(() => null);
+      if (latest && latest.profile && Array.isArray(latest.profile.never_auto_fill)) {
+        state.profile.never_auto_fill = latest.profile.never_auto_fill.slice();
+      }
       const data = await apiFetch("/api/profile", {
         method: "PUT",
         body: JSON.stringify(state.profile),
@@ -249,7 +254,7 @@
 
   function render() {
     const { el } = getShell();
-    const panel = el("rb-panel-app-profile");
+    const panel = el("vault-panel-app-profile");
     if (!panel) return;
 
     const p = state.profile.personal;
@@ -260,7 +265,11 @@
       ? state.inherited.education
       : [];
     const wa = state.profile.work_authorization;
-    const isAuthPause = wa.authorized_countries === PAUSE_TOKEN;
+    const isAuthPause =
+      wa.authorized_countries === PAUSE_TOKEN ||
+      (Array.isArray(wa.authorized_countries) &&
+        wa.authorized_countries.length === 1 &&
+        wa.authorized_countries[0] === PAUSE_TOKEN);
     const authCountries = Array.isArray(wa.authorized_countries)
       ? wa.authorized_countries
       : [];
@@ -276,9 +285,6 @@
       : [];
     const customWorkModes = workModes.filter((m) => !DEFAULT_WORK_MODES.includes(m));
     const stdAnswers = Object.entries(state.profile.standard_answers || {});
-    const neverTopics = Array.isArray(state.profile.never_auto_fill)
-      ? state.profile.never_auto_fill
-      : [];
 
     panel.innerHTML = `
       <div class="card-header rb-sticky-header">
@@ -330,15 +336,15 @@
             <div class="filter-group">
               <label for="ap-personal-country">Country</label>
               <div class="ap-inline-row">
-                <input type="text" id="ap-personal-country" value="${escHtml(p.country)}" placeholder="e.g. Canada, United States, or PAUSE_FOR_HUMAN">
-                <button type="button" class="btn btn-secondary btn-sm ap-pause-field-btn" data-target="ap-personal-country">${PAUSE_TOKEN}</button>
+                <input type="text" id="ap-personal-country" value="${escHtml(p.country)}" placeholder="e.g. Canada, United States, or Force Manual Fill">
+                <button type="button" class="btn btn-secondary btn-sm ap-pause-field-btn" data-target="ap-personal-country">${PAUSE_LABEL}</button>
               </div>
             </div>
             <div class="filter-group">
               <label for="ap-personal-postal_code">Postal / ZIP Code</label>
               <div class="ap-inline-row">
-                <input type="text" id="ap-personal-postal_code" value="${escHtml(p.postal_code)}" placeholder="e.g. M5V 2T6 or PAUSE_FOR_HUMAN">
-                <button type="button" class="btn btn-secondary btn-sm ap-pause-field-btn" data-target="ap-personal-postal_code">${PAUSE_TOKEN}</button>
+                <input type="text" id="ap-personal-postal_code" value="${escHtml(p.postal_code)}" placeholder="e.g. M5V 2T6 or Force Manual Fill">
+                <button type="button" class="btn btn-secondary btn-sm ap-pause-field-btn" data-target="ap-personal-postal_code">${PAUSE_LABEL}</button>
               </div>
             </div>
           </div>
@@ -350,19 +356,19 @@
             <div class="section-row">
               <strong>Authorized Countries</strong>
               <button type="button" id="ap-auth-pause-toggle" class="btn btn-secondary btn-sm">
-                ${isAuthPause ? "Use Country List" : `Set ${PAUSE_TOKEN}`}
+                ${isAuthPause ? "Use Country List" : `Set ${PAUSE_LABEL}`}
               </button>
             </div>
             ${
               isAuthPause
-                ? `<div class="ap-pause-pill">${PAUSE_TOKEN}</div>`
+                ? `<div class="ap-pause-pill">${PAUSE_LABEL}</div>`
                 : `
                   <div class="ap-chip-list">
                     ${authCountries
                       .map(
                         (c, idx) => `
                         <span class="ap-chip">
-                          ${escHtml(c)}
+                          ${escHtml(c === PAUSE_TOKEN ? PAUSE_LABEL : c)}
                           <button type="button" class="ap-remove-auth-country" data-idx="${idx}" aria-label="Remove">&times;</button>
                         </span>`
                       )
@@ -390,9 +396,9 @@
                     <div class="ap-kv-row" data-idx="${idx}">
                       <input type="text" class="ap-sponsor-country" value="${escHtml(country)}" placeholder="Country">
                       <select class="ap-sponsor-val">
-                        <option value="false" ${strVal === "false" ? "selected" : ""}>false</option>
-                        <option value="true" ${strVal === "true" ? "selected" : ""}>true</option>
-                        <option value="${PAUSE_TOKEN}" ${strVal === PAUSE_TOKEN ? "selected" : ""}>${PAUSE_TOKEN}</option>
+                        <option value="false" ${strVal === "false" ? "selected" : ""}>No</option>
+                        <option value="true" ${strVal === "true" ? "selected" : ""}>Yes</option>
+                        <option value="${PAUSE_TOKEN}" ${strVal === PAUSE_TOKEN ? "selected" : ""}>${PAUSE_LABEL}</option>
                       </select>
                       <button type="button" class="btn btn-secondary btn-sm ap-remove-sponsor-btn">Remove</button>
                     </div>
@@ -406,9 +412,9 @@
             <div class="filter-group">
               <label for="ap-willing-to-relocate">Willing to Relocate</label>
               <select id="ap-willing-to-relocate">
-                <option value="true" ${relocateVal === "true" ? "selected" : ""}>true</option>
-                <option value="false" ${relocateVal === "false" ? "selected" : ""}>false</option>
-                <option value="${PAUSE_TOKEN}" ${relocateVal === PAUSE_TOKEN ? "selected" : ""}>${PAUSE_TOKEN}</option>
+                <option value="true" ${relocateVal === "true" ? "selected" : ""}>Yes</option>
+                <option value="false" ${relocateVal === "false" ? "selected" : ""}>No</option>
+                <option value="${PAUSE_TOKEN}" ${relocateVal === PAUSE_TOKEN ? "selected" : ""}>${PAUSE_LABEL}</option>
               </select>
             </div>
 
@@ -454,7 +460,7 @@
                   <div class="ap-inline-row">
                     <select id="ap-eeo-select-${escHtml(key)}" class="ap-eeo-select" data-key="${escHtml(key)}">
                       <option value="Decline to answer" ${cur === "Decline to answer" ? "selected" : ""}>Decline to answer</option>
-                      <option value="${PAUSE_TOKEN}" ${cur === PAUSE_TOKEN ? "selected" : ""}>${PAUSE_TOKEN}</option>
+                      <option value="${PAUSE_TOKEN}" ${cur === PAUSE_TOKEN ? "selected" : ""}>${PAUSE_LABEL}</option>
                       <option value="__custom__" ${!isPreset ? "selected" : ""}>Custom...</option>
                     </select>
                     <input
@@ -484,35 +490,12 @@
                   <div class="ap-kv-row" data-idx="${idx}">
                     <input type="text" class="ap-answer-key" value="${escHtml(k)}" placeholder="Question / Key">
                     <input type="text" class="ap-answer-val" value="${escHtml(v)}" placeholder="Answer">
-                    <button type="button" class="btn btn-secondary btn-sm ap-answer-pause-btn">${PAUSE_TOKEN}</button>
+                    <button type="button" class="btn btn-secondary btn-sm ap-answer-pause-btn">${PAUSE_LABEL}</button>
                     <button type="button" class="btn btn-secondary btn-sm ap-remove-answer-btn">Remove</button>
                   </div>
                 `
                 )
                 .join("")}
-            </div>
-          </div>
-        </div>
-
-        <div class="rb-subsection">
-          <div class="section-row">
-            <h3>Never Auto-Fill Topics</h3>
-          </div>
-          <div class="rb-entry-card">
-            <div class="ap-chip-list">
-              ${neverTopics
-                .map(
-                  (t, idx) => `
-                  <span class="ap-chip">
-                    ${escHtml(t)}
-                    <button type="button" class="ap-remove-topic-btn" data-idx="${idx}" aria-label="Remove">&times;</button>
-                  </span>`
-                )
-                .join("")}
-            </div>
-            <div class="ap-inline-row">
-              <input type="text" id="ap-new-topic" placeholder="e.g. salary_expectation">
-              <button type="button" id="ap-add-topic-btn" class="btn btn-secondary btn-sm">+ Add Topic</button>
             </div>
           </div>
         </div>
@@ -540,8 +523,12 @@
       authToggle.addEventListener("click", () => {
         syncFromDom();
         const wa = state.profile.work_authorization;
-        wa.authorized_countries =
-          wa.authorized_countries === PAUSE_TOKEN ? [] : PAUSE_TOKEN;
+        const wasPause =
+          wa.authorized_countries === PAUSE_TOKEN ||
+          (Array.isArray(wa.authorized_countries) &&
+            wa.authorized_countries.length === 1 &&
+            wa.authorized_countries[0] === PAUSE_TOKEN);
+        wa.authorized_countries = wasPause ? [] : PAUSE_TOKEN;
         render();
       });
     }
@@ -695,51 +682,28 @@
         });
       });
     }
-
-    const addTopicBtn = el("ap-add-topic-btn");
-    if (addTopicBtn) {
-      addTopicBtn.addEventListener("click", () => {
-        syncFromDom();
-        const inp = el("ap-new-topic");
-        const t = inp ? inp.value.trim() : "";
-        if (!t) return;
-        if (!state.profile.never_auto_fill.includes(t)) {
-          state.profile.never_auto_fill.push(t);
-        }
-        render();
-      });
-    }
-
-    panel.querySelectorAll(".ap-remove-topic-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        syncFromDom();
-        const idx = Number(btn.dataset.idx);
-        state.profile.never_auto_fill.splice(idx, 1);
-        render();
-      });
-    });
   }
 
   function init() {
     const { el } = getShell();
-    if (el("rb-panel-app-profile")) {
+    if (el("vault-panel-app-profile")) {
       loadProfile();
     }
   }
 
   document.addEventListener("DOMContentLoaded", init);
-  window.addEventListener("pause-resume:rb-subtab", (e) => {
+  window.addEventListener("pause-resume:vault-subtab", (e) => {
     if (e?.detail?.subtab === "app-profile") loadProfile();
   });
   window.addEventListener("pause-resume:tab", (e) => {
     const { el } = getShell();
-    const panel = el("rb-panel-app-profile");
-    if (e?.detail?.tab === "resume-bank" && panel?.classList.contains("active")) {
+    const panel = el("vault-panel-app-profile");
+    if (e?.detail?.tab === "vault" && panel?.classList.contains("active")) {
       loadProfile();
     }
   });
   window.addEventListener("pause-resume:refresh", () => {
     const { el } = getShell();
-    if (el("rb-panel-app-profile")) loadProfile();
+    if (el("vault-panel-app-profile")) loadProfile();
   });
 })();
