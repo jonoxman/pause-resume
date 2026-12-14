@@ -35,7 +35,7 @@ def _create_curl_session() -> Any:
 
 def _create_std_session() -> std_requests.Session:
     session = std_requests.Session()
-    session.headers.setdefault("User-Agent", DEFAULT_USER_AGENT)
+    session.headers["User-Agent"] = DEFAULT_USER_AGENT
     return session
 
 
