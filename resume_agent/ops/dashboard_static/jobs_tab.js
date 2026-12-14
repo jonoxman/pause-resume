@@ -2,7 +2,20 @@
   "use strict";
 
   const C = window.PauseResumeCommon;
-  const { el, apiFetch, showToast, safeHttpUrl, withButtonSpinner, emit } = C;
+  const { el, apiFetch, showToast, safeHttpUrl, withButtonSpinner, emit, formatStatusLabel, STATUS_LABELS } = C;
+
+  const LIFECYCLE_STATUS_ORDER = [
+    "TAILORED",
+    "READY_FOR_REVIEW",
+    "SUBMITTED",
+    "SCREENING",
+    "INTERVIEWING",
+    "OFFER",
+    "REJECTED",
+    "GHOSTED",
+    "CLOSED_OR_SKIPPED",
+    "FAILED",
+  ];
 
   const jobsState = {
     selectedJobId: null,
@@ -264,7 +277,7 @@
 
     const tdFit = document.createElement("td");
     tdFit.className = "mono";
-    tdFit.textContent = job.fit_score != null ? String(job.fit_score) : "-";
+    tdFit.textContent = job.fit_score != null ? String(Math.round(Number(job.fit_score))) : "-";
     tr.appendChild(tdFit);
 
     const tdAts = document.createElement("td");
@@ -289,7 +302,8 @@
     const tdStatus = document.createElement("td");
     const sBadge = document.createElement("span");
     sBadge.className = statusBadgeClass(job.status);
-    sBadge.textContent = job.status || "";
+    sBadge.textContent = formatStatusLabel(job.status);
+    if (job.status) sBadge.title = job.status;
     tdStatus.appendChild(sBadge);
     tr.appendChild(tdStatus);
 
@@ -391,7 +405,8 @@
     el("detail-id").textContent = `#${job.id}`;
     const sBadge = el("detail-status-badge");
     sBadge.className = statusBadgeClass(job.status);
-    sBadge.textContent = job.status || "";
+    sBadge.textContent = formatStatusLabel(job.status);
+    if (job.status) sBadge.title = job.status;
 
     el("detail-ats-badge").textContent = job.ats_type || "unknown";
     if (job.requires_login) {
@@ -403,7 +418,7 @@
     el("detail-title").textContent = `${job.company || "Unknown Company"} — ${job.role || "Unknown Role"}`;
     const subParts = [job.location, job.workplace_type, job.job_id ? `Job ID: ${job.job_id}` : null].filter(Boolean);
     el("detail-subtitle").textContent = subParts.join(" | ");
-    el("detail-fit-pill").textContent = job.fit_score != null ? `${job.fit_score}/10` : "-";
+    el("detail-fit-pill").textContent = job.fit_score != null ? `${Math.round(Number(job.fit_score))}/10` : "-";
 
     const linksWrap = el("detail-links");
     linksWrap.innerHTML = "";
@@ -460,11 +475,32 @@
     el("launch-command-box").textContent = "";
 
     const lcStatus = el("lifecycle-status");
-    const hasOpt = Array.from(lcStatus.options).some((o) => o.value === job.status);
-    lcStatus.value = hasOpt ? job.status : "TAILORED";
-    el("lifecycle-follow-up").value = job.follow_up_at ? String(job.follow_up_at).trim().slice(0, 10) : "";
-    el("lifecycle-stage").value = job.interview_stage || "";
-    el("lifecycle-notes").value = job.outcome_notes || "";
+    if (lcStatus) {
+      Array.from(lcStatus.querySelectorAll("option[data-current-status='1']")).forEach((o) => o.remove());
+      const hasOpt = Array.from(lcStatus.options).some((o) => o.value === job.status);
+      if (!hasOpt && job.status) {
+        const curOpt = document.createElement("option");
+        curOpt.value = job.status;
+        curOpt.textContent = `${formatStatusLabel(job.status)} (Current)`;
+        curOpt.disabled = true;
+        curOpt.dataset.currentStatus = "1";
+        lcStatus.insertBefore(curOpt, lcStatus.firstChild);
+      }
+      lcStatus.value = job.status || "TAILORED";
+    }
+    const lcStage = el("lifecycle-stage");
+    if (lcStage) {
+      lcStage.value = job.interview_stage || "";
+    }
+    const followUpEl = el("job-follow-up-date");
+    if (followUpEl) {
+      const rawFollowUp = job.follow_up_date || job.follow_up_at || "";
+      followUpEl.value = rawFollowUp ? String(rawFollowUp).trim().slice(0, 10) : "";
+    }
+    const notesEl = el("job-user-notes");
+    if (notesEl) {
+      notesEl.value = job.user_notes || job.outcome_notes || "";
+    }
     updateDetailOverrideBadge(job.company);
 
     updatePdfPreview(job);
@@ -528,8 +564,8 @@
     for (const ev of events) {
       const li = document.createElement("li");
       const transition = ev.old_status
-        ? `${ev.old_status} -> ${ev.new_status}`
-        : `${ev.new_status}`;
+        ? `${formatStatusLabel(ev.old_status)} -> ${formatStatusLabel(ev.new_status)}`
+        : `${formatStatusLabel(ev.new_status)}`;
       const strong = document.createElement("strong");
       strong.textContent = transition;
       li.appendChild(strong);
@@ -600,8 +636,122 @@
     }
   }
 
+  function applyStatusFilterLabels() {
+    const filterStatus = el("filter-status");
+    if (!filterStatus) return;
+    Array.from(filterStatus.options).forEach((opt) => {
+      if (opt.value) {
+        opt.textContent = formatStatusLabel(opt.value);
+      }
+    });
+  }
+
+  function reshapeJobDetailSections() {
+    const refilterBtn = el("refilter-jobs-btn");
+    if (refilterBtn) {
+      refilterBtn.textContent = "Keyword Filter";
+    }
+
+    const detLabel = document.querySelector("#detail-det-fit-section .fit-sub-label");
+    if (detLabel) detLabel.textContent = "Keyword Filter & Resume Match";
+    const recalcDetBtn = el("recalc-det-fit-btn");
+    if (recalcDetBtn) recalcDetBtn.textContent = "Recalculate Resume Match";
+
+    const llmLabel = document.querySelector("#detail-llm-fit-section .fit-sub-label");
+    if (llmLabel) llmLabel.textContent = "AI Filter";
+    const recalcLlmBtn = el("recalc-llm-fit-btn");
+    if (recalcLlmBtn) recalcLlmBtn.textContent = "Recalculate AI Filter";
+
+    const launchBtn = el("launch-apply-btn");
+    const reviewSection = launchBtn ? launchBtn.closest(".detail-section") : null;
+    const lcSection = el("lifecycle-section");
+    const lcStatus = el("lifecycle-status");
+    const lcStage = el("lifecycle-stage");
+    const overrideBadge = el("detail-company-override-badge");
+    const preferBtn = el("prefer-company-btn");
+    const blockBtn = el("block-company-btn");
+
+    if (lcStatus) {
+      lcStatus.innerHTML = "";
+      for (const statusCode of LIFECYCLE_STATUS_ORDER) {
+        const opt = document.createElement("option");
+        opt.value = statusCode;
+        opt.textContent = formatStatusLabel(statusCode);
+        lcStatus.appendChild(opt);
+      }
+    }
+
+    if (reviewSection) {
+      reviewSection.id = "detail-status-actions-section";
+      const heading = reviewSection.querySelector("h3");
+      if (heading) {
+        heading.textContent = "Status & Actions";
+        if (overrideBadge) {
+          const headerRow = document.createElement("div");
+          headerRow.className = "section-row";
+          heading.parentNode.insertBefore(headerRow, heading);
+          headerRow.appendChild(heading);
+          headerRow.appendChild(overrideBadge);
+        }
+      }
+
+      const noteRow = el("status-note-input")?.closest(".note-row") || el("status-note-input");
+      if (noteRow) noteRow.remove();
+      reviewSection.querySelectorAll("[data-status-action]").forEach((btn) => btn.remove());
+
+      const actionButtons = reviewSection.querySelector(".action-buttons");
+      if (lcStatus) {
+        const grid = document.createElement("div");
+        grid.className = "lifecycle-grid";
+
+        const statusGroup = document.createElement("div");
+        statusGroup.className = "filter-group";
+        const statusLabel = document.createElement("label");
+        statusLabel.setAttribute("for", "lifecycle-status");
+        statusLabel.textContent = "Status";
+        statusGroup.appendChild(statusLabel);
+        statusGroup.appendChild(lcStatus);
+        grid.appendChild(statusGroup);
+
+        if (lcStage) {
+          const stageGroup = document.createElement("div");
+          stageGroup.className = "filter-group";
+          const stageLabel = document.createElement("label");
+          stageLabel.setAttribute("for", "lifecycle-stage");
+          stageLabel.textContent = "Interview Stage";
+          stageGroup.appendChild(stageLabel);
+          stageGroup.appendChild(lcStage);
+          grid.appendChild(stageGroup);
+        }
+
+        if (actionButtons) {
+          reviewSection.insertBefore(grid, actionButtons);
+        } else {
+          reviewSection.appendChild(grid);
+        }
+      }
+
+      if (actionButtons) {
+        if (preferBtn) actionButtons.appendChild(preferBtn);
+        if (blockBtn) actionButtons.appendChild(blockBtn);
+      }
+    }
+
+    if (lcSection) {
+      lcSection.remove();
+    }
+
+    const detailContent = el("detail-content");
+    const notesSection = el("detail-notes-section");
+    if (detailContent && notesSection) {
+      detailContent.appendChild(notesSection);
+    }
+  }
+
   function bindJobsEvents() {
     const shell = getShell();
+    applyStatusFilterLabels();
+    reshapeJobDetailSections();
 
     document.querySelectorAll(".kpi-card[data-filter-status]").forEach((card) => {
       card.addEventListener("click", () => {
@@ -689,13 +839,13 @@
             const res = await apiFetch("/api/jobs/refilter", { method: "POST" });
             const passed = res?.passed ?? 0;
             const rejected = res?.rejected ?? 0;
-            showToast(`Refilter complete: ${passed} passed, ${rejected} rejected.`, "success");
+            showToast(`Keyword Filter complete: ${passed} passed, ${rejected} rejected.`, "success");
             await Promise.all([shell.loadSummary(), loadJobs()]);
             emit("pr:refilter-done");
           } catch (err) {
-            showToast(`Refilter failed: ${err.message}`, "error");
+            showToast(`Keyword Filter failed: ${err.message}`, "error");
           }
-        }, "Refiltering...");
+        }, "Filtering...");
       });
     }
 
@@ -715,7 +865,7 @@
         let confirmSubmitted = false;
         if (job.applied_at || submittedStatuses.has(job.status)) {
           const ok = window.confirm(
-            "This job is already marked as submitted (" + job.status + "). Regenerate anyway and reset status to TAILORED?"
+            "This job is already marked as " + formatStatusLabel(job.status) + ". Regenerate anyway and reset status to " + formatStatusLabel("TAILORED") + "?"
           );
           if (!ok) return;
           confirmSubmitted = true;
@@ -731,7 +881,7 @@
             } catch (err) {
               if (err && err.status === 409 && !confirmSubmitted) {
                 const ok = window.confirm(
-                  "This job is already marked as submitted (" + job.status + "). Regenerate anyway and reset status to TAILORED?"
+                  "This job is already marked as " + formatStatusLabel(job.status) + ". Regenerate anyway and reset status to " + formatStatusLabel("TAILORED") + "?"
                 );
                 if (!ok) return;
                 await apiFetch(`/api/jobs/${job.id}/tailor`, {
@@ -754,35 +904,51 @@
       });
     }
 
-    document.querySelectorAll("[data-status-action]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        if (!jobsState.selectedJobId) return;
-        const nextStatus = btn.dataset.statusAction;
-        const note = el("status-note-input").value.trim() || null;
-        await withButtonSpinner(btn, async () => {
-          try {
-            const updated = await apiFetch(`/api/jobs/${jobsState.selectedJobId}/status`, {
-              method: "POST",
-              body: JSON.stringify({ status: nextStatus, note }),
-            });
-            el("status-note-input").value = "";
-            if (window.PauseResume && typeof window.PauseResume.renderJobDetail === "function") {
-              window.PauseResume.renderJobDetail(updated);
-            } else {
-              populateJobDetail(updated);
-            }
-            showToast(`Job #${jobsState.selectedJobId} marked ${nextStatus}.`, "success");
-            await Promise.all([
-              shell.loadSummary(),
-              loadJobs(),
-              window.PauseResumeAnalytics?.loadAnalytics ? window.PauseResumeAnalytics.loadAnalytics() : Promise.resolve(),
-            ]);
-          } catch (err) {
-            showToast(`Status update failed: ${err.message}`, "error");
-          }
+    const lcStatusEl = el("lifecycle-status");
+    const lcStageEl = el("lifecycle-stage");
+
+    async function saveUnifiedStatusOrStage(changedStatus) {
+      if (!jobsState.selectedJobId || !lcStatusEl) return;
+      const nextStatus = lcStatusEl.value;
+      const stageVal = lcStageEl ? lcStageEl.value : "";
+      const payload = { interview_stage: stageVal };
+      if (LIFECYCLE_STATUS_ORDER.includes(nextStatus)) {
+        payload.status = nextStatus;
+      }
+      try {
+        const updated = await apiFetch(`/api/jobs/${jobsState.selectedJobId}/lifecycle`, {
+          method: "POST",
+          body: JSON.stringify(payload),
         });
+        if (window.PauseResume && typeof window.PauseResume.renderJobDetail === "function") {
+          window.PauseResume.renderJobDetail(updated);
+        } else {
+          populateJobDetail(updated);
+        }
+        const msg = changedStatus
+          ? `Job #${jobsState.selectedJobId} marked ${formatStatusLabel(nextStatus)}.`
+          : `Saved interview stage for job #${jobsState.selectedJobId}.`;
+        showToast(msg, "success");
+        await Promise.all([
+          shell.loadSummary(),
+          loadJobs(),
+          window.PauseResumeAnalytics?.loadAnalytics ? window.PauseResumeAnalytics.loadAnalytics() : Promise.resolve(),
+        ]);
+      } catch (err) {
+        showToast(`Status update failed: ${err.message}`, "error");
+      }
+    }
+
+    if (lcStatusEl) {
+      lcStatusEl.addEventListener("change", () => {
+        saveUnifiedStatusOrStage(true);
       });
-    });
+    }
+    if (lcStageEl) {
+      lcStageEl.addEventListener("change", () => {
+        saveUnifiedStatusOrStage(false);
+      });
+    }
 
     el("launch-apply-btn").addEventListener("click", async () => {
       if (!jobsState.selectedJobId) return;
@@ -801,37 +967,6 @@
           showToast(`Launch failed: ${err.message}`, "error");
         }
       }, "Launching...");
-    });
-
-    el("save-lifecycle-btn").addEventListener("click", async () => {
-      if (!jobsState.selectedJobId) return;
-      const btn = el("save-lifecycle-btn");
-      await withButtonSpinner(btn, async () => {
-        try {
-          const updated = await apiFetch(`/api/jobs/${jobsState.selectedJobId}/lifecycle`, {
-            method: "POST",
-            body: JSON.stringify({
-              status: el("lifecycle-status").value,
-              follow_up_at: el("lifecycle-follow-up").value,
-              interview_stage: el("lifecycle-stage").value,
-              outcome_notes: el("lifecycle-notes").value,
-            }),
-          });
-          if (window.PauseResume && typeof window.PauseResume.renderJobDetail === "function") {
-            window.PauseResume.renderJobDetail(updated);
-          } else {
-            populateJobDetail(updated);
-          }
-          showToast(`Saved outcome for job #${jobsState.selectedJobId}.`, "success");
-          await Promise.all([
-            shell.loadSummary(),
-            loadJobs(),
-            window.PauseResumeAnalytics?.loadAnalytics ? window.PauseResumeAnalytics.loadAnalytics() : Promise.resolve(),
-          ]);
-        } catch (err) {
-          showToast(`Failed to save outcome: ${err.message}`, "error");
-        }
-      }, "Saving...");
     });
 
     async function setCompanyOverrideFromDetail(targetRule) {

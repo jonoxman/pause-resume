@@ -10,6 +10,7 @@
     setButtonLoading: setBtnLoading,
     withButtonSpinner: withBtnSpinner,
     apiFetch,
+    formatStatusLabel,
   } = C;
 
   function pr() {
@@ -20,17 +21,21 @@
     if (score === null || score === undefined || score === "") return "-";
     const num = Number(score);
     if (!Number.isFinite(num)) return "-";
-    if (num >= 0 && num <= 1) {
-      return `${Math.round(num * 100)}% (${num.toFixed(2)})`;
+    if (num === 0) return "0/10";
+    if (num > 0 && num < 1) {
+      return `${Math.round(num * 10)}/10`;
     }
-    return `${Math.round(num)}%`;
+    if (num > 10) {
+      return `${Math.min(10, Math.round(num / 10))}/10`;
+    }
+    return `${Math.round(num)}/10`;
   }
 
   function formatAiFitScore(score) {
     if (score === null || score === undefined || score === "") return "-";
     const num = Number(score);
     if (!Number.isFinite(num)) return "-";
-    return `${num}/10`;
+    return `${Math.round(num)}/10`;
   }
 
   function renderSplitFitAndNotes(job) {
@@ -44,7 +49,7 @@
     const detReasonEl = el("detail-det-fit-reason");
     if (detReasonEl) {
       const detReason = (job.deterministic_fit_reason || "").trim();
-      detReasonEl.textContent = detReason || "(No deterministic fit reason recorded)";
+      detReasonEl.textContent = detReason || "(No keyword filter / resume match reason recorded)";
       detReasonEl.classList.toggle("muted", !detReason);
     }
 
@@ -56,18 +61,19 @@
     const llmReasonEl = el("detail-fit-reason");
     if (llmReasonEl) {
       const llmReason = (job.fit_reason || "").trim();
-      llmReasonEl.textContent = llmReason || "(No AI fit assessment recorded)";
+      llmReasonEl.textContent = llmReason || "(No AI filter assessment recorded)";
       llmReasonEl.classList.toggle("muted", !llmReason);
     }
 
     const notesEl = el("job-user-notes");
     if (notesEl) {
-      notesEl.value = job.user_notes || "";
+      notesEl.value = job.user_notes || job.outcome_notes || "";
     }
 
     const followUpEl = el("job-follow-up-date");
     if (followUpEl) {
-      followUpEl.value = job.follow_up_date ? String(job.follow_up_date).trim().slice(0, 10) : "";
+      const rawFollowUp = job.follow_up_date || job.follow_up_at || "";
+      followUpEl.value = rawFollowUp ? String(rawFollowUp).trim().slice(0, 10) : "";
     }
   }
 
@@ -130,9 +136,9 @@
             });
           }
           await pr().loadJobs?.();
-          showToast(`Deterministic fit recalculated for job #${job.id}.`, "success");
+          showToast(`Resume match recalculated for job #${job.id}.`, "success");
         } catch (err) {
-          showToast(`Deterministic fit failed: ${err.message}`, "error");
+          showToast(`Resume match failed: ${err.message}`, "error");
         }
       }, "Recalculating...");
     });
@@ -150,11 +156,12 @@
             method: "POST",
           });
           const scoreVal = res?.fit_score ?? res?.job?.fit_score;
-          const scoreSuffix = scoreVal != null ? ` (${scoreVal}/10)` : "";
+          const scoreSuffix = scoreVal != null ? ` (${Math.round(Number(scoreVal))}/10)` : "";
           const nextStatus = res?.job?.status || "PREFILTER_PASSED";
+          const friendlyStatus = typeof formatStatusLabel === "function" ? formatStatusLabel(nextStatus) : nextStatus;
           const msg = res?.status_upgraded
-            ? `AI fit recalculated${scoreSuffix}. Status upgraded to ${nextStatus}.`
-            : `AI fit recalculated${scoreSuffix}.`;
+            ? `AI filter recalculated${scoreSuffix}. Status upgraded to ${friendlyStatus}.`
+            : `AI filter recalculated${scoreSuffix}.`;
 
           if (res && res.job) {
             pr().renderJobDetail?.(res.job);
@@ -183,25 +190,44 @@
       if (!job) return;
       const userNotes = el("job-user-notes") ? el("job-user-notes").value : "";
       const followUpDate = el("job-follow-up-date") ? el("job-follow-up-date").value.trim() : "";
+      const stageEl = el("lifecycle-stage");
+      const interviewStage = stageEl ? stageEl.value : (job.interview_stage || "");
 
       await withBtnSpinner(btn, async () => {
         try {
-          const res = await apiFetch(`/api/jobs/${job.id}/notes`, {
-            method: "PATCH",
-            body: JSON.stringify({
-              user_notes: userNotes,
-              follow_up_date: followUpDate,
+          const [notesRes, lifecycleRes] = await Promise.all([
+            apiFetch(`/api/jobs/${job.id}/notes`, {
+              method: "PATCH",
+              body: JSON.stringify({
+                user_notes: userNotes,
+                follow_up_date: followUpDate,
+              }),
             }),
-          });
-          if (res && res.job) {
-            pr().renderJobDetail?.(res.job);
-          } else {
-            pr().renderJobDetail?.({
-              ...job,
-              user_notes: userNotes,
-              follow_up_date: followUpDate,
-            });
-          }
+            apiFetch(`/api/jobs/${job.id}/lifecycle`, {
+              method: "POST",
+              body: JSON.stringify({
+                follow_up_at: followUpDate,
+                outcome_notes: userNotes,
+                interview_stage: interviewStage,
+              }),
+            }),
+          ]);
+          const mergedJob = (notesRes && notesRes.job)
+            ? {
+                ...notesRes.job,
+                follow_up_at: lifecycleRes?.follow_up_at ?? followUpDate,
+                outcome_notes: lifecycleRes?.outcome_notes ?? userNotes,
+                interview_stage: lifecycleRes?.interview_stage ?? interviewStage,
+              }
+            : (lifecycleRes || {
+                ...job,
+                user_notes: userNotes,
+                follow_up_date: followUpDate,
+                follow_up_at: followUpDate,
+                outcome_notes: userNotes,
+                interview_stage: interviewStage,
+              });
+          pr().renderJobDetail?.(mergedJob);
           await pr().loadJobs?.();
           showToast(`Saved notes for job #${job.id}.`, "success");
         } catch (err) {

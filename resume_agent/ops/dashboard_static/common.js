@@ -233,11 +233,41 @@
     };
   }
 
+  const STATUS_LABELS = {
+    DISCOVERED: "New",
+    PREFILTER_PASSED: "Passed Rules",
+    AI_FILTER_PASSED: "AI Approved",
+    TAILORED: "Resume Ready",
+    READY_FOR_REVIEW: "Ready to Review",
+    SUBMITTED: "Applied",
+    SCREENING: "Screening",
+    INTERVIEWING: "Interviewing",
+    OFFER: "Offer",
+    REJECTED_RULES: "Filtered Out",
+    REJECTED_LLM: "Low AI Fit",
+    REJECTED: "Rejected",
+    GHOSTED: "No Response",
+    CLOSED_OR_SKIPPED: "Skipped",
+    FAILED: "Failed",
+  };
+
+  function formatStatusLabel(status) {
+    if (status === null || status === undefined) return "";
+    const raw = String(status).trim();
+    if (!raw) return "";
+    const key = raw.toUpperCase();
+    return Object.prototype.hasOwnProperty.call(STATUS_LABELS, key)
+      ? STATUS_LABELS[key]
+      : raw;
+  }
+
   const shared = {
     el,
     escapeHtml,
     safeHttpUrl,
     formatApiDetail,
+    STATUS_LABELS,
+    formatStatusLabel,
     renderNoticeBar,
     dismissToast,
     showToast,
