@@ -186,7 +186,7 @@ def test_action_notice_bar_single_message_persistence_and_dismiss_e2e(tmp_path: 
             ):
                 assert page.locator(removed_sel).count() == 0, f"Unexpected {removed_sel} on tab {tab}"
 
-        # 3. Spy on main-world window.setTimeout and test showToast kinds, replacement, persistence, and dismiss
+        # 3. Spy on main-world window.setTimeout and test showToast FIFO queue, (+N) counter, persistence, and dismiss
         page.evaluate(
             """() => {
                 const s = document.createElement('script');
@@ -215,26 +215,33 @@ def test_action_notice_bar_single_message_persistence_and_dismiss_e2e(tmp_path: 
                 [msg, kind],
             )
 
-        for msg, kind, expected_cls in (
+        queued_notices = [
             ("First info notice", "info", "info"),
             ("Second warn notice", "warn", "warn"),
             ("Third success notice", "success", "success"),
             ("Fourth error notice", "error", "error"),
             ("Fallback kind notice", "unknown-kind", "info"),
-        ):
+        ]
+        for idx, (msg, kind, _expected_cls) in enumerate(queued_notices):
             call_show_toast(msg, kind)
             bar_cls = page.locator("#action-notice-bar").get_attribute("class") or ""
-            assert f"action-notice-bar {expected_cls}" == bar_cls
+            # Head of FIFO queue remains displayed while subsequent notices accumulate
+            assert bar_cls == "action-notice-bar info"
             assert "is-empty" not in bar_cls
-            assert page.locator("#action-notice-message").inner_text() == msg
+            assert page.locator("#action-notice-message").inner_text() == "First info notice"
             assert page.locator("#action-notice-dismiss").is_visible()
-            # Strictly one message span inside #action-notice-bar
             assert page.locator("#action-notice-bar .notify-text").count() == 1
+            count_loc = page.locator("#action-notice-count")
+            if idx == 0:
+                assert not count_loc.is_visible()
+                assert count_loc.inner_text() == ""
+            else:
+                assert count_loc.is_visible()
+                assert count_loc.inner_text() == f"(+{idx})"
 
-        # Verify no long auto-hide timer was scheduled and message persists
+        # Verify no long auto-hide timer was scheduled and head message + counter persist
         assert page.evaluate(
             """() => {
-                const el = document.createElement('div');
                 const s = document.createElement('script');
                 s.textContent = 'document.body.dataset.__toastTimers = String(window.__toastTimers);';
                 document.head.appendChild(s);
@@ -243,20 +250,39 @@ def test_action_notice_bar_single_message_persistence_and_dismiss_e2e(tmp_path: 
             }"""
         ) == 0
         page.wait_for_timeout(450)
-        assert page.locator("#action-notice-message").inner_text() == "Fallback kind notice"
+        assert page.locator("#action-notice-message").inner_text() == "First info notice"
+        assert page.locator("#action-notice-count").inner_text() == "(+4)"
 
-        # 4. Dismiss clears only when #action-notice-dismiss is clicked
-        page.click("#action-notice-dismiss")
+        # 4. Step-by-step dismiss drains the FIFO queue and updates (+N) down to empty
+        for idx, (expected_msg, _kind, expected_cls) in enumerate(queued_notices):
+            assert page.locator("#action-notice-message").inner_text() == expected_msg
+            assert (page.locator("#action-notice-bar").get_attribute("class") or "") == f"action-notice-bar {expected_cls}"
+            remaining_after_current = len(queued_notices) - 1 - idx
+            count_loc = page.locator("#action-notice-count")
+            if remaining_after_current > 0:
+                assert count_loc.is_visible()
+                assert count_loc.inner_text() == f"(+{remaining_after_current})"
+            else:
+                assert not count_loc.is_visible()
+                assert count_loc.inner_text() == ""
+            page.click("#action-notice-dismiss")
+
         assert page.locator("#action-notice-message").inner_text() == ""
         assert (page.locator("#action-notice-bar").get_attribute("class") or "") == "action-notice-bar is-empty"
         assert not page.locator("#action-notice-dismiss").is_visible()
+        assert not page.locator("#action-notice-count").is_visible()
 
-        # 5. Empty message resets to is-empty
-        call_show_toast("Temporary", "info")
-        assert page.locator("#action-notice-dismiss").is_visible()
+        # 5. Empty message does not clear an active queue and stays is-empty when queue is empty
         call_show_toast("", "info")
         assert (page.locator("#action-notice-bar").get_attribute("class") or "") == "action-notice-bar is-empty"
         assert not page.locator("#action-notice-dismiss").is_visible()
+        call_show_toast("Temporary", "info")
+        assert page.locator("#action-notice-dismiss").is_visible()
+        call_show_toast("", "info")
+        assert page.locator("#action-notice-message").inner_text() == "Temporary"
+        assert page.locator("#action-notice-dismiss").is_visible()
+        page.click("#action-notice-dismiss")
+        assert (page.locator("#action-notice-bar").get_attribute("class") or "") == "action-notice-bar is-empty"
 
         # 6. Real UI action on Application Profile routes through #action-notice-bar
         page.click('button.tab-btn[data-tab="resume-bank"]')
@@ -269,6 +295,131 @@ def test_action_notice_bar_single_message_persistence_and_dismiss_e2e(tmp_path: 
         )
         assert page.locator("#ap-status-banner").count() == 0
         assert "success" in (page.locator("#action-notice-bar").get_attribute("class") or "")
+
+    _with_browser_page(tmp_path, check)
+
+
+def test_action_notice_bar_queue_cap_placeholder_and_no_persistence_e2e(tmp_path: Path) -> None:
+    def check(page: Any) -> None:
+        # 1. Idle state shows faded placeholder text via ::before and hides dismiss/count
+        idle_info = page.evaluate(
+            """() => {
+                const bar = document.getElementById('action-notice-bar');
+                const msg = document.getElementById('action-notice-message');
+                const before = window.getComputedStyle(msg, '::before');
+                return {
+                    barClass: bar.className,
+                    placeholderAttr: msg.getAttribute('data-placeholder'),
+                    beforeContent: before.content,
+                    beforeOpacity: Number(before.opacity),
+                };
+            }"""
+        )
+        assert idle_info["barClass"] == "action-notice-bar is-empty"
+        assert idle_info["placeholderAttr"] == "Status messages and confirmations will appear here."
+        assert "Status messages and confirmations will appear here." in idle_info["beforeContent"]
+        assert idle_info["beforeOpacity"] < 1.0
+        assert not page.locator("#action-notice-dismiss").is_visible()
+        assert not page.locator("#action-notice-count").is_visible()
+
+        # 2. Add 12 messages: cap at 10 drops the 2 oldest, keeping #3..#12 and showing #3 (+9)
+        page.evaluate(
+            """() => {
+                const s = document.createElement('script');
+                s.textContent = `
+                    for (let i = 1; i <= 12; i += 1) {
+                        window.PauseResume.showToast('Notice #' + i, i % 2 === 0 ? 'warn' : 'info');
+                    }
+                    document.body.dataset.__noticeQueueSnapshot = JSON.stringify(window.PauseResume.getNoticeQueue());
+                `;
+                document.head.appendChild(s);
+                s.remove();
+            }"""
+        )
+
+        queue_snapshot = json.loads(page.evaluate("() => document.body.dataset.__noticeQueueSnapshot || '[]'"))
+        assert len(queue_snapshot) == 10
+        assert [item["message"] for item in queue_snapshot] == [f"Notice #{i}" for i in range(3, 13)]
+
+        active_info = page.evaluate(
+            """() => {
+                const msg = document.getElementById('action-notice-message');
+                const before = window.getComputedStyle(msg, '::before');
+                return {
+                    placeholderAttr: msg.getAttribute('data-placeholder'),
+                    beforeContent: before.content,
+                };
+            }"""
+        )
+        assert active_info["placeholderAttr"] is None
+        assert active_info["beforeContent"] == "none"
+
+        assert page.locator("#action-notice-message").inner_text() == "Notice #3"
+        assert page.locator("#action-notice-count").is_visible()
+        assert page.locator("#action-notice-count").inner_text() == "(+9)"
+        assert page.locator("#action-notice-dismiss").is_visible()
+
+        # 3. Drain all 10 messages step-by-step down to empty
+        for idx, num in enumerate(range(3, 13)):
+            assert page.locator("#action-notice-message").inner_text() == f"Notice #{num}"
+            remaining = 9 - idx
+            if remaining > 0:
+                assert page.locator("#action-notice-count").is_visible()
+                assert page.locator("#action-notice-count").inner_text() == f"(+{remaining})"
+            else:
+                assert not page.locator("#action-notice-count").is_visible()
+                assert page.locator("#action-notice-count").inner_text() == ""
+            page.click("#action-notice-dismiss")
+
+        assert (page.locator("#action-notice-bar").get_attribute("class") or "") == "action-notice-bar is-empty"
+        assert page.locator("#action-notice-message").get_attribute("data-placeholder") == "Status messages and confirmations will appear here."
+        assert not page.locator("#action-notice-dismiss").is_visible()
+
+        # 4. Zero persistence to localStorage/sessionStorage/disk across reload
+        storage_before = page.evaluate(
+            """() => ({
+                localKeys: Object.keys(window.localStorage),
+                sessionKeys: Object.keys(window.sessionStorage),
+            })"""
+        )
+        page.evaluate(
+            """() => {
+                const s = document.createElement('script');
+                s.textContent = `
+                    window.PauseResume.showToast('Session only 1', 'info');
+                    window.PauseResume.showToast('Session only 2', 'success');
+                `;
+                document.head.appendChild(s);
+                s.remove();
+            }"""
+        )
+        assert page.locator("#action-notice-message").inner_text() == "Session only 1"
+        assert page.locator("#action-notice-count").inner_text() == "(+1)"
+
+        storage_after = page.evaluate(
+            """() => ({
+                localKeys: Object.keys(window.localStorage),
+                sessionKeys: Object.keys(window.sessionStorage),
+            })"""
+        )
+        assert storage_after == storage_before
+
+        page.reload(wait_until="networkidle")
+        assert (page.locator("#action-notice-bar").get_attribute("class") or "") == "action-notice-bar is-empty"
+        assert page.locator("#action-notice-message").inner_text() == ""
+        assert page.locator("#action-notice-message").get_attribute("data-placeholder") == "Status messages and confirmations will appear here."
+        assert not page.locator("#action-notice-dismiss").is_visible()
+        assert not page.locator("#action-notice-count").is_visible()
+        reloaded_queue = page.evaluate(
+            """() => {
+                const s = document.createElement('script');
+                s.textContent = 'document.body.dataset.__reloadedQueue = JSON.stringify(window.PauseResume.getNoticeQueue());';
+                document.head.appendChild(s);
+                s.remove();
+                return JSON.parse(document.body.dataset.__reloadedQueue || '[]');
+            }"""
+        )
+        assert reloaded_queue == []
 
     _with_browser_page(tmp_path, check)
 
