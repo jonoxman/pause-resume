@@ -254,10 +254,12 @@ class CustomAIAdapter(BaseATSAdapter):
             return self.llm_client
         from resume_agent.core.llm_client import LLMClient
 
+        raw_llm = self.apply_config.get("llm") if isinstance(self.apply_config, Mapping) else None
+        llm_cfg = raw_llm if isinstance(raw_llm, Mapping) else {}
         cfg = self._custom_ai_config()
         return LLMClient(
-            cli_command=str(cfg.get("cli_command") or "agy"),
-            model=str(cfg.get("model") or "gemini-4-hydrogen-low"),
+            cli_command=str(llm_cfg.get("cli_command") or cfg.get("cli_command") or "agy"),
+            model=str(llm_cfg.get("default_model") or cfg.get("model") or "gemini-4-hydrogen-low"),
             timeout_sec=float(cfg.get("timeout_sec") or 90),
         )
 

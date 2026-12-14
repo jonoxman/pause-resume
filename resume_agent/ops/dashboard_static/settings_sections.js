@@ -157,7 +157,104 @@
     return Number.isNaN(n) || n < 1 ? null : n;
   }
 
+  function buildChipEditorControl(items, onChange, opts = {}) {
+    const wrap = document.createElement("div");
+    wrap.className = "chip-editor-wrap";
+
+    if (opts.searchable !== false) {
+      const filterRow = document.createElement("div");
+      filterRow.className = "tag-filter-row";
+      const filterInput = document.createElement("input");
+      filterInput.type = "search";
+      filterInput.placeholder = opts.filterPlaceholder || "Filter phrases...";
+      filterRow.appendChild(filterInput);
+      wrap.appendChild(filterRow);
+
+      filterInput.addEventListener("input", () => {
+        filterQuery = filterInput.value;
+        redrawPills();
+      });
+    }
+
+    const tagBox = document.createElement("div");
+    tagBox.className = "tag-box";
+
+    const inlineInput = document.createElement("input");
+    inlineInput.type = "text";
+    inlineInput.className = "tag-inline-input";
+    inlineInput.placeholder = opts.inputPlaceholder || "Type phrase and press Enter...";
+
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "btn btn-secondary btn-sm tag-add-btn";
+    addBtn.textContent = "+ Add";
+
+    tagBox.appendChild(inlineInput);
+    tagBox.appendChild(addBtn);
+
+    let filterQuery = "";
+
+    function redrawPills() {
+      tagBox.querySelectorAll(".tag-pill").forEach((el) => el.remove());
+      const needle = filterQuery.trim().toLowerCase();
+      items.forEach((phrase, idx) => {
+        if (needle && !String(phrase).toLowerCase().includes(needle)) {
+          return;
+        }
+        const pill = document.createElement("span");
+        pill.className = "tag-pill";
+
+        const text = document.createElement("span");
+        text.textContent = phrase;
+        pill.appendChild(text);
+
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "tag-pill-remove";
+        removeBtn.setAttribute("aria-label", "Remove");
+        removeBtn.textContent = "×";
+        removeBtn.addEventListener("click", () => {
+          if (opts.minItems && items.length <= opts.minItems) {
+            if (typeof opts.onMinItemsBlocked === "function") {
+              opts.onMinItemsBlocked();
+            }
+            return;
+          }
+          items.splice(idx, 1);
+          onChange(items);
+          redrawPills();
+        });
+        pill.appendChild(removeBtn);
+        tagBox.insertBefore(pill, inlineInput);
+      });
+    }
+
+    function addPhrase() {
+      const val = inlineInput.value.trim();
+      if (!val) return;
+      if (!items.includes(val)) {
+        items.push(val);
+        onChange(items);
+        redrawPills();
+      }
+      inlineInput.value = "";
+    }
+
+    addBtn.addEventListener("click", addPhrase);
+    inlineInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        addPhrase();
+      }
+    });
+
+    redrawPills();
+    wrap.appendChild(tagBox);
+    return wrap;
+  }
+
   function renderAiPipeline(container, s) {
+    const extra = arguments[2] || {};
     const pipe = (s.pipeline = s.pipeline || {});
     const apply = (s.apply = s.apply || {});
     const life = (s.lifecycle = s.lifecycle || {});
@@ -209,7 +306,7 @@
     // 2. Pre-Filter
     const preFilterCard = createFieldGroup(
       "Pre-Filter",
-      "Deterministic rule filtering batch size and candidate highlight threshold."
+      "Deterministic rule filtering batch size."
     );
     addTextField(
       preFilterCard.stack,
@@ -219,15 +316,6 @@
         pipe.prefilter_batch_size = parseIntOr(v, 0);
       },
       { type: "number", min: 0 }
-    );
-    addTextField(
-      preFilterCard.stack,
-      "Highlight Yellow Threshold (eligible jobs)",
-      pipe.status_many_candidates_threshold ?? 20,
-      (v) => {
-        pipe.status_many_candidates_threshold = parseIntOr(v, 20);
-      },
-      { type: "number", min: 1 }
     );
     container.appendChild(preFilterCard.section);
 
@@ -254,24 +342,6 @@
       },
       { type: "number", min: 1 }
     );
-    addTextField(
-      aiFilterCard.stack,
-      "AI Filter Workers",
-      pipe.fit_max_workers,
-      (v) => {
-        pipe.fit_max_workers = parseIntOr(v, 1);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      aiFilterCard.stack,
-      "AI Filter Timeout (sec)",
-      pipe.fit_timeout_sec ?? 300,
-      (v) => {
-        pipe.fit_timeout_sec = parseIntOr(v, 300);
-      },
-      { type: "number", min: 1 }
-    );
     container.appendChild(aiFilterCard.section);
 
     // 4. Tailor
@@ -294,24 +364,6 @@
       pipe.tailor_batch_size,
       (v) => {
         pipe.tailor_batch_size = parseIntOr(v, 1);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      tailorCard.stack,
-      "Tailor Workers",
-      pipe.tailor_max_workers,
-      (v) => {
-        pipe.tailor_max_workers = parseIntOr(v, 1);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      tailorCard.stack,
-      "Tailor Timeout (sec)",
-      pipe.tailor_timeout_sec,
-      (v) => {
-        pipe.tailor_timeout_sec = parseIntOr(v, 900);
       },
       { type: "number", min: 1 }
     );
@@ -410,12 +462,33 @@
         pipe.run_answer_drafting = checked;
       }
     );
+    if (Array.isArray(extra.neverAutoFill)) {
+      const chipControl = buildChipEditorControl(
+        extra.neverAutoFill,
+        (next) => {
+          if (typeof extra.onNeverAutoFillChange === "function") {
+            extra.onNeverAutoFillChange(next);
+          }
+        },
+        {
+          filterPlaceholder: "Filter topics...",
+          inputPlaceholder: "Type topic and press Enter...",
+          minItems: 1,
+          onMinItemsBlocked: extra.onNeverAutoFillMinBlocked,
+        }
+      );
+      createSettingRow(applyCard.stack, "Never Auto-Fill Topics", chipControl, {
+        hint: "Form questions matching these topics will never be auto-filled (saved to profile.yaml).",
+      });
+    } else if (extra.neverAutoFillLoading) {
+      addInlineNotice(applyCard.stack, "Loading Never Auto-Fill Topics...");
+    }
     container.appendChild(applyCard.section);
 
     // 6. Maintenance
     const maintCard = createFieldGroup(
       "Maintenance",
-      "Job lifecycle thresholds, retention windows, and link-check settings."
+      "Job lifecycle thresholds and retention windows."
     );
     addTextField(
       maintCard.stack,
@@ -472,24 +545,6 @@
       },
       { type: "number", min: 1, placeholder: "Null disables pruning" }
     );
-    addTextField(
-      maintCard.stack,
-      "Link Check Timeout (sec)",
-      maint.link_check_timeout_sec,
-      (v) => {
-        maint.link_check_timeout_sec = parseIntOr(v, 12);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      maintCard.stack,
-      "Link Check Max Workers",
-      maint.link_check_max_workers,
-      (v) => {
-        maint.link_check_max_workers = parseIntOr(v, 6);
-      },
-      { type: "number", min: 1 }
-    );
     container.appendChild(maintCard.section);
   }
 
@@ -514,74 +569,21 @@
 
     const browser = (s.browser = s.browser || {});
     const browserCard = createFieldGroup("Browser Settings");
-    addTextField(browserCard.stack, "Channel", browser.channel, (v) => {
-      browser.channel = v.trim();
-    });
-    addTextField(browserCard.stack, "User Data Dir", browser.user_data_dir, (v) => {
-      browser.user_data_dir = v.trim();
-    });
-    addTextField(
+    const browserOptions = ["chrome", "msedge", "chromium"];
+    const currentChannel = String(browser.channel || "chrome").trim();
+    if (currentChannel && !browserOptions.includes(currentChannel)) {
+      browserOptions.push(currentChannel);
+    }
+    addSelectField(
       browserCard.stack,
-      "Navigation Timeout (ms)",
-      browser.navigation_timeout_ms,
+      "Preferred Browser",
+      currentChannel || "chrome",
+      browserOptions,
       (v) => {
-        browser.navigation_timeout_ms = parseIntOr(v, 30000);
-      },
-      { type: "number", min: 1000 }
+        browser.channel = v;
+      }
     );
-    addTextField(
-      browserCard.stack,
-      "Action Timeout (ms)",
-      browser.action_timeout_ms,
-      (v) => {
-        browser.action_timeout_ms = parseIntOr(v, 10000);
-      },
-      { type: "number", min: 500 }
-    );
-    addCheckboxField(browserCard.stack, "No Viewport", browser.no_viewport, (c) => {
-      browser.no_viewport = c;
-    });
     container.appendChild(browserCard.section);
-
-    const pacing = (s.pacing = s.pacing || {});
-    const pacingCard = createFieldGroup("Human Pacing (ms)");
-    addTextField(
-      pacingCard.stack,
-      "Typing Delay Min (ms)",
-      pacing.typing_delay_min_ms,
-      (v) => {
-        pacing.typing_delay_min_ms = parseIntOr(v, 25);
-      },
-      { type: "number", min: 0 }
-    );
-    addTextField(
-      pacingCard.stack,
-      "Typing Delay Max (ms)",
-      pacing.typing_delay_max_ms,
-      (v) => {
-        pacing.typing_delay_max_ms = parseIntOr(v, 85);
-      },
-      { type: "number", min: 0 }
-    );
-    addTextField(
-      pacingCard.stack,
-      "Field Pause Min (ms)",
-      pacing.field_pause_min_ms,
-      (v) => {
-        pacing.field_pause_min_ms = parseIntOr(v, 150);
-      },
-      { type: "number", min: 0 }
-    );
-    addTextField(
-      pacingCard.stack,
-      "Field Pause Max (ms)",
-      pacing.field_pause_max_ms,
-      (v) => {
-        pacing.field_pause_max_ms = parseIntOr(v, 450);
-      },
-      { type: "number", min: 0 }
-    );
-    container.appendChild(pacingCard.section);
 
     const safety = (s.safety = s.safety || {});
     const diagCard = createFieldGroup("Error Diagnostics");
@@ -593,71 +595,19 @@
         safety.screenshot_on_error = c;
       }
     );
-    addTextField(diagCard.stack, "Screenshot Dir", safety.screenshot_dir, (v) => {
-      safety.screenshot_dir = v.trim();
-    });
     container.appendChild(diagCard.section);
 
     const assist = (s.custom_site_assist = s.custom_site_assist || {});
     const assistCard = createFieldGroup("Custom Site Assist");
-    addCheckboxField(assistCard.stack, "Enabled", assist.enabled, (c) => {
-      assist.enabled = c;
-    });
     addCheckboxField(
       assistCard.stack,
-      "Allow Authenticated Portals",
-      assist.allow_authenticated_portals,
+      "Help Fill Custom Company Sites",
+      assist.enabled,
       (c) => {
-        assist.allow_authenticated_portals = c;
-      }
-    );
-    addTextField(
-      assistCard.stack,
-      "Timeout (sec)",
-      assist.timeout_sec,
-      (v) => {
-        assist.timeout_sec = parseIntOr(v, 90);
+        assist.enabled = c;
       },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      assistCard.stack,
-      "Max LLM Turns",
-      assist.max_llm_turns,
-      (v) => {
-        assist.max_llm_turns = parseIntOr(v, 3);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      assistCard.stack,
-      "Max Actions Per Job",
-      assist.max_actions_per_job,
-      (v) => {
-        assist.max_actions_per_job = parseIntOr(v, 15);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      assistCard.stack,
-      "Max Wizard Steps",
-      assist.max_wizard_steps,
-      (v) => {
-        assist.max_wizard_steps = parseIntOr(v, 5);
-      },
-      { type: "number", min: 1 }
-    );
-    addTextField(
-      assistCard.stack,
-      "Allowed ATS Types (comma-separated)",
-      Array.isArray(assist.allowed_ats_types)
-        ? assist.allowed_ats_types.join(", ")
-        : "",
-      (v) => {
-        assist.allowed_ats_types = v
-          .split(",")
-          .map((item) => item.trim())
-          .filter(Boolean);
+      {
+        hint: "Uses AI assistance to fill non-standard company application forms while keeping human review before submit.",
       }
     );
     container.appendChild(assistCard.section);
@@ -667,6 +617,7 @@
   window.PauseResumeSettingsSections = {
     createFieldGroup,
     createSettingRow,
+    buildChipEditorControl,
     addTextField,
     addCheckboxField,
     addSelectField,

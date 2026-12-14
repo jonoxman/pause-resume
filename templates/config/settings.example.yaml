@@ -5,11 +5,6 @@
 llm:
   cli_command: "agy"
   default_model: "gemini-4-hydrogen-low"
-  fit_model: null
-  tailor_model: null
-  tailor_fallback_model: "gemini-4-hydrogen-medium"
-  answer_drafting_model: null
-  custom_site_assist_model: null
 
 pipeline:
   # Discovery Caps & Ingested Cache
@@ -19,7 +14,6 @@ pipeline:
 
   # AI Fit Filtering
   ai_filter_max_jobs: 20             # Daily AI fit filtering cap (0 = all PREFILTER_PASSED)
-  fit_model: "gemini-4-hydrogen-low"
   fit_batch_size: 10                 # Jobs per batched fit-scorer prompt
   fit_max_workers: 2                 # Concurrent fit-scorer batch workers
   fit_timeout_sec: 120
@@ -27,8 +21,6 @@ pipeline:
   # Tailoring
   allow_tailor_without_ai_filter: false
   max_tailor_per_run: 5              # Daily tailoring cap (0 disables auto-tailoring)
-  tailor_model: "gemini-4-hydrogen-low"
-  tailor_fallback_model: "gemini-4-hydrogen-medium"
   tailor_batch_size: 3               # Jobs per batched tailoring prompt (>= 1)
   tailor_timeout_sec: 900
   tailor_max_workers: 3              # Parallel tailoring workers

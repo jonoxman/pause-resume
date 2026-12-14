@@ -262,7 +262,6 @@ def create_config_router(ctx: DashboardContext) -> APIRouter:
             },
             "notices": {
                 "dashboard": "Host/port changes take effect on next dashboard restart.",
-                "scheduler": "Run scripts\\setup_scheduler.bat --install after changing scheduler settings.",
             },
         }
 

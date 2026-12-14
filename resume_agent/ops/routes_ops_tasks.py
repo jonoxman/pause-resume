@@ -224,9 +224,9 @@ def create_ops_tasks_router(ctx: DashboardContext) -> APIRouter:
             cmd.extend(["--profile-path", str(ctx.resolved_profile)])
 
         live_cfg = ctx.load_live_settings()
-        pipe_cfg = live_cfg.get("pipeline") or {}
-        if pipe_cfg.get("fit_model"):
-            cmd.extend(["--fit-model", str(pipe_cfg["fit_model"])])
+        llm_cfg = live_cfg.get("llm") or {}
+        if llm_cfg.get("default_model"):
+            cmd.extend(["--fit-model", str(llm_cfg["default_model"])])
 
         cap_label = str(cap) if cap is not None else "All"
         task_id = _start_task(
@@ -341,10 +341,9 @@ def create_ops_tasks_router(ctx: DashboardContext) -> APIRouter:
         elif ctx.operations_path is not None:
             cmd.extend(["--operations-path", str(ctx.operations_path)])
 
-        if pipe_cfg.get("tailor_model"):
-            cmd.extend(["--tailor-model", str(pipe_cfg["tailor_model"])])
-        if pipe_cfg.get("tailor_fallback_model"):
-            cmd.extend(["--tailor-fallback-model", str(pipe_cfg["tailor_fallback_model"])])
+        llm_cfg = live_cfg.get("llm") or {}
+        if llm_cfg.get("default_model"):
+            cmd.extend(["--tailor-model", str(llm_cfg["default_model"])])
 
         cap_label = str(cap) if cap is not None else "All"
         task_id = _start_task(

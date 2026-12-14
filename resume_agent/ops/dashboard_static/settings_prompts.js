@@ -4,97 +4,16 @@
   const S = window.PauseResumeSettingsSections;
   const {
     createFieldGroup,
+    buildChipEditorControl,
     addTextField,
     addCheckboxField,
-    addSelectField,
-    parseNullableString,
     parseIntOr,
+    parseFloatOr,
   } = S;
 
   function renderChipEditor(container, title, description, items, onChange) {
     const card = createFieldGroup(title, description);
-
-    const filterRow = document.createElement("div");
-    filterRow.className = "tag-filter-row";
-    const filterInput = document.createElement("input");
-    filterInput.type = "search";
-    filterInput.placeholder = "Filter phrases...";
-    filterRow.appendChild(filterInput);
-    card.stack.appendChild(filterRow);
-
-    const tagBox = document.createElement("div");
-    tagBox.className = "tag-box";
-
-    const inlineInput = document.createElement("input");
-    inlineInput.type = "text";
-    inlineInput.className = "tag-inline-input";
-    inlineInput.placeholder = "Type phrase and press Enter...";
-
-    const addBtn = document.createElement("button");
-    addBtn.type = "button";
-    addBtn.className = "btn btn-secondary btn-sm tag-add-btn";
-    addBtn.textContent = "+ Add";
-
-    tagBox.appendChild(inlineInput);
-    tagBox.appendChild(addBtn);
-
-    let filterQuery = "";
-
-    function redrawPills() {
-      tagBox.querySelectorAll(".tag-pill").forEach((el) => el.remove());
-      const needle = filterQuery.trim().toLowerCase();
-      items.forEach((phrase, idx) => {
-        if (needle && !String(phrase).toLowerCase().includes(needle)) {
-          return;
-        }
-        const pill = document.createElement("span");
-        pill.className = "tag-pill";
-
-        const text = document.createElement("span");
-        text.textContent = phrase;
-        pill.appendChild(text);
-
-        const removeBtn = document.createElement("button");
-        removeBtn.type = "button";
-        removeBtn.className = "tag-pill-remove";
-        removeBtn.setAttribute("aria-label", "Remove");
-        removeBtn.textContent = "×";
-        removeBtn.addEventListener("click", () => {
-          items.splice(idx, 1);
-          onChange(items);
-          redrawPills();
-        });
-        pill.appendChild(removeBtn);
-        tagBox.insertBefore(pill, inlineInput);
-      });
-    }
-
-    function addPhrase() {
-      const val = inlineInput.value.trim();
-      if (!val) return;
-      if (!items.includes(val)) {
-        items.push(val);
-        onChange(items);
-        redrawPills();
-      }
-      inlineInput.value = "";
-    }
-
-    filterInput.addEventListener("input", () => {
-      filterQuery = filterInput.value;
-      redrawPills();
-    });
-
-    addBtn.addEventListener("click", addPhrase);
-    inlineInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        addPhrase();
-      }
-    });
-
-    redrawPills();
-    card.stack.appendChild(tagBox);
+    card.stack.appendChild(buildChipEditorControl(items, onChange));
     container.appendChild(card.section);
   }
 
@@ -152,59 +71,14 @@
     const llm = (s.llm = s.llm || {});
     const llmCard = createFieldGroup(
       "LLM Configuration",
-      "Default model, CLI command, and stage model overrides (leave blank to use default_model)."
+      "AI model slug and CLI command used across all pipeline stages."
     );
-    addTextField(llmCard.stack, "Default Model", llm.default_model, (v) => {
+    addTextField(llmCard.stack, "Model Slug", llm.default_model, (v) => {
       llm.default_model = v.trim();
     });
     addTextField(llmCard.stack, "CLI Command", llm.cli_command, (v) => {
       llm.cli_command = v.trim();
     });
-    addTextField(
-      llmCard.stack,
-      "AI Filter Fit Model (Optional)",
-      llm.fit_model,
-      (v) => {
-        llm.fit_model = parseNullableString(v);
-      },
-      { placeholder: "Uses default_model" }
-    );
-    addTextField(
-      llmCard.stack,
-      "Tailor Model (Optional)",
-      llm.tailor_model,
-      (v) => {
-        llm.tailor_model = parseNullableString(v);
-      },
-      { placeholder: "Uses default_model" }
-    );
-    addTextField(
-      llmCard.stack,
-      "Tailor Fallback Model (Optional)",
-      llm.tailor_fallback_model,
-      (v) => {
-        llm.tailor_fallback_model = parseNullableString(v);
-      },
-      { placeholder: "Optional fallback" }
-    );
-    addTextField(
-      llmCard.stack,
-      "Answer Drafting Model (Optional)",
-      llm.answer_drafting_model,
-      (v) => {
-        llm.answer_drafting_model = parseNullableString(v);
-      },
-      { placeholder: "Uses default_model" }
-    );
-    addTextField(
-      llmCard.stack,
-      "Custom Site Assist Model (Optional)",
-      llm.custom_site_assist_model,
-      (v) => {
-        llm.custom_site_assist_model = parseNullableString(v);
-      },
-      { placeholder: "Uses default_model" }
-    );
     container.appendChild(llmCard.section);
 
     const draft = (s.answer_drafting = s.answer_drafting || {});
@@ -228,15 +102,6 @@
       (c) => {
         draft.forbid_em_dashes = c;
       }
-    );
-    addTextField(
-      draftCard.stack,
-      "Timeout (sec)",
-      draft.timeout_sec,
-      (v) => {
-        draft.timeout_sec = parseIntOr(v, 90);
-      },
-      { type: "number", min: 1 }
     );
     addTextField(
       draftCard.stack,

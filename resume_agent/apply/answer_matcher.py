@@ -46,14 +46,13 @@ def _resolve_llm_client(
     draft_cfg = raw_draft if isinstance(raw_draft, Mapping) else {}
 
     model = str(
-        draft_cfg.get("model")
-        or llm_cfg.get("answer_drafting_model")
-        or llm_cfg.get("default_model")
+        llm_cfg.get("default_model")
+        or draft_cfg.get("model")
         or "gemini-4-hydrogen-low"
     ).strip()
     cli_command = str(
-        draft_cfg.get("cli_command")
-        or llm_cfg.get("cli_command")
+        llm_cfg.get("cli_command")
+        or draft_cfg.get("cli_command")
         or "agy"
     ).strip()
     timeout_sec = draft_cfg.get("timeout_sec") or llm_cfg.get("timeout_sec") or 90
