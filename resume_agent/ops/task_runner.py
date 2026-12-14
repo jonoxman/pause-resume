@@ -6,9 +6,11 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
+import logging
 import os
 from pathlib import Path
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -16,7 +18,10 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 import uuid
 
 from resume_agent.core import db as core_db, ops_utils
+from resume_agent.core.models import TaskStatusPayload
 from resume_agent.ops.session_logs import SessionLogStore
+
+logger = logging.getLogger(__name__)
 
 
 class TaskAlreadyRunningError(RuntimeError):
@@ -194,8 +199,8 @@ class _TaskEntry:
     lock_path: Optional[Path] = None
     log_id: Optional[str] = None
 
-    def to_dict(self, include_log_id: bool = False) -> dict[str, Any]:
-        payload: dict[str, Any] = {
+    def to_dict(self, include_log_id: bool = False) -> TaskStatusPayload:
+        payload: TaskStatusPayload = {
             "running": self.status == "running",
             "task_id": self.task_id,
             "action": self.action,
@@ -289,17 +294,17 @@ class TaskRunner:
                     f"Action '{action_key}' conflicts with running task '{entry.name}' ({entry.task_id})."
                 )
 
-    def get_status(self) -> dict[str, Any]:
+    def get_status(self) -> TaskStatusPayload:
         with self._lock:
             include_log_id = self._session_logs is not None
-            active_tasks: dict[str, dict[str, Any]] = {
+            active_tasks: dict[str, TaskStatusPayload] = {
                 key: entry.to_dict(include_log_id=include_log_id)
                 for key, entry in self._tasks.items()
                 if entry.status == "running"
             }
             primary = self._select_primary_entry_locked()
             if primary is None:
-                payload: dict[str, Any] = {
+                payload: TaskStatusPayload = {
                     "running": False,
                     "task_id": None,
                     "name": None,
@@ -423,8 +428,8 @@ class TaskRunner:
                     finished_at=_utc_now_iso(),
                     db_path=self._db_path,
                 )
-            except Exception:
-                pass
+            except sqlite3.Error as exc:
+                logger.warning("Failed to record action run '%s': %s", action_key, exc)
         if self._on_finish is not None:
             try:
                 self._on_finish(action_key, final_status, exit_code)
@@ -473,8 +478,8 @@ class TaskRunner:
                 if callable(close_fn):
                     try:
                         close_fn()
-                    except Exception:
-                        pass
+                    except OSError as exc:
+                        logger.debug("Failed to close task stdout stream for '%s': %s", action_key, exc)
 
         rc: Optional[int] = None
         wait_fn = getattr(proc, "wait", None)
@@ -483,7 +488,8 @@ class TaskRunner:
                 raw_rc = wait_fn()
                 if isinstance(raw_rc, int) and not isinstance(raw_rc, bool):
                     rc = raw_rc
-            except Exception:
+            except (OSError, ValueError) as exc:
+                logger.debug("Failed waiting on task process '%s': %s", action_key, exc)
                 rc = None
 
         with self._lock:
@@ -543,8 +549,8 @@ class TaskRunner:
         if callable(wait_fn):
             try:
                 wait_fn(timeout=timeout_sec)
-            except Exception:
-                pass
+            except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+                logger.debug("Timed out or failed waiting for cancelled task '%s': %s", action_key, exc)
 
         if reader is not None and reader.is_alive():
             reader.join(timeout=2.0)
@@ -596,7 +602,7 @@ class TaskRunner:
                 any_cancelled = True
         return any_cancelled
 
-    def wait(self, timeout_sec: Optional[float] = None, *, action: Optional[str] = None) -> dict[str, Any]:
+    def wait(self, timeout_sec: Optional[float] = None, *, action: Optional[str] = None) -> TaskStatusPayload:
         """Waits for active reader thread(s) to finish (useful in tests)."""
         with self._lock:
             if action is not None:

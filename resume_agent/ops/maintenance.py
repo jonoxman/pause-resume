@@ -24,6 +24,8 @@ from resume_agent.discovery import ats_classifier
 
 from resume_agent import PROJECT_ROOT
 
+logger = logging.getLogger(__name__)
+
 SUPPORTED_LINK_CHECK_ATS = frozenset({"greenhouse", "lever", "ashby"})
 OPEN_JOB_STATUSES = ("PREFILTER_PASSED", "TAILORED", "READY_FOR_REVIEW")
 _DEFAULT_CLOSED_PHRASES = (
@@ -174,7 +176,8 @@ def _classify_response(
     if callable(json_fn):
         try:
             payload = json_fn()
-        except Exception:
+        except (ValueError, TypeError) as exc:
+            logger.debug("Failed to decode JSON response during link check: %s", exc)
             payload = None
         if _json_indicates_closed(payload):
             return "closed"

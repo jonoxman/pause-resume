@@ -1,13 +1,20 @@
 import argparse
 import copy
+import logging
 import re
+import sqlite3
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
+import yaml
+
 from resume_agent.core import config_loader
 from resume_agent.core import db
+from resume_agent.core.models import FilterResult, JobRecord
 from resume_agent.core.progress import ProgressReporter
 from resume_agent.discovery import pay_extractor, resume_parser
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_KNOCKOUT_PHRASES: tuple[str, ...] = (
     "unable to sponsor",
@@ -553,7 +560,7 @@ def _check_geo_locked_remote(
 
 
 def evaluate_job(
-    job: dict[str, Any],
+    job: JobRecord,
     profile: dict[str, Any],
     *,
     parsed_resume: Optional[resume_parser.ParsedResume] = None,
@@ -794,7 +801,8 @@ def _load_optional_prefilter_context(
     if resolved_bank.is_dir():
         try:
             parsed_resume = resume_parser.parse_resume_bank(resolved_bank)
-        except Exception:
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+            logger.debug("Optional resume bank parse skipped: %s", exc)
             parsed_resume = None
 
     resolved_profile = (
@@ -807,7 +815,8 @@ def _load_optional_prefilter_context(
                 resolved_profile,
                 resume_bank_dir=resolved_bank,
             )
-        except Exception:
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+            logger.debug("Optional candidate profile load skipped: %s", exc)
             candidate_profile = None
 
     resolved_settings = settings_path if settings_path is not None else apply_config_path
@@ -818,8 +827,8 @@ def _load_optional_prefilter_context(
         phrases = [str(p).strip() for p in (guard.get("flag_knockout_phrases") or []) if str(p).strip()]
         if phrases:
             knockout_phrases = phrases
-    except Exception:
-        pass
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+        logger.debug("Optional settings knockout load skipped: %s", exc)
 
     return parsed_resume, candidate_profile, knockout_phrases
 
@@ -836,7 +845,7 @@ def run_prefilter(
     profile_path: Optional[Path | str] = None,
     apply_config_path: Optional[Path | str] = None,
     settings_path: Optional[Path | str] = None,
-) -> dict[str, int]:
+) -> FilterResult:
     """
     Evaluates jobs in SQLite against the selected filter profile.
     Normal mode evaluates DISCOVERED jobs.
@@ -943,8 +952,8 @@ def run_prefilter(
         reporter.finish(f"passed={summary['passed']} rejected={summary['rejected']}")
     try:
         db.record_action_run("prefilter", "completed", db_path=db_path)
-    except Exception:
-        pass
+    except sqlite3.Error as exc:
+        logger.warning("Failed to record prefilter action run: %s", exc)
     return summary
 
 

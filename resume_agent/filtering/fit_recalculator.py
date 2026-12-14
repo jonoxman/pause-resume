@@ -3,24 +3,29 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+import yaml
+
 from resume_agent import PROJECT_ROOT
 from resume_agent.core.llm_client import LLMClient, LLMClientError, invoke_llm
+from resume_agent.core.models import FilterResult, JobRecord
 from resume_agent.core import config_loader, db
 from resume_agent.discovery import pay_extractor, prefilter, resume_parser
 from resume_agent.tailoring import fit_scorer
 
 DEFAULT_FIT_THRESHOLD = 7
+logger = logging.getLogger(__name__)
 
 
 def _load_job_target(
     conn_or_path: sqlite3.Connection | Path | str | None,
     job_id: int,
-) -> tuple[Optional[sqlite3.Connection], Path | str, dict[str, Any]]:
+) -> tuple[Optional[sqlite3.Connection], Path | str, JobRecord]:
     jid = int(job_id)
     if isinstance(conn_or_path, sqlite3.Connection):
         job = db._fetch_job_row_on_conn(conn_or_path, jid)
@@ -68,7 +73,8 @@ def _load_optional_filter_and_profile(
                 filters_file,
                 profile_override=str(profile_override) if profile_override else None,
             )
-        except Exception:
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+            logger.debug("Optional filter profile load skipped: %s", exc)
             filter_profile = None
 
     candidate_profile: Optional[dict[str, Any]] = None
@@ -85,7 +91,8 @@ def _load_optional_filter_and_profile(
                 profile_file,
                 resume_bank_dir=bank_dir,
             )
-        except Exception:
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+            logger.debug("Optional candidate profile load skipped: %s", exc)
             candidate_profile = None
 
     return filter_profile, candidate_profile
@@ -123,7 +130,7 @@ def recalculate_deterministic_fit(
     conn: sqlite3.Connection | Path | str | None,
     job_id: int,
     config: Optional[Mapping[str, Any]] = None,
-) -> dict[str, Any]:
+) -> FilterResult:
     """
     Computes deterministic BM25 + skill-overlap resume match score and human-readable
     breakdown reason for `job_id`, persists `resume_match_score` and
@@ -200,7 +207,7 @@ def _parse_single_fit_response(raw_text: str, target_job_id: int) -> dict[str, A
     raise ValueError(f"LLM fit scorer response did not include db_id={target_job_id}.")
 
 
-def _build_single_job_raw_text(job: Mapping[str, Any]) -> str:
+def _build_single_job_raw_text(job: JobRecord | Mapping[str, Any]) -> str:
     raw = str(job.get("raw_text") or "").strip()
     header_parts: list[str] = []
     if job.get("company"):
@@ -235,7 +242,7 @@ def recalculate_llm_fit(
     conn: sqlite3.Connection | Path | str | None,
     job_id: int,
     config: Optional[Mapping[str, Any]] = None,
-) -> dict[str, Any]:
+) -> FilterResult:
     """
     Invokes the LLM fit scorer for `job_id`, updates `fit_score` and `fit_reason`,
     and promotes `status` to `AI_FILTER_PASSED` ONLY if previously rejected or

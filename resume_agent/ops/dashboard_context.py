@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import importlib
+import logging
 from pathlib import Path
 import subprocess
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
+
+import yaml
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -17,6 +20,8 @@ from resume_agent.core import config_loader, ops_utils, resume_bank, resume_heal
 from resume_agent.ops import quota_tracker as ops_quota_tracker
 from resume_agent.ops import session_logs as ops_session_logs
 from resume_agent.ops import task_runner as ops_task_runner
+
+logger = logging.getLogger(__name__)
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
 ALLOWED_REQUEST_HOSTS = frozenset({"127.0.0.1", "localhost", "testserver"})
@@ -375,5 +380,6 @@ class DashboardContext:
                     overwrite_existing=True,
                 )
             )
-        except Exception:
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+            logger.warning("Failed to sync profile from resume bank: %s", exc)
             return False

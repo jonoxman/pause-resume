@@ -4,13 +4,18 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import logging
 from pathlib import Path
 import re
 import subprocess
 import threading
 from typing import Any, Callable, Optional
 
+import yaml
+
 from resume_agent.core import config_loader, ops_utils
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_MODEL = "gemini-4-hydrogen-low"
 _FAMILY_LABELS: dict[str, str] = {
@@ -58,7 +63,8 @@ def get_configured_model_families(
     models: list[str] = []
     try:
         cfg = config_loader.load_settings(settings_path, missing_ok=True)
-    except Exception:
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+        logger.debug("Optional settings load for quota families skipped: %s", exc)
         cfg = {}
 
     if isinstance(cfg, dict):
