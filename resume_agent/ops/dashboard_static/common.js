@@ -1,0 +1,255 @@
+(function () {
+  "use strict";
+
+  function el(id) {
+    return document.getElementById(id);
+  }
+
+  function escapeHtml(val) {
+    if (val === null || val === undefined) return "";
+    return String(val)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function safeHttpUrl(raw) {
+    if (!raw || typeof raw !== "string") return null;
+    try {
+      const parsed = new URL(raw, window.location.origin);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.href;
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
+  function formatApiDetail(detail) {
+    if (Array.isArray(detail)) {
+      return detail
+        .map((item) => {
+          if (item && typeof item === "object") {
+            const loc = Array.isArray(item.loc) ? item.loc.slice(1).join(".") : "";
+            return loc ? `${loc}: ${item.msg || JSON.stringify(item)}` : (item.msg || JSON.stringify(item));
+          }
+          return String(item);
+        })
+        .join("; ");
+    }
+    if (detail && typeof detail === "object") {
+      return detail.message || JSON.stringify(detail);
+    }
+    return detail ? String(detail) : "";
+  }
+
+  const NOTICE_QUEUE_MAX = 10;
+  const NOTICE_IDLE_PLACEHOLDER = "Status messages and confirmations will appear here.";
+  const noticeQueue = [];
+
+  function ensureNoticeCountEl(bar, dismissBtn) {
+    let countEl = el("action-notice-count");
+    if (!countEl) {
+      countEl = document.createElement("span");
+      countEl.id = "action-notice-count";
+      countEl.className = "action-notice-count hidden";
+      countEl.setAttribute("aria-live", "off");
+      if (dismissBtn && dismissBtn.parentNode === bar) {
+        bar.insertBefore(countEl, dismissBtn);
+      } else {
+        bar.appendChild(countEl);
+      }
+    }
+    return countEl;
+  }
+
+  function renderNoticeBar() {
+    const bar = el("action-notice-bar");
+    if (!bar) return;
+    const msgEl = el("action-notice-message");
+    const dismissBtn = el("action-notice-dismiss");
+    const countEl = ensureNoticeCountEl(bar, dismissBtn);
+
+    if (noticeQueue.length === 0) {
+      bar.className = "action-notice-bar is-empty";
+      if (msgEl) {
+        msgEl.textContent = "";
+        msgEl.dataset.placeholder = NOTICE_IDLE_PLACEHOLDER;
+      }
+      if (countEl) {
+        countEl.textContent = "";
+        countEl.classList.add("hidden");
+      }
+      if (dismissBtn) dismissBtn.classList.add("hidden");
+      return;
+    }
+
+    const current = noticeQueue[0];
+    const waiting = noticeQueue.length - 1;
+    bar.className = `action-notice-bar ${current.kind}`;
+    if (msgEl) {
+      delete msgEl.dataset.placeholder;
+      msgEl.textContent = current.message;
+    } else {
+      bar.textContent = current.message;
+    }
+    if (countEl) {
+      if (waiting > 0) {
+        countEl.textContent = `(+${waiting})`;
+        countEl.classList.remove("hidden");
+      } else {
+        countEl.textContent = "";
+        countEl.classList.add("hidden");
+      }
+    }
+    if (dismissBtn) dismissBtn.classList.remove("hidden");
+  }
+
+  function dismissToast() {
+    if (noticeQueue.length > 0) {
+      noticeQueue.shift();
+    }
+    renderNoticeBar();
+  }
+
+  function showToast(message, kind = "info") {
+    const bar = el("action-notice-bar");
+    if (!bar) return;
+    const text = message ? String(message) : "";
+    if (!text) {
+      renderNoticeBar();
+      return;
+    }
+    const normalizedKind =
+      kind === "error" || kind === "success" || kind === "warn" ? kind : "info";
+    while (noticeQueue.length >= NOTICE_QUEUE_MAX) {
+      noticeQueue.shift();
+    }
+    noticeQueue.push({ message: text, kind: normalizedKind });
+    renderNoticeBar();
+  }
+
+  function getNoticeQueue() {
+    return noticeQueue.map((item) => ({ ...item }));
+  }
+
+  async function apiFetch(url, options = {}) {
+    const resp = await fetch(url, {
+      headers: {
+        "Content-Type": "application/json",
+        "X-Resume-Agent-CSRF": "1",
+        ...(options.headers || {}),
+      },
+      ...options,
+    });
+    const text = await resp.text();
+    let payload = null;
+    try {
+      payload = text ? JSON.parse(text) : null;
+    } catch (_) {
+      payload = { detail: text };
+    }
+    if (!resp.ok) {
+      const msg = formatApiDetail(payload && payload.detail) || `HTTP ${resp.status}`;
+      const err = new Error(msg);
+      err.status = resp.status;
+      err.payload = payload;
+      throw err;
+    }
+    return payload;
+  }
+
+  function setButtonLoading(btn, isLoading, loadingLabel) {
+    if (!btn) return;
+    if (isLoading) {
+      if (btn.dataset.prLoading !== "1") {
+        btn.dataset.prOrigDisabled = btn.disabled ? "1" : "0";
+      }
+      btn.dataset.prLoading = "1";
+      btn.disabled = true;
+      btn.classList.add("is-loading");
+      btn.setAttribute("aria-busy", "true");
+
+      if (typeof loadingLabel === "string" && loadingLabel.length > 0) {
+        if (btn.dataset.prOrigHtml === undefined) {
+          btn.dataset.prOrigHtml = btn.innerHTML;
+        }
+        btn.innerHTML = "";
+        const spinner = document.createElement("span");
+        spinner.className = "btn-spinner";
+        spinner.setAttribute("aria-hidden", "true");
+        btn.appendChild(spinner);
+        btn.appendChild(document.createTextNode(loadingLabel));
+      } else if (!btn.querySelector(".btn-spinner")) {
+        const spinner = document.createElement("span");
+        spinner.className = "btn-spinner";
+        spinner.setAttribute("aria-hidden", "true");
+        btn.insertBefore(spinner, btn.firstChild);
+      }
+      return;
+    }
+
+    btn.classList.remove("is-loading");
+    btn.removeAttribute("aria-busy");
+    const existingSpinner = btn.querySelector(".btn-spinner");
+    if (existingSpinner) {
+      existingSpinner.remove();
+    }
+    if (btn.dataset.prOrigHtml !== undefined) {
+      btn.innerHTML = btn.dataset.prOrigHtml;
+      delete btn.dataset.prOrigHtml;
+    }
+    btn.disabled = btn.dataset.prOrigDisabled === "1";
+    delete btn.dataset.prOrigDisabled;
+    delete btn.dataset.prLoading;
+  }
+
+  async function withButtonSpinner(btn, asyncFn, loadingLabel) {
+    if (typeof asyncFn !== "function") return undefined;
+    if (!btn) {
+      return await asyncFn();
+    }
+    setButtonLoading(btn, true, loadingLabel);
+    try {
+      return await asyncFn();
+    } finally {
+      setButtonLoading(btn, false);
+    }
+  }
+
+  function emit(eventName, detail) {
+    if (!eventName) return;
+    window.dispatchEvent(new CustomEvent(eventName, { detail }));
+  }
+
+  function on(eventName, handler) {
+    if (!eventName || typeof handler !== "function") return function () {};
+    window.addEventListener(eventName, handler);
+    return function () {
+      window.removeEventListener(eventName, handler);
+    };
+  }
+
+  const shared = {
+    el,
+    escapeHtml,
+    safeHttpUrl,
+    formatApiDetail,
+    renderNoticeBar,
+    dismissToast,
+    showToast,
+    getNoticeQueue,
+    apiFetch,
+    setButtonLoading,
+    withButtonSpinner,
+    emit,
+    on,
+  };
+
+  window.PauseResumeCommon = shared;
+  window.PauseResume = window.PauseResume || {};
+  Object.assign(window.PauseResume, shared);
+})();

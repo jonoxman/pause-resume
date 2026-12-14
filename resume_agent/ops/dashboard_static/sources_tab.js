@@ -28,59 +28,23 @@
 
   let activeSubtab = "boards";
   let cachedSources = null;
-
-  async function withBtnSpinner(btn, asyncFn, label) {
-    const pr = window.PauseResume || {};
-    if (typeof pr.withButtonSpinner === "function") {
-      return await pr.withButtonSpinner(btn, asyncFn, label);
-    }
-    if (btn) btn.disabled = true;
-    try {
-      return await asyncFn();
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  }
+  let boardsList = [];
   let cachedEnvStatus = {};
   let initialized = false;
+
+  const C = window.PauseResumeCommon;
+  const { el, apiFetch, showToast, escapeHtml, withButtonSpinner: withBtnSpinner, emit } = C;
 
   function pr() {
     return window.PauseResume || {};
   }
 
-  function el(id) {
-    return document.getElementById(id);
-  }
-
-  function showToast(msg, kind) {
-    if (typeof pr().showToast === "function") {
-      pr().showToast(msg, kind || "info");
+  function formatTs(iso) {
+    if (window.PauseResumeShell && typeof window.PauseResumeShell.formatTimestamp === "function") {
+      return window.PauseResumeShell.formatTimestamp(iso);
     }
-  }
-
-  async function apiFetch(url, opts) {
-    if (typeof pr().apiFetch === "function") {
-      return pr().apiFetch(url, opts);
-    }
-    const res = await fetch(url, opts);
-    if (!res.ok) {
-      let detail = res.statusText;
-      try {
-        const body = await res.json();
-        detail = body.detail || detail;
-      } catch (_) {}
-      throw new Error(detail);
-    }
-    return res.json();
-  }
-
-  function escapeHtml(val) {
-    return String(val == null ? "" : val)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
+    if (!iso) return "-";
+    return String(iso).replace("T", " ").replace("+00:00", "Z").slice(0, 19);
   }
 
   function ensureAtsFilterOptions() {
@@ -329,17 +293,99 @@
     });
   }
 
-  function enhanceBoardRowActions() {
+  async function loadBoards() {
+    const data = await apiFetch("/api/boards");
+    boardsList = data.items || [];
+    renderBoardsTable();
+  }
+
+  function renderBoardsTable() {
+    const atsFilter = el("board-filter-ats")?.value.trim() || "";
+    const srcFilter = el("board-filter-source")?.value.trim() || "";
+    const stateFilter = el("board-filter-state")?.value.trim() || "";
+    const search = (el("board-filter-search")?.value || "").trim().toLowerCase();
+
+    const filtered = boardsList.filter((b) => {
+      if (atsFilter && b.ats_type !== atsFilter) return false;
+      if (srcFilter && b.source !== srcFilter) return false;
+      if (stateFilter === "enabled" && !b.enabled) return false;
+      if (stateFilter === "disabled" && b.enabled) return false;
+      if (search) {
+        const hay = `${b.company || ""} ${b.slug || ""}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    const countLabel = el("boards-count-label");
+    if (countLabel) {
+      countLabel.textContent = `${filtered.length} / ${boardsList.length} boards`;
+    }
     const tbody = el("boards-tbody");
     if (!tbody) return;
-    tbody.querySelectorAll("tr").forEach((tr) => {
-      const actionCell = tr.lastElementChild;
-      if (!actionCell || actionCell.querySelector("[data-sources-enhanced]")) return;
-      const toggleBtn = actionCell.querySelector("[data-board-id], button");
-      const boardId =
-        tr.getAttribute("data-board-id") ||
-        (toggleBtn && toggleBtn.getAttribute("data-board-id"));
-      if (!boardId) return;
+    tbody.innerHTML = "";
+    if (!filtered.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 11;
+      td.className = "empty-cell";
+      td.textContent = "No matching ATS boards.";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      emit("pause-resume:boards-rendered", { boards: filtered });
+      return;
+    }
+
+    for (const b of filtered) {
+      const tr = document.createElement("tr");
+      tr.dataset.boardId = String(b.id);
+
+      const cells = [
+        { text: String(b.id), cls: "mono" },
+        { text: b.company || "-" },
+        { text: b.ats_type || "-" },
+        { text: b.slug || "-", cls: "mono" },
+        { text: b.region || "global" },
+        { text: b.source || "-" },
+        { text: b.pinned ? "Yes" : "No" },
+        { text: String(b.consecutive_errors ?? 0), cls: "mono" },
+        { text: formatTs(b.last_match_at), cls: "mono muted" },
+      ];
+      for (const c of cells) {
+        const td = document.createElement("td");
+        if (c.cls) td.className = c.cls;
+        td.textContent = c.text;
+        tr.appendChild(td);
+      }
+
+      const tdStatus = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = b.enabled ? "badge badge-success" : "badge badge-neutral";
+      badge.textContent = b.enabled ? "Enabled" : "Disabled";
+      tdStatus.appendChild(badge);
+      tr.appendChild(tdStatus);
+
+      const tdAct = document.createElement("td");
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = "btn btn-secondary btn-sm";
+      toggleBtn.textContent = b.enabled ? "Disable" : "Enable";
+      toggleBtn.addEventListener("click", async () => {
+        await withBtnSpinner(toggleBtn, async () => {
+          try {
+            await apiFetch(`/api/boards/${b.id}/toggle`, {
+              method: "POST",
+              body: JSON.stringify({ enabled: !b.enabled }),
+            });
+            showToast(`Board ${b.company || b.slug} ${!b.enabled ? "enabled" : "disabled"}.`, "success");
+            const summaryPromise = typeof pr().loadSummary === "function" ? pr().loadSummary() : Promise.resolve();
+            await Promise.all([loadBoards(), summaryPromise]);
+          } catch (err) {
+            showToast(`Board toggle failed: ${err.message}`, "error");
+          }
+        });
+      });
+      tdAct.appendChild(toggleBtn);
 
       const wrap = document.createElement("span");
       wrap.setAttribute("data-sources-enhanced", "1");
@@ -352,7 +398,7 @@
       blockBtn.addEventListener("click", async () => {
         await withBtnSpinner(blockBtn, async () => {
           try {
-            await apiFetch(`/api/boards/${encodeURIComponent(boardId)}/block`, {
+            await apiFetch(`/api/boards/${encodeURIComponent(String(b.id))}/block`, {
               method: "POST",
             });
             showToast("Board blocked.", "success");
@@ -370,7 +416,7 @@
       removeBtn.addEventListener("click", async () => {
         await withBtnSpinner(removeBtn, async () => {
           try {
-            await apiFetch(`/api/boards/${encodeURIComponent(boardId)}`, {
+            await apiFetch(`/api/boards/${encodeURIComponent(String(b.id))}`, {
               method: "DELETE",
             });
             showToast("Board removed.", "success");
@@ -383,8 +429,12 @@
 
       wrap.appendChild(blockBtn);
       wrap.appendChild(removeBtn);
-      actionCell.appendChild(wrap);
-    });
+      tdAct.appendChild(wrap);
+      tr.appendChild(tdAct);
+
+      tbody.appendChild(tr);
+    }
+    emit("pause-resume:boards-rendered", { boards: filtered });
   }
 
   const JSEARCH_DATE_POSTED = ["all", "today", "3days", "week", "month"];
@@ -1035,11 +1085,9 @@
   }
 
   async function refreshAll() {
-    const jobs = [loadSourcesData()];
-    if (typeof pr().loadBoards === "function") jobs.push(pr().loadBoards());
+    const jobs = [loadSourcesData(), loadBoards()];
     if (typeof pr().loadSummary === "function") jobs.push(pr().loadSummary());
     await Promise.all(jobs);
-    enhanceBoardRowActions();
   }
 
   function init() {
@@ -1053,26 +1101,29 @@
     renderInlineAddBoardRow();
     updateSubtabVisibility();
 
-    const tbody = el("boards-tbody");
-    if (tbody && typeof MutationObserver !== "undefined") {
-      const obs = new MutationObserver(() => enhanceBoardRowActions());
-      obs.observe(tbody, { childList: true });
-    }
+    ["board-filter-ats", "board-filter-source", "board-filter-state"].forEach((id) => {
+      el(id)?.addEventListener("change", renderBoardsTable);
+    });
+    el("board-filter-search")?.addEventListener("input", renderBoardsTable);
 
     window.addEventListener("pause-resume:tab", (ev) => {
       if (ev && ev.detail && ev.detail.tab === "boards") {
         loadSourcesData().catch(() => {});
-        enhanceBoardRowActions();
       }
     });
 
     window.addEventListener("pause-resume:refresh", () => {
       loadSourcesData().catch(() => {});
-      enhanceBoardRowActions();
     });
 
     loadSourcesData().catch(() => {});
   }
+
+  window.PauseResumeSources = {
+    loadBoards,
+    renderBoardsTable,
+    getBoards: () => boardsList,
+  };
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);

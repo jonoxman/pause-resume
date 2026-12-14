@@ -1,29 +1,16 @@
 (function () {
   "use strict";
 
+  const C = window.PauseResumeCommon || {};
   const PR = window.PauseResume || {};
 
   function getApiFetch() {
-    if (typeof PR.apiFetch === "function") return PR.apiFetch;
-    return async function fallbackFetch(url, options) {
-      const resp = await fetch(url, options);
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        const msg = data.detail || data.message || `HTTP ${resp.status}`;
-        const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
-        err.status = resp.status;
-        err.data = data;
-        throw err;
-      }
-      return data;
-    };
+    return C.apiFetch || PR.apiFetch;
   }
 
-  function showToast(msg, type) {
-    if (typeof PR.showToast === "function") {
-      PR.showToast(msg, type);
-    }
-  }
+  const showToast = C.showToast || function (msg, type) {
+    if (typeof PR.showToast === "function") PR.showToast(msg, type);
+  };
 
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);

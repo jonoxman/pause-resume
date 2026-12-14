@@ -3,54 +3,17 @@
 
   const selectedIds = new Set();
 
+  const C = window.PauseResumeCommon || {};
+  const {
+    el,
+    showToast,
+    setButtonLoading: setBtnLoading,
+    withButtonSpinner: withBtnSpinner,
+    apiFetch,
+  } = C;
+
   function pr() {
     return window.PauseResume || {};
-  }
-
-  function el(id) {
-    return document.getElementById(id);
-  }
-
-  function showToast(msg, kind) {
-    if (typeof pr().showToast === "function") {
-      pr().showToast(msg, kind || "info");
-    }
-  }
-
-  function setBtnLoading(btn, isLoading, label) {
-    if (typeof pr().setButtonLoading === "function") {
-      pr().setButtonLoading(btn, isLoading, label);
-    } else if (btn) {
-      btn.disabled = Boolean(isLoading);
-    }
-  }
-
-  async function withBtnSpinner(btn, asyncFn, label) {
-    if (typeof pr().withButtonSpinner === "function") {
-      return await pr().withButtonSpinner(btn, asyncFn, label);
-    }
-    if (btn) btn.disabled = true;
-    try {
-      return await asyncFn();
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  }
-
-  async function apiFetch(url, opts) {
-    if (typeof pr().apiFetch === "function") {
-      return pr().apiFetch(url, opts);
-    }
-    const res = await fetch(url, opts);
-    if (!res.ok) {
-      let detail = res.statusText;
-      try {
-        const body = await res.json();
-        detail = body.detail || detail;
-      } catch (_) {}
-      throw new Error(detail);
-    }
-    return res.json();
   }
 
   function formatDeterministicScore(score) {
