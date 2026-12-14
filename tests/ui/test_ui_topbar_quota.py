@@ -87,25 +87,30 @@ def test_topbar_static_assets_present_and_zero_external_cdns():
     assert 'href="/static/topbar_widgets.css"' in index_html
     assert 'src="/static/topbar_widgets.js"' in index_html
 
-    # Required DOM IDs present in index.html
+    # Required DOM IDs present in index.html (8-box KPI strip & #qa-initialize removed)
     for required_id in (
-        "tile-active-boards",
         "tile-notifications",
         "tile-notifications-title",
         "tile-notifications-meta",
         "tile-notifications-badge",
         "tile-notifications-dismiss",
+        "notif-popover",
         "quick-actions-strip",
         "qa-discover",
         "qa-refilter",
+        "qa-ai-filter",
         "qa-tailor",
         "qa-batch-apply",
         "qa-maintenance",
+        "qa-run-pipeline",
         "topbar-quota-bar",
         "topbar-quota-groups",
+        "topbar-quota-popover",
     ):
         assert f'id="{required_id}"' in index_html
     assert 'id="topbar-quota-refresh-btn"' not in index_html
+    assert 'id="tile-active-boards"' not in index_html
+    assert 'id="qa-initialize"' not in index_html
 
     # Zero external CDN / external script/stylesheet/font links in all new/modified static assets
     external_ref_re = re.compile(
@@ -353,32 +358,11 @@ def test_active_boards_tile_navigates_and_expands_boards(tmp_path: Path):
             page.route("http://127.0.0.1:8765/**", handle_route)
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
-            # Collapse the boards card and add a closed <details> inside #sources-panel-boards
-            page.evaluate(
-                """() => {
-                    const card = document.getElementById('boards-table-card');
-                    if (card) card.classList.add('is-collapsed');
-                    const panel = document.getElementById('sources-panel-boards');
-                    if (panel) {
-                        const d = document.createElement('details');
-                        d.id = 'test-closed-board-details';
-                        d.innerHTML = '<summary>More</summary><p>Details</p>';
-                        panel.appendChild(d);
-                    }
-                    const otherSubtab = document.querySelector('#sources-subtabs-bar [data-sources-subtab]:not([data-sources-subtab="boards"])');
-                    if (otherSubtab) otherSubtab.click();
-                }"""
-            )
-            assert page.locator("#boards-table-card.is-collapsed").count() == 1
-
-            page.locator("#tile-active-boards").click()
+            # 8-box KPI strip (#tile-active-boards) has been removed; Sources tab still navigates cleanly
+            assert page.locator("#tile-active-boards").count() == 0
+            page.locator('button.tab-btn[data-tab="boards"]').click()
             page.wait_for_selector("#tab-boards.active")
-
-            assert page.locator("#boards-table-card.is-collapsed").count() == 0
-            assert page.locator("#test-closed-board-details[open]").count() == 1
-            boards_btn = page.locator('#sources-subtabs-bar [data-sources-subtab="boards"]')
-            if boards_btn.count() > 0:
-                assert "active" in (boards_btn.get_attribute("class") or "")
+            assert page.locator("#boards-table-card").count() == 1
             assert not errors
         finally:
             browser.close()
@@ -558,9 +542,10 @@ def test_quick_actions_strip_subtitles_endpoints_navigation_and_spinners(tmp_pat
             page.route("http://127.0.0.1:8765/**", handle_route)
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
-            # Verify all 8 tiles & their settings subtitles (#qa-review-answers removed)
+            # Verify all 7 tiles & their settings subtitles (#qa-review-answers and #qa-initialize removed)
             assert page.locator("#qa-review-answers").count() == 0
-            assert page.locator("#quick-actions-strip .quick-action-tile").count() == 8
+            assert page.locator("#qa-initialize").count() == 0
+            assert page.locator("#quick-actions-strip .quick-action-tile").count() == 7
             assert page.locator("#qa-discover-sub").inner_text().strip() == "All sources (2 boards)"
             assert page.locator("#qa-refilter-sub").inner_text().strip() == "engineering · ≥ 65"
             assert page.locator("#qa-ai-filter-sub").inner_text().strip() == "Batch: 20"

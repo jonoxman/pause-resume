@@ -235,8 +235,11 @@ def test_quick_action_circled_svg_arrows_and_tile_overlap(tmp_path: Path) -> Non
                         const ar = arrow.getBoundingClientRect();
                         const pr = prev ? prev.getBoundingClientRect() : null;
                         const nr = next ? next.getBoundingClientRect() : null;
-                        const prevPadRight = prev ? parseFloat(window.getComputedStyle(prev).paddingRight) : 0;
-                        const nextPadLeft = next ? parseFloat(window.getComputedStyle(next).paddingLeft) : 0;
+                        const prevMain = prev ? (prev.querySelector('.qa-main') || prev) : null;
+                        const nextMain = next ? (next.querySelector('.qa-main') || next) : null;
+                        const prevSettings = prev ? prev.querySelector('.qa-settings-btn') : null;
+                        const prevPadRight = (prevMain ? parseFloat(window.getComputedStyle(prevMain).paddingRight) : 0) + (prevSettings ? prevSettings.getBoundingClientRect().width : 0);
+                        const nextPadLeft = nextMain ? parseFloat(window.getComputedStyle(nextMain).paddingLeft) : 0;
                         return {
                             hasSvg: Boolean(svg),
                             hasCircle: Boolean(circle),
@@ -249,7 +252,7 @@ def test_quick_action_circled_svg_arrows_and_tile_overlap(tmp_path: Path) -> Non
                     });
                 }"""
             )
-            assert len(arrow_checks) == 7
+            assert len(arrow_checks) == 6
             for idx, item in enumerate(arrow_checks):
                 assert item["hasSvg"], f"Arrow {idx} missing svg.qa-arrow-svg"
                 assert item["hasCircle"], f"Arrow {idx} missing <circle>"
@@ -442,7 +445,8 @@ def test_quick_settings_persists_toast_and_syncs_settings_and_filters_tabs(tmp_p
             page.route("**/*", handle_route)
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
-            # Change setting inside Quick Action tile -> persists + toast + updates Settings tab without reload
+            # Open split-button popover & change setting inside Quick Action tile -> persists + toast + updates Settings tab without reload
+            page.locator("#qa-discover .qa-settings-btn").click()
             page.locator("#qa-ctl-discover-max-new").select_option("25")
             page.wait_for_function(
                 "() => document.querySelector('#action-notice-bar')?.textContent?.includes('Settings saved to settings.yaml and applied to dashboard actions.')"
@@ -461,7 +465,8 @@ def test_quick_settings_persists_toast_and_syncs_settings_and_filters_tabs(tmp_p
                 }"""
             )
 
-            # Change filter profile inside Quick Action tile -> updates Filters tab without reload
+            # Open split-button popover & change filter profile inside Quick Action tile -> updates Filters tab without reload
+            page.locator("#qa-refilter .qa-settings-btn").click()
             page.locator("#qa-ctl-prefilter-profile").select_option("ml")
             page.wait_for_function(
                 "() => document.querySelector('#qa-ctl-aifilter-profile')?.value === 'ml'"

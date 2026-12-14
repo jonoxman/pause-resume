@@ -295,12 +295,13 @@ def test_quota_tracker_configured_model_families_filtering(tmp_path: Path) -> No
     )
     assert quota_tracker.get_configured_model_families(settings_path) == ["claude_gpt"]
 
-    # Partial override (e.g. only default_model=claude) merges with Gemini defaults -> both families
+    # Only llm.default_model is tracked even when other model keys default to Gemini
     settings_path.write_text(
         yaml.safe_dump({"llm": {"default_model": "claude-opus-4-5"}}),
         encoding="utf-8",
     )
-    assert quota_tracker.get_configured_model_families(settings_path) == ["gemini", "claude_gpt"]
+    assert quota_tracker.get_configured_default_model(settings_path) == "claude-opus-4-5"
+    assert quota_tracker.get_configured_model_families(settings_path) == ["claude_gpt"]
 
     # Unknown model only -> falls back to ["gemini"]
     settings_path.write_text(

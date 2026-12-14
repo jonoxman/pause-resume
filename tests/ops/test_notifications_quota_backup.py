@@ -238,9 +238,14 @@ def test_quota_tracker_filtering_json_and_text_fallback(tmp_path: Path) -> None:
     assert cached["groups"] == res["groups"]
     assert len(calls) == 1
 
-    # Add a Claude model to settings.yaml -> both families returned via text fallback
+    # Adding tailor_fallback_model alone does not change tracked family (only llm.default_model is tracked)
     settings_data = yaml.safe_load(ws["settings_path"].read_text(encoding="utf-8"))
     settings_data["llm"]["tailor_fallback_model"] = "claude-opus-4-5"
+    ws["settings_path"].write_text(yaml.safe_dump(settings_data, sort_keys=False), encoding="utf-8")
+    assert quota_tracker.get_configured_model_families(ws["settings_path"]) == ["gemini"]
+
+    # Switching llm.default_model to Claude -> claude_gpt family returned via text fallback
+    settings_data["llm"]["default_model"] = "claude-opus-4-5"
     ws["settings_path"].write_text(yaml.safe_dump(settings_data, sort_keys=False), encoding="utf-8")
 
     text_output = (
@@ -255,12 +260,13 @@ def test_quota_tracker_filtering_json_and_text_fallback(tmp_path: Path) -> None:
 
     res2 = quota_tracker.refresh_quota(settings_path=ws["settings_path"], runner=fake_text_runner)
     assert res2["ok"] is True
-    assert res2["configured_families"] == ["gemini", "claude_gpt"]
-    assert len(res2["groups"]) == 2
-    assert res2["groups"][1]["family"] == "claude_gpt"
-    assert res2["groups"][1]["weekly_pct"] == 74
-    assert res2["groups"][1]["five_hour_pct"] == 100
-    assert res2["groups"][1]["five_hour_resets"] is None
+    assert res2["default_model"] == "claude-opus-4-5"
+    assert res2["configured_families"] == ["claude_gpt"]
+    assert len(res2["groups"]) == 1
+    assert res2["groups"][0]["family"] == "claude_gpt"
+    assert res2["groups"][0]["weekly_pct"] == 74
+    assert res2["groups"][0]["five_hour_pct"] == 100
+    assert res2["groups"][0]["five_hour_resets"] is None
 
 
 def test_task_runner_triggers_quota_refresh_on_completion(monkeypatch: pytest.MonkeyPatch) -> None:
