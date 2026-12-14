@@ -11,8 +11,9 @@
 
   const NOTIFICATION_KEY_HINTS = {
     resume_layout_overflow: "Fix profile fields to clear",
-    profile_outdated: "Run Pre-Filter to clear",
+    profile_outdated: "Run Keyword Filter to clear",
     custom_ai_instructions: "Click to view",
+    quota_exhausted: "Wait for quota reset to clear",
   };
 
   async function safeGet(url) {
@@ -112,6 +113,132 @@
       dismissBtn.classList.add("hidden");
     }
     metaEl.textContent = getNotificationHint(top);
+    renderNotificationsPopover();
+  }
+
+  function navigateToNotification(notif) {
+    if (!notif || typeof notif !== "object") return;
+    const rawTab = String(notif.target_tab || "").trim();
+    if (!rawTab) return;
+    const resolvedTab = rawTab === "settings" ? "ops" : rawTab;
+    pr().activateTab?.(resolvedTab);
+    if (notif.target_subtab) {
+      switchSubtab(resolvedTab, String(notif.target_subtab).trim());
+    }
+  }
+
+  function setNotifPopoverOpen(open) {
+    const popover = byId("notif-popover");
+    const tile = byId("tile-notifications");
+    if (!popover || !tile) return;
+    popover.classList.toggle("hidden", !open);
+    tile.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  async function dismissNotificationByKey(key, btnEl) {
+    if (!key) return;
+    if (btnEl) btnEl.disabled = true;
+    try {
+      await requestJson(`/api/notifications/${encodeURIComponent(key)}/dismiss`, {
+        method: "POST",
+      });
+      await loadNotifications();
+      if (state.notifications.length <= 1) {
+        setNotifPopoverOpen(false);
+      }
+    } catch (err) {
+      showToast(`Failed to dismiss notification: ${err.message}`, "error");
+    } finally {
+      if (btnEl) btnEl.disabled = false;
+    }
+  }
+
+  function renderNotificationsPopover() {
+    const popover = byId("notif-popover");
+    if (!popover) return;
+    popover.innerHTML = "";
+
+    const list = state.notifications;
+    if (!list.length) {
+      setNotifPopoverOpen(false);
+      return;
+    }
+
+    const header = document.createElement("div");
+    header.className = "topbar-popover-header";
+    const title = document.createElement("span");
+    title.className = "topbar-popover-title";
+    title.textContent = `Active Alerts (${list.length})`;
+    header.appendChild(title);
+    popover.appendChild(header);
+
+    const listEl = document.createElement("div");
+    listEl.className = "notif-popover-list";
+
+    for (const notif of list) {
+      const u = String(notif.urgency || "").toLowerCase();
+      const urgencyCls =
+        u === "red" || u === "critical" || u === "error"
+          ? "notify-red"
+          : u === "yellow" || u === "warn" || u === "warning"
+            ? "notify-yellow"
+            : "notify-clear";
+
+      const item = document.createElement("div");
+      item.className = `notif-popover-item ${urgencyCls}`;
+
+      const itemHead = document.createElement("div");
+      itemHead.className = "notif-popover-item-head";
+
+      const itemTitle = document.createElement("strong");
+      itemTitle.className = "notif-popover-title";
+      itemTitle.textContent = notif.title || notif.label || "Notification";
+      itemHead.appendChild(itemTitle);
+
+      if (notif.dismissible === true) {
+        const dismissItemBtn = document.createElement("button");
+        dismissItemBtn.type = "button";
+        dismissItemBtn.className = "notif-popover-dismiss";
+        dismissItemBtn.setAttribute("aria-label", `Dismiss ${itemTitle.textContent}`);
+        dismissItemBtn.title = "Dismiss";
+        dismissItemBtn.innerHTML = "&times;";
+        dismissItemBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          dismissNotificationByKey(notif.key || notif.id, dismissItemBtn);
+        });
+        itemHead.appendChild(dismissItemBtn);
+      }
+      item.appendChild(itemHead);
+
+      if (notif.message) {
+        const msgEl = document.createElement("div");
+        msgEl.className = "notif-popover-message";
+        msgEl.textContent = notif.message;
+        item.appendChild(msgEl);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "notif-popover-actions";
+      if (notif.target_tab) {
+        const jumpBtn = document.createElement("button");
+        jumpBtn.type = "button";
+        jumpBtn.className = "btn btn-secondary notif-popover-jump";
+        jumpBtn.textContent = "Go to section";
+        jumpBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          setNotifPopoverOpen(false);
+          navigateToNotification(notif);
+        });
+        actions.appendChild(jumpBtn);
+      }
+      if (actions.children.length) {
+        item.appendChild(actions);
+      }
+
+      listEl.appendChild(item);
+    }
+
+    popover.appendChild(listEl);
   }
 
   async function loadNotifications() {
@@ -164,16 +291,15 @@
 
   function handleNotificationTileClick() {
     if (!state.notifications.length) return;
-    const top = state.notifications[0];
-    const rawTab = String(top.target_tab || "").trim();
-    if (!rawTab) return;
-
-    const resolvedTab = rawTab === "settings" ? "ops" : rawTab;
-    pr().activateTab?.(resolvedTab);
-
-    if (top.target_subtab) {
-      switchSubtab(resolvedTab, String(top.target_subtab).trim());
+    if (state.notifications.length > 1) {
+      const popover = byId("notif-popover");
+      if (popover) {
+        setNotifPopoverOpen(popover.classList.contains("hidden"));
+        return;
+      }
     }
+    const top = state.notifications[0];
+    navigateToNotification(top);
   }
 
   async function handleNotificationDismiss(event) {
@@ -181,20 +307,8 @@
     const top = state.notifications[0];
     if (!top || top.dismissible !== true) return;
     const key = top.key || top.id;
-    if (!key) return;
-
     const dismissBtn = byId("tile-notifications-dismiss");
-    if (dismissBtn) dismissBtn.disabled = true;
-    try {
-      await requestJson(`/api/notifications/${encodeURIComponent(key)}/dismiss`, {
-        method: "POST",
-      });
-      await loadNotifications();
-    } catch (err) {
-      showToast(`Failed to dismiss notification: ${err.message}`, "error");
-    } finally {
-      if (dismissBtn) dismissBtn.disabled = false;
-    }
+    await dismissNotificationByKey(key, dismissBtn);
   }
 
   // ---------------------------------------------------------------------------
@@ -276,6 +390,21 @@
     const notifDismiss = byId("tile-notifications-dismiss");
     if (notifDismiss) {
       notifDismiss.addEventListener("click", handleNotificationDismiss);
+    }
+
+    const notifWrap = byId("notif-widget-wrap");
+    if (notifWrap && !notifWrap.dataset.outsideBound) {
+      notifWrap.dataset.outsideBound = "1";
+      document.addEventListener("click", (event) => {
+        if (!notifWrap.contains(event.target)) {
+          setNotifPopoverOpen(false);
+        }
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          setNotifPopoverOpen(false);
+        }
+      });
     }
 
     const boardsTile = byId("tile-active-boards");

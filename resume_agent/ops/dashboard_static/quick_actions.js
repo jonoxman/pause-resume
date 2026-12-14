@@ -399,6 +399,17 @@
     });
   }
 
+  const ACTION_LABELS = {
+    initialize: "Initialize",
+    discover: "Find Jobs",
+    refilter: "Keyword Filter",
+    "ai-filter": "AI Filter",
+    tailor: "Tailor",
+    "batch-apply": "Apply",
+    maintenance: "Maintenance",
+    "run-pipeline": "Run Whole Pipeline",
+  };
+
   function triggerRedTileFeedback(tile, action) {
     if (!tile) return;
     tile.classList.remove("qa-shake");
@@ -423,6 +434,17 @@
         }, 1500);
       }
     }
+
+    const label = ACTION_LABELS[action] || action;
+    const reason = typeof st.reason === "string" ? st.reason.trim() : "";
+    const prereqLabels = prereqs.map((p) => ACTION_LABELS[normalizeTileAction(p)] || p);
+    let msg = `${label} is blocked: prerequisite not met.`;
+    if (reason) {
+      msg = `${label} is blocked: ${reason}`;
+    } else if (prereqLabels.length) {
+      msg = `${label} is blocked: complete ${prereqLabels.join(", ")} first.`;
+    }
+    showToast(msg, "error");
   }
 
   // ---------------------------------------------------------------------------
@@ -1314,7 +1336,11 @@
   function bindKeyActivate(el, handler) {
     if (!el) return;
     el.addEventListener("keydown", (e) => {
-      if (e.target && typeof e.target.closest === "function" && e.target.closest(".qa-controls")) {
+      if (
+        e.target &&
+        typeof e.target.closest === "function" &&
+        e.target.closest(".qa-controls, .qa-controls-popover, .qa-settings-btn")
+      ) {
         return;
       }
       if (e.key === "Enter" || e.key === " ") {
@@ -1324,10 +1350,21 @@
     });
   }
 
+  function closeAllSettingsPopovers(exceptTile = null) {
+    document.querySelectorAll(".quick-action-tile").forEach((tile) => {
+      if (exceptTile && tile === exceptTile) return;
+      const pop = tile.querySelector(".qa-controls-popover");
+      const btn = tile.querySelector(".qa-settings-btn");
+      if (pop) pop.classList.add("hidden");
+      if (btn) btn.setAttribute("aria-expanded", "false");
+      tile.classList.remove("is-settings-open");
+    });
+  }
+
   function renderStepArrows() {
     document.querySelectorAll(".quick-actions-strip .qa-arrow").forEach((el) => {
       el.innerHTML =
-        '<svg class="qa-arrow-svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">' +
+        '<svg class="qa-arrow-svg" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">' +
         '<circle cx="12" cy="12" r="10.5" fill="var(--surface)" stroke="var(--border-strong, var(--border))" stroke-width="1.5"/>' +
         '<path d="M8.5 12h7m0 0-3-3m3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
         "</svg>";
@@ -1342,8 +1379,34 @@
     document.querySelectorAll(".quick-action-tile[data-action]").forEach((tile) => {
       const action = tile.dataset.action;
       if (!action) return;
-      tile.addEventListener("click", () => handleQuickActionClick(action));
+      tile.addEventListener("click", (e) => {
+        if (
+          e.target &&
+          typeof e.target.closest === "function" &&
+          e.target.closest(".qa-controls-popover, .qa-settings-btn")
+        ) {
+          return;
+        }
+        closeAllSettingsPopovers();
+        handleQuickActionClick(action);
+      });
       bindKeyActivate(tile, () => handleQuickActionClick(action));
+
+      const settingsBtn = tile.querySelector(".qa-settings-btn");
+      const popover = tile.querySelector(".qa-controls-popover");
+      if (popover) {
+        stopControlEvents(popover);
+      }
+      if (settingsBtn && popover) {
+        settingsBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const willOpen = popover.classList.contains("hidden");
+          closeAllSettingsPopovers(tile);
+          popover.classList.toggle("hidden", !willOpen);
+          settingsBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+          tile.classList.toggle("is-settings-open", willOpen);
+        });
+      }
     });
 
     const runPipelineTile = byId("qa-run-pipeline");
@@ -1360,8 +1423,15 @@
     document.addEventListener(
       "click",
       (event) => {
-        if (!state.confirmAction && !state.confirmStopAction) return;
         const target = event.target;
+        const inSettings =
+          target && typeof target.closest === "function"
+            ? target.closest(".qa-controls-popover, .qa-settings-btn")
+            : null;
+        if (!inSettings) {
+          closeAllSettingsPopovers();
+        }
+        if (!state.confirmAction && !state.confirmStopAction) return;
         const inTile = target && typeof target.closest === "function" ? target.closest(".quick-action-tile") : null;
         if (inTile) return;
         clearConfirmState();
@@ -1369,6 +1439,12 @@
       },
       true,
     );
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        closeAllSettingsPopovers();
+      }
+    });
   }
 
   window.PauseResumeQuickActions = {

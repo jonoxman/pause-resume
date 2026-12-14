@@ -41,6 +41,12 @@ def create_notifications_quota_router(
 
     @router.get("/api/notifications")
     def get_notifications_endpoint() -> dict[str, Any]:
+        cached_quota = quota_tracker.get_cached_quota(settings_path=_effective_settings_path())
+        if cached_quota is not None:
+            notifications.sync_quota_exhausted_notification(
+                db_path=resolved_db,
+                quota_data=cached_quota,
+            )
         items = notifications.get_active_notifications(
             db_path=resolved_db,
             prompts_dir=resolved_prompts_dir,
@@ -59,16 +65,26 @@ def create_notifications_quota_router(
 
     @router.get("/api/ops/quota")
     def get_quota_endpoint(refresh: bool = Query(default=False)) -> dict[str, Any]:
-        return quota_tracker.get_quota(
+        quota = quota_tracker.get_quota(
             force_refresh=bool(refresh),
             settings_path=_effective_settings_path(),
         )
+        notifications.sync_quota_exhausted_notification(
+            db_path=resolved_db,
+            quota_data=quota,
+        )
+        return quota
 
     @router.post("/api/ops/quota/refresh")
     def refresh_quota_endpoint() -> dict[str, Any]:
-        return quota_tracker.refresh_quota(
+        quota = quota_tracker.refresh_quota(
             settings_path=_effective_settings_path(),
         )
+        notifications.sync_quota_exhausted_notification(
+            db_path=resolved_db,
+            quota_data=quota,
+        )
+        return quota
 
     @router.delete("/api/ops/backups/{filename:path}")
     def delete_backup_endpoint(filename: str) -> dict[str, Any]:

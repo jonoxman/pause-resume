@@ -171,19 +171,23 @@
   async function loadSummary() {
     const data = await apiFetch("/api/summary");
     const sc = data.status_counts || {};
-    el("kpi-tailored").textContent = String(sc.TAILORED ?? 0);
-    el("kpi-ready").textContent = String(sc.READY_FOR_REVIEW ?? 0);
-    el("kpi-submitted").textContent = String(sc.SUBMITTED ?? 0);
-    el("kpi-prefilter").textContent = String(sc.PREFILTER_PASSED ?? 0);
+    const setTextIfPresent = (id, value) => {
+      const node = el(id);
+      if (node) node.textContent = value;
+    };
+    setTextIfPresent("kpi-tailored", String(sc.TAILORED ?? 0));
+    setTextIfPresent("kpi-ready", String(sc.READY_FOR_REVIEW ?? 0));
+    setTextIfPresent("kpi-submitted", String(sc.SUBMITTED ?? 0));
+    setTextIfPresent("kpi-prefilter", String(sc.PREFILTER_PASSED ?? 0));
 
     const bc = data.board_counts || {};
-    el("kpi-boards").textContent = `${bc.active ?? 0} / ${bc.total ?? 0}`;
+    setTextIfPresent("kpi-boards", `${bc.active ?? 0} / ${bc.total ?? 0}`);
 
     const apc = data.answer_pool_counts || {};
     const poolTotal = Number(apc.total ?? 0);
     const poolAuto = Number(apc.auto ?? 0);
-    el("kpi-answer-pool").textContent = String(poolTotal);
-    el("kpi-answer-pool-meta").textContent = `${poolAuto} Auto to review`;
+    setTextIfPresent("kpi-answer-pool", String(poolTotal));
+    setTextIfPresent("kpi-answer-pool-meta", `${poolAuto} Auto to review`);
 
     const runs = data.recent_discovery_runs || [];
     if (window.PauseResumeAnalytics && typeof window.PauseResumeAnalytics.setRuns === "function") {

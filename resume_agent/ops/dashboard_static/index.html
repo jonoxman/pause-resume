@@ -22,230 +22,239 @@
       <nav class="tabs" aria-label="Dashboard sections">
         <button type="button" class="tab-btn" data-tab="jobs">Jobs</button>
         <button type="button" class="tab-btn" data-tab="analytics">Analytics</button>
-        <button type="button" class="tab-btn" data-tab="vault">Q&amp;A</button>
+        <button type="button" class="tab-btn" data-tab="vault">Form Responses</button>
         <button type="button" class="tab-btn" data-tab="resume-bank">Profile</button>
         <button type="button" class="tab-btn" data-tab="filters">Filters</button>
         <button type="button" class="tab-btn" data-tab="boards">Sources</button>
         <button type="button" class="tab-btn" data-tab="operations">Operations</button>
         <button type="button" class="tab-btn" data-tab="ops">Settings</button>
       </nav>
-      <div class="topbar-actions">
-        <button type="button" id="theme-toggle-btn" class="btn btn-secondary icon-btn" aria-label="Toggle color theme" aria-pressed="false" title="Toggle color theme">
-          <svg class="theme-icon-sun hidden" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="4"></circle>
-            <path d="M12 2v2"></path>
-            <path d="M12 20v2"></path>
-            <path d="m4.93 4.93 1.41 1.41"></path>
-            <path d="m17.66 17.66 1.41 1.41"></path>
-            <path d="M2 12h2"></path>
-            <path d="M20 12h2"></path>
-            <path d="m6.34 17.66-1.41 1.41"></path>
-            <path d="m19.07 4.93-1.41 1.41"></path>
-          </svg>
-          <svg class="theme-icon-moon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
-          </svg>
-        </button>
-        <button type="button" id="refresh-btn" class="btn btn-secondary icon-btn" aria-label="Refresh" title="Refresh">
-          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path>
-            <path d="M21 3v5h-5"></path>
-            <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path>
-            <path d="M8 16H3v5"></path>
-          </svg>
-        </button>
+      <div class="topbar-right-controls">
+        <section id="topbar-quota-bar" class="topbar-quota-bar topbar-quota-compact" aria-label="AI Quota" tabindex="0">
+          <span class="quota-bar-label">AI Quota</span>
+          <div id="topbar-quota-groups" class="quota-groups">
+            <span class="quota-muted">Loading...</span>
+          </div>
+          <div id="topbar-quota-popover" class="topbar-popover quota-detail-popover hidden" role="dialog" aria-label="AI Quota details"></div>
+        </section>
+
+        <div class="notif-widget-wrap" id="notif-widget-wrap">
+          <button type="button" class="topbar-notif-pill notify-clear" id="tile-notifications" aria-label="Notifications" aria-haspopup="true" aria-expanded="false">
+            <span class="notif-pill-dot" aria-hidden="true"></span>
+            <span class="notif-title" id="tile-notifications-title">All clear</span>
+            <span id="tile-notifications-badge" class="notif-count-badge hidden"></span>
+          </button>
+          <button type="button" id="tile-notifications-dismiss" class="notif-dismiss-btn hidden" aria-label="Dismiss notification" title="Dismiss">&times;</button>
+          <span id="tile-notifications-meta" class="sr-only">No notifications</span>
+          <div id="notif-popover" class="topbar-popover notif-popover hidden" role="dialog" aria-label="Active notifications"></div>
+        </div>
+
+        <div class="topbar-actions">
+          <button type="button" id="theme-toggle-btn" class="btn btn-secondary icon-btn" aria-label="Toggle color theme" aria-pressed="false" title="Toggle color theme">
+            <svg class="theme-icon-sun hidden" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2"></path>
+              <path d="M12 20v2"></path>
+              <path d="m4.93 4.93 1.41 1.41"></path>
+              <path d="m17.66 17.66 1.41 1.41"></path>
+              <path d="M2 12h2"></path>
+              <path d="M20 12h2"></path>
+              <path d="m6.34 17.66-1.41 1.41"></path>
+              <path d="m19.07 4.93-1.41 1.41"></path>
+            </svg>
+            <svg class="theme-icon-moon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+            </svg>
+          </button>
+          <button type="button" id="refresh-btn" class="btn btn-secondary icon-btn" aria-label="Refresh" title="Refresh">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path>
+              <path d="M21 3v5h-5"></path>
+              <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path>
+              <path d="M8 16H3v5"></path>
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
   </header>
 
   <main class="container">
-    <section class="summary-strip" aria-label="Pipeline Summary">
-      <article class="kpi-card kpi-card-clickable" data-kpi-status="TAILORED" data-filter-status="TAILORED" tabindex="0" role="button">
-        <span class="kpi-label">Tailored</span>
-        <strong class="kpi-value" id="kpi-tailored">0</strong>
-      </article>
-      <article class="kpi-card kpi-card-clickable" data-kpi-status="READY_FOR_REVIEW" data-filter-status="READY_FOR_REVIEW" tabindex="0" role="button">
-        <span class="kpi-label">Ready for Review</span>
-        <strong class="kpi-value" id="kpi-ready">0</strong>
-      </article>
-      <article class="kpi-card kpi-card-clickable" data-kpi-status="SUBMITTED" data-filter-status="SUBMITTED" tabindex="0" role="button">
-        <span class="kpi-label">Submitted</span>
-        <strong class="kpi-value" id="kpi-submitted">0</strong>
-      </article>
-      <article class="kpi-card kpi-card-clickable" data-kpi-status="PREFILTER_PASSED" data-filter-status="PREFILTER_PASSED" tabindex="0" role="button">
-        <span class="kpi-label">Prefilter Passed</span>
-        <strong class="kpi-value" id="kpi-prefilter">0</strong>
-      </article>
-      <article class="kpi-card kpi-card-clickable" id="tile-ai-filtered" data-kpi-status="AI_FILTER_PASSED" tabindex="0" role="button">
-        <span class="kpi-label">AI Filtered</span>
-        <strong class="kpi-value" id="kpi-ai-filtered">0</strong>
-      </article>
-      <article class="kpi-card kpi-card-clickable" id="tile-active-boards" tabindex="0" role="button" aria-label="View Active ATS Boards">
-        <span class="kpi-label">Active Boards</span>
-        <strong class="kpi-value" id="kpi-boards">0 / 0</strong>
-      </article>
-      <article class="kpi-card" id="kpi-answer-pool-card" data-jump-tab="vault">
-        <span class="kpi-label">Answer Pool</span>
-        <strong class="kpi-value" id="kpi-answer-pool">0</strong>
-        <span class="kpi-meta" id="kpi-answer-pool-meta">0 Auto to review</span>
-      </article>
-      <article class="kpi-card kpi-card-notifications notify-clear" id="tile-notifications" tabindex="0" role="button" aria-label="Notifications">
-        <div class="notif-header">
-          <span class="kpi-label">Notifications</span>
-          <div class="notif-header-actions">
-            <span id="tile-notifications-badge" class="notif-count-badge hidden"></span>
-            <button type="button" id="tile-notifications-dismiss" class="notif-dismiss-btn hidden" aria-label="Dismiss notification" title="Dismiss">&times;</button>
-          </div>
-        </div>
-        <strong class="kpi-value notif-title" id="tile-notifications-title">All clear</strong>
-        <span class="kpi-meta notif-meta" id="tile-notifications-meta">No notifications</span>
-      </article>
-    </section>
-
     <div class="quick-actions-section">
-      <div class="quick-actions-header">Quick Actions</div>
       <section id="quick-actions-strip" class="quick-actions-strip" aria-label="Quick Actions">
-        <div class="quick-action-tile" id="qa-initialize" data-action="initialize" role="button" tabindex="0">
-          <div class="qa-head">
-            <span class="qa-title">Initialize</span>
-            <span class="quick-action-spinner hidden" aria-hidden="true"></span>
-          </div>
-          <span class="qa-subtitle" id="qa-initialize-sub">Bootstrap workspace</span>
-          <span class="qa-eligible" id="qa-initialize-eligible">Ready</span>
-        </div>
-        <span class="qa-arrow" aria-hidden="true">&rarr;</span>
-
-        <div class="quick-action-tile" id="qa-discover" data-action="discover" role="button" tabindex="0">
-          <div class="qa-head">
-            <span class="qa-title">Find Jobs</span>
-            <span class="quick-action-spinner hidden" aria-hidden="true"></span>
-          </div>
-          <span class="qa-subtitle" id="qa-discover-sub">All sources</span>
-          <span class="qa-eligible" id="qa-discover-eligible">0 active boards</span>
-          <div class="qa-controls">
-            <div class="qa-control-row">
-              <label class="qa-control-label" for="qa-ctl-discover-max-new">Max New</label>
-              <div class="qa-combo-slot" id="qa-slot-discover-max-new"></div>
+        <div class="quick-action-tile qa-split-tile" id="qa-discover" data-action="discover" role="button" tabindex="0">
+          <div class="qa-main">
+            <div class="qa-head">
+              <span class="qa-title">Find Jobs</span>
+              <span class="quick-action-spinner hidden" aria-hidden="true"></span>
             </div>
-            <div class="qa-control-row">
-              <label class="qa-control-label" for="qa-ctl-discover-runtime">Time Limit</label>
-              <div class="qa-combo-slot" id="qa-slot-discover-runtime"></div>
+            <div class="qa-meta-line">
+              <span class="qa-eligible" id="qa-discover-eligible">0 active boards</span>
+              <span class="qa-subtitle" id="qa-discover-sub">All sources</span>
+            </div>
+          </div>
+          <button type="button" class="qa-settings-btn" aria-label="Find Jobs settings" aria-haspopup="true" aria-expanded="false" title="Find Jobs settings">&#9662;</button>
+          <div class="qa-controls-popover hidden" role="dialog" aria-label="Find Jobs settings">
+            <div class="qa-controls">
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-discover-max-new">Max New</label>
+                <div class="qa-combo-slot" id="qa-slot-discover-max-new"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-discover-runtime">Time Limit</label>
+                <div class="qa-combo-slot" id="qa-slot-discover-runtime"></div>
+              </div>
             </div>
           </div>
         </div>
         <span class="qa-arrow" aria-hidden="true">&rarr;</span>
 
-        <div class="quick-action-tile" id="qa-refilter" data-action="refilter" role="button" tabindex="0">
-          <div class="qa-head">
-            <span class="qa-title">Pre-Filter</span>
-            <span class="quick-action-spinner hidden" aria-hidden="true"></span>
-          </div>
-          <span class="qa-subtitle" id="qa-refilter-sub">Active profile</span>
-          <span class="qa-eligible" id="qa-refilter-eligible">0 eligible</span>
-          <div class="qa-controls">
-            <div class="qa-control-row">
-              <label class="qa-control-label" for="qa-ctl-prefilter-batch">Batch</label>
-              <div class="qa-combo-slot" id="qa-slot-prefilter-batch"></div>
+        <div class="quick-action-tile qa-split-tile" id="qa-refilter" data-action="refilter" role="button" tabindex="0">
+          <div class="qa-main">
+            <div class="qa-head">
+              <span class="qa-title">Keyword Filter</span>
+              <span class="quick-action-spinner hidden" aria-hidden="true"></span>
             </div>
-            <div class="qa-control-row">
-              <label class="qa-control-label" for="qa-ctl-prefilter-profile">Profile</label>
-              <div class="qa-combo-slot" id="qa-slot-prefilter-profile"></div>
-            </div>
-            <div class="qa-control-row">
-              <label class="qa-control-label" for="qa-ctl-prefilter-score">Min Score</label>
-              <div class="qa-combo-slot" id="qa-slot-prefilter-score"></div>
+            <div class="qa-meta-line">
+              <span class="qa-eligible" id="qa-refilter-eligible">0 eligible</span>
+              <span class="qa-subtitle" id="qa-refilter-sub">Active profile</span>
             </div>
           </div>
-        </div>
-        <span class="qa-arrow" aria-hidden="true">&rarr;</span>
-
-        <div class="quick-action-tile" id="qa-ai-filter" data-action="ai-filter" role="button" tabindex="0">
-          <div class="qa-head">
-            <span class="qa-title-wrap">
-              <span class="qa-title">Filter</span>
-              <svg class="qa-ai-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
-            </span>
-            <span class="quick-action-spinner hidden" aria-hidden="true"></span>
-          </div>
-          <span class="qa-subtitle" id="qa-ai-filter-sub">Batch: 20</span>
-          <span class="qa-eligible" id="qa-ai-filter-eligible">0 eligible</span>
-          <div class="qa-controls">
-            <div class="qa-control-row">
-              <label class="qa-control-label" for="qa-ctl-aifilter-batch">Batch</label>
-              <div class="qa-combo-slot" id="qa-slot-aifilter-batch"></div>
-            </div>
-            <div class="qa-control-row">
-              <label class="qa-control-label" for="qa-ctl-aifilter-profile">Profile</label>
-              <div class="qa-combo-slot" id="qa-slot-aifilter-profile"></div>
-            </div>
-            <div class="qa-control-row">
-              <label class="qa-control-label" for="qa-ctl-aifilter-score">Min Fit</label>
-              <div class="qa-combo-slot" id="qa-slot-aifilter-score"></div>
+          <button type="button" class="qa-settings-btn" aria-label="Keyword Filter settings" aria-haspopup="true" aria-expanded="false" title="Keyword Filter settings">&#9662;</button>
+          <div class="qa-controls-popover hidden" role="dialog" aria-label="Keyword Filter settings">
+            <div class="qa-controls">
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-prefilter-batch">Batch</label>
+                <div class="qa-combo-slot" id="qa-slot-prefilter-batch"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-prefilter-profile">Profile</label>
+                <div class="qa-combo-slot" id="qa-slot-prefilter-profile"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-prefilter-score">Min Score</label>
+                <div class="qa-combo-slot" id="qa-slot-prefilter-score"></div>
+              </div>
             </div>
           </div>
         </div>
         <span class="qa-arrow" aria-hidden="true">&rarr;</span>
 
-        <div class="quick-action-tile" id="qa-tailor" data-action="tailor" role="button" tabindex="0">
-          <div class="qa-head">
-            <span class="qa-title-wrap">
-              <span class="qa-title">Tailor</span>
-              <svg class="qa-ai-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
-            </span>
-            <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+        <div class="quick-action-tile qa-split-tile" id="qa-ai-filter" data-action="ai-filter" role="button" tabindex="0">
+          <div class="qa-main">
+            <div class="qa-head">
+              <span class="qa-title-wrap">
+                <span class="qa-title">AI Filter</span>
+                <svg class="qa-ai-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
+              </span>
+              <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+            </div>
+            <div class="qa-meta-line">
+              <span class="qa-eligible" id="qa-ai-filter-eligible">0 eligible</span>
+              <span class="qa-subtitle" id="qa-ai-filter-sub">Batch: 20</span>
+            </div>
           </div>
-          <span class="qa-subtitle" id="qa-tailor-sub">Batch: 3</span>
-          <span class="qa-eligible" id="qa-tailor-eligible">0 eligible</span>
-          <div class="qa-controls">
-            <div class="qa-control-row">
-              <label class="qa-control-label" for="qa-ctl-tailor-batch">Batch</label>
-              <div class="qa-combo-slot" id="qa-slot-tailor-batch"></div>
+          <button type="button" class="qa-settings-btn" aria-label="AI Filter settings" aria-haspopup="true" aria-expanded="false" title="AI Filter settings">&#9662;</button>
+          <div class="qa-controls-popover hidden" role="dialog" aria-label="AI Filter settings">
+            <div class="qa-controls">
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-aifilter-batch">Batch</label>
+                <div class="qa-combo-slot" id="qa-slot-aifilter-batch"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-aifilter-profile">Profile</label>
+                <div class="qa-combo-slot" id="qa-slot-aifilter-profile"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-aifilter-score">Min Fit</label>
+                <div class="qa-combo-slot" id="qa-slot-aifilter-score"></div>
+              </div>
             </div>
           </div>
         </div>
         <span class="qa-arrow" aria-hidden="true">&rarr;</span>
 
-        <div class="quick-action-tile" id="qa-batch-apply" data-action="batch-apply" role="button" tabindex="0">
-          <div class="qa-head">
-            <span class="qa-title-wrap">
-              <span class="qa-title">Apply</span>
-              <svg class="qa-ai-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
-            </span>
-            <span class="quick-action-spinner hidden" aria-hidden="true"></span>
-          </div>
-          <span class="qa-subtitle" id="qa-batch-apply-sub">Limit: 5 &middot; 3 tabs</span>
-          <span class="qa-eligible" id="qa-batch-apply-eligible">0 eligible</span>
-          <div class="qa-controls">
-            <div class="qa-control-row">
-              <label class="qa-control-label" for="qa-ctl-apply-batch">Batch</label>
-              <div class="qa-combo-slot" id="qa-slot-apply-batch"></div>
+        <div class="quick-action-tile qa-split-tile" id="qa-tailor" data-action="tailor" role="button" tabindex="0">
+          <div class="qa-main">
+            <div class="qa-head">
+              <span class="qa-title-wrap">
+                <span class="qa-title">Tailor</span>
+                <svg class="qa-ai-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
+              </span>
+              <span class="quick-action-spinner hidden" aria-hidden="true"></span>
             </div>
-            <div class="qa-control-row">
-              <label class="qa-control-label" for="qa-ctl-apply-draft">AI Draft</label>
-              <div class="qa-combo-slot" id="qa-slot-apply-draft"></div>
+            <div class="qa-meta-line">
+              <span class="qa-eligible" id="qa-tailor-eligible">0 eligible</span>
+              <span class="qa-subtitle" id="qa-tailor-sub">Batch: 3</span>
+            </div>
+          </div>
+          <button type="button" class="qa-settings-btn" aria-label="Tailor settings" aria-haspopup="true" aria-expanded="false" title="Tailor settings">&#9662;</button>
+          <div class="qa-controls-popover hidden" role="dialog" aria-label="Tailor settings">
+            <div class="qa-controls">
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-tailor-batch">Batch</label>
+                <div class="qa-combo-slot" id="qa-slot-tailor-batch"></div>
+              </div>
             </div>
           </div>
         </div>
         <span class="qa-arrow" aria-hidden="true">&rarr;</span>
 
-        <div class="quick-action-tile" id="qa-maintenance" data-action="maintenance" role="button" tabindex="0">
-          <div class="qa-head">
-            <span class="qa-title">Maintenance</span>
-            <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+        <div class="quick-action-tile qa-split-tile" id="qa-batch-apply" data-action="batch-apply" role="button" tabindex="0">
+          <div class="qa-main">
+            <div class="qa-head">
+              <span class="qa-title-wrap">
+                <span class="qa-title">Apply</span>
+                <svg class="qa-ai-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
+              </span>
+              <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+            </div>
+            <div class="qa-meta-line">
+              <span class="qa-eligible" id="qa-batch-apply-eligible">0 eligible</span>
+              <span class="qa-subtitle" id="qa-batch-apply-sub">Limit: 5 &middot; 3 tabs</span>
+            </div>
           </div>
-          <span class="qa-subtitle" id="qa-maintenance-sub">Ghosted: 30d &middot; Keep: 60d</span>
-          <span class="qa-eligible" id="qa-maintenance-eligible">0 tracked</span>
-          <div class="qa-controls">
-            <div class="qa-control-row qa-maint-row">
-              <span class="qa-control-label">Tasks</span>
-              <div class="qa-maint-wrap">
-                <button type="button" id="qa-ctl-maint-btn" class="qa-maint-btn" aria-haspopup="true" aria-expanded="false">4 selected &#9662;</button>
-                <div id="qa-ctl-maint-popover" class="qa-maint-popover hidden" role="group" aria-label="Maintenance tasks">
-                  <label class="qa-maint-opt"><input type="checkbox" value="check_links"> Check Links</label>
-                  <label class="qa-maint-opt"><input type="checkbox" value="mark_ghosted"> Mark Ghosted</label>
-                  <label class="qa-maint-opt"><input type="checkbox" value="cleanup"> Cleanup</label>
-                  <label class="qa-maint-opt"><input type="checkbox" value="backup"> Backup</label>
-                  <label class="qa-maint-opt"><input type="checkbox" value="health_check"> Check Setup Health</label>
+          <button type="button" class="qa-settings-btn" aria-label="Apply settings" aria-haspopup="true" aria-expanded="false" title="Apply settings">&#9662;</button>
+          <div class="qa-controls-popover hidden" role="dialog" aria-label="Apply settings">
+            <div class="qa-controls">
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-apply-batch">Batch</label>
+                <div class="qa-combo-slot" id="qa-slot-apply-batch"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-apply-draft">AI Draft</label>
+                <div class="qa-combo-slot" id="qa-slot-apply-draft"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <span class="qa-arrow" aria-hidden="true">&rarr;</span>
+
+        <div class="quick-action-tile qa-split-tile" id="qa-maintenance" data-action="maintenance" role="button" tabindex="0">
+          <div class="qa-main">
+            <div class="qa-head">
+              <span class="qa-title">Maintenance</span>
+              <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+            </div>
+            <div class="qa-meta-line">
+              <span class="qa-eligible" id="qa-maintenance-eligible">0 tracked</span>
+              <span class="qa-subtitle" id="qa-maintenance-sub">Ghosted: 30d &middot; Keep: 60d</span>
+            </div>
+          </div>
+          <button type="button" class="qa-settings-btn" aria-label="Maintenance tasks" aria-haspopup="true" aria-expanded="false" title="Maintenance tasks">&#9662;</button>
+          <div class="qa-controls-popover hidden" role="dialog" aria-label="Maintenance tasks">
+            <div class="qa-controls">
+              <div class="qa-control-row qa-maint-row">
+                <span class="qa-control-label">Tasks</span>
+                <div class="qa-maint-wrap">
+                  <button type="button" id="qa-ctl-maint-btn" class="qa-maint-btn" aria-haspopup="true" aria-expanded="false">4 selected &#9662;</button>
+                  <div id="qa-ctl-maint-popover" class="qa-maint-list" role="group" aria-label="Maintenance tasks">
+                    <label class="qa-maint-opt"><input type="checkbox" value="check_links"> Check Links</label>
+                    <label class="qa-maint-opt"><input type="checkbox" value="mark_ghosted"> Mark Ghosted</label>
+                    <label class="qa-maint-opt"><input type="checkbox" value="cleanup"> Cleanup</label>
+                    <label class="qa-maint-opt"><input type="checkbox" value="backup"> Backup</label>
+                    <label class="qa-maint-opt"><input type="checkbox" value="health_check"> Check Setup Health</label>
+                  </div>
                 </div>
               </div>
             </div>
@@ -254,21 +263,16 @@
         <span class="qa-arrow" aria-hidden="true">&rarr;</span>
 
         <div class="quick-action-tile qa-tile-pipeline" id="qa-run-pipeline" data-action="run-pipeline" role="button" tabindex="0">
-          <div class="qa-head">
-            <span class="qa-title">Run Whole Pipeline</span>
-            <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+          <div class="qa-main">
+            <div class="qa-head">
+              <span class="qa-title">Run Whole Pipeline</span>
+              <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+            </div>
+            <div class="qa-meta-line">
+              <span class="qa-eligible" id="qa-run-pipeline-eligible">Uses current settings</span>
+              <span class="qa-subtitle" id="qa-run-pipeline-sub">All pipeline steps</span>
+            </div>
           </div>
-          <span class="qa-subtitle" id="qa-run-pipeline-sub">All pipeline steps</span>
-          <span class="qa-eligible" id="qa-run-pipeline-eligible">Uses current settings</span>
-        </div>
-      </section>
-    </div>
-
-    <div class="topbar-quota-section">
-      <section id="topbar-quota-bar" class="topbar-quota-bar" aria-label="AI Quota">
-        <span class="quota-bar-label">AI Quota</span>
-        <div id="topbar-quota-groups" class="quota-groups">
-          <span class="quota-muted">Loading quota...</span>
         </div>
       </section>
     </div>

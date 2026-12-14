@@ -56,59 +56,33 @@ def _classify_group_name(group_name: str) -> Optional[str]:
     return None
 
 
-def get_configured_model_families(
+def get_configured_default_model(
     settings_path: Optional[Path | str] = None,
-) -> list[str]:
-    """Inspects settings.yaml to return the ordered list of configured model families."""
-    models: list[str] = []
+) -> str:
+    """Inspects settings.yaml to return the single configured `llm.default_model` slug."""
     try:
         cfg = config_loader.load_settings(settings_path, missing_ok=True)
     except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
-        logger.debug("Optional settings load for quota families skipped: %s", exc)
+        logger.debug("Optional settings load for default_model skipped: %s", exc)
         cfg = {}
 
     if isinstance(cfg, dict):
         llm_cfg = cfg.get("llm")
         if isinstance(llm_cfg, dict):
-            for key in (
-                "default_model",
-                "fit_model",
-                "tailor_model",
-                "tailor_fallback_model",
-                "answer_drafting_model",
-                "custom_site_assist_model",
-            ):
-                val = llm_cfg.get(key)
-                if isinstance(val, str) and val.strip():
-                    models.append(val.strip())
+            val = llm_cfg.get("default_model")
+            if isinstance(val, str) and val.strip():
+                return val.strip()
 
-        pipe_cfg = cfg.get("pipeline")
-        if isinstance(pipe_cfg, dict):
-            for key in ("fit_model", "tailor_model", "tailor_fallback_model"):
-                val = pipe_cfg.get(key)
-                if isinstance(val, str) and val.strip():
-                    models.append(val.strip())
+    return _DEFAULT_MODEL
 
-        for section_key in ("answer_drafting", "custom_site_assist"):
-            section = cfg.get(section_key)
-            if isinstance(section, dict):
-                val = section.get("model")
-                if isinstance(val, str) and val.strip():
-                    models.append(val.strip())
 
-    if not models:
-        models = [_DEFAULT_MODEL]
-
-    found: set[str] = set()
-    for model_name in models:
-        family = _classify_model_family(model_name)
-        if family:
-            found.add(family)
-
-    if not found:
-        found.add("gemini")
-
-    return [fam for fam in _FAMILY_ORDER if fam in found]
+def get_configured_model_families(
+    settings_path: Optional[Path | str] = None,
+) -> list[str]:
+    """Inspects settings.yaml to return the configured model family for `llm.default_model`."""
+    default_model = get_configured_default_model(settings_path)
+    family = _classify_model_family(default_model) or "gemini"
+    return [family]
 
 
 def _pct_from_fraction(raw: Any) -> Optional[int]:
@@ -246,11 +220,22 @@ def clear_cache() -> None:
         _CACHE.clear()
 
 
+def get_cached_quota(
+    settings_path: Optional[Path | str] = None,
+) -> Optional[dict[str, Any]]:
+    """Returns cached quota data if present without spawning `agy`."""
+    key = _cache_key(settings_path)
+    with _CACHE_LOCK:
+        cached = _CACHE.get(key)
+        return dict(cached) if cached is not None else None
+
+
 def refresh_quota(
     settings_path: Optional[Path | str] = None,
     runner: Optional[Callable[[list[str]], Any]] = None,
 ) -> dict[str, Any]:
     """Queries `agy usage --json`, filters to configured model families, and updates cache."""
+    default_model = get_configured_default_model(settings_path)
     configured_families = get_configured_model_families(settings_path)
     now_iso = _utc_now_iso()
     key = _cache_key(settings_path)
@@ -347,6 +332,7 @@ def refresh_quota(
     result = {
         "ok": True,
         "updated_at": now_iso,
+        "default_model": default_model,
         "configured_families": configured_families,
         "groups": filtered_groups,
         "error": None,

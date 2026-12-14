@@ -13,6 +13,7 @@ from resume_agent.core import db
 PROFILE_OUTDATED_KEY = "profile_outdated"
 CUSTOM_AI_INSTRUCTIONS_KEY = "custom_ai_instructions"
 RESUME_LAYOUT_OVERFLOW_KEY = "resume_layout_overflow"
+QUOTA_EXHAUSTED_KEY = "quota_exhausted"
 _CUSTOM_PROMPT_RENOTIFY_DAYS = 30
 _ALLOWLISTED_PROMPT_KEYS = (
     "fit_scoring",
@@ -40,8 +41,9 @@ CREATE TABLE IF NOT EXISTS notifications (
 
 _NOTIFICATION_HINTS = {
     RESUME_LAYOUT_OVERFLOW_KEY: "Fix profile fields to clear",
-    PROFILE_OUTDATED_KEY: "Run Pre-Filter to clear",
+    PROFILE_OUTDATED_KEY: "Run Keyword Filter to clear",
     CUSTOM_AI_INSTRUCTIONS_KEY: "Click to view",
+    QUOTA_EXHAUSTED_KEY: "Wait for quota reset to clear",
 }
 
 
@@ -297,6 +299,64 @@ def sync_custom_ai_instructions_notification(
         return True
 
     return db._run_write_transaction(db_path, _op)
+
+
+def sync_quota_exhausted_notification(
+    db_path: Path | str = db.DEFAULT_DB_PATH,
+    quota_data: Optional[dict[str, Any]] = None,
+) -> bool:
+    """
+    Syncs the 'quota_exhausted' red notification with configured AI quota.
+    Triggers whenever any configured 5-hour or weekly quota reaches 0% remaining,
+    and auto-clears once quota recovers above 0%.
+    """
+    if not isinstance(quota_data, dict) or not quota_data.get("ok"):
+        return False
+
+    groups = quota_data.get("groups")
+    if not isinstance(groups, list) or not groups:
+        return False
+
+    exhausted_windows: list[str] = []
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        five_hr = group.get("five_hour_pct")
+        weekly = group.get("weekly_pct")
+        if not isinstance(five_hr, bool) and isinstance(five_hr, (int, float)) and five_hr <= 0:
+            if "5-Hour" not in exhausted_windows:
+                exhausted_windows.append("5-Hour")
+        if not isinstance(weekly, bool) and isinstance(weekly, (int, float)) and weekly <= 0:
+            if "Weekly" not in exhausted_windows:
+                exhausted_windows.append("Weekly")
+
+    if not exhausted_windows:
+        clear_notification(db_path, QUOTA_EXHAUSTED_KEY)
+        return False
+
+    now_iso = db.utc_now_iso()
+    windows_text = " / ".join(exhausted_windows)
+
+    def _op(conn: sqlite3.Connection) -> dict[str, Any]:
+        return _upsert_notification(
+            conn,
+            key=QUOTA_EXHAUSTED_KEY,
+            urgency="red",
+            title="AI Quota Exhausted",
+            message=(
+                f"Configured AI quota reached 0% remaining ({windows_text}). "
+                "AI actions are paused until quota resets."
+            ),
+            target_tab="ops",
+            target_subtab=None,
+            dismissible=0,
+            active=1,
+            dismissed_at=None,
+            now_iso=now_iso,
+        )
+
+    db._run_write_transaction(db_path, _op)
+    return True
 
 
 def get_active_notifications(
