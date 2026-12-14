@@ -75,7 +75,7 @@ def _write_filters_and_profile(tmp_path: Path) -> tuple[Path, Path, Path]:
                 "    disallowed_locations: []",
                 "    blocked_companies: []",
                 "    preferred_companies: []",
-                "    min_resume_match_score: 0.0",
+                "    min_resume_match_score: 1",
                 "    min_llm_fit_score: 6",
                 "    custom_llm_notes: ''",
             ]

@@ -230,7 +230,7 @@ class QuickSettingsRequest(BaseModel):
     answer_drafting: Optional[dict[str, Any]] = None
     filters: Optional[dict[str, Any]] = None
     active_profile: Optional[str] = None
-    min_resume_match_score: Optional[float] = None
+    min_resume_match_score: Optional[int] = Field(default=None, ge=1, le=10)
     min_llm_fit_score: Optional[int] = None
 
     @field_validator("min_llm_fit_score", mode="before")
@@ -244,7 +244,7 @@ class QuickSettingsRequest(BaseModel):
     @classmethod
     def _reject_bool_resume_score(cls, value: Any) -> Any:
         if isinstance(value, bool):
-            raise ValueError("min_resume_match_score must be a number, not bool.")
+            raise ValueError("min_resume_match_score must be an integer, not bool.")
         return value
 
 

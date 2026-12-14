@@ -66,7 +66,7 @@ def _validate_single_filter_profile(profile: Any, path_label: str) -> dict[str, 
     _require_str(prof["custom_llm_notes"], f"{path_label}.custom_llm_notes", allow_empty=True)
 
     optional_specs = {
-        "min_resume_match_score": (None, _validate_optional_unit_float),
+        "min_resume_match_score": (None, _validate_optional_score_1_to_10),
         "enforce_degree_match": (True, _require_bool),
         "disallowed_locations": ([], lambda v, lbl: _require_str_list(v, lbl, allow_empty_list=True)),
     }
@@ -78,14 +78,24 @@ def _validate_single_filter_profile(profile: Any, path_label: str) -> dict[str, 
     return prof
 
 
-def _validate_optional_unit_float(val: Any, path_label: str) -> Optional[float]:
+def _validate_optional_score_1_to_10(val: Any, path_label: str) -> Optional[int]:
     if val is None:
         return None
-    if not _is_number_not_bool(val) or not (0.0 <= float(val) <= 1.0):
+    if isinstance(val, bool):
         raise ConfigValidationError(
-            f"{path_label}: expected float between 0.0 and 1.0 or null, got {val!r}."
+            f"{path_label}: expected integer between 1 and 10 or null, got {val!r}."
         )
-    return float(val)
+    if isinstance(val, float) and 0.0 < val < 1.0:
+        return max(1, min(10, round(val * 10)))
+    if not _is_int_not_bool(val) or not (1 <= int(val) <= 10):
+        raise ConfigValidationError(
+            f"{path_label}: expected integer between 1 and 10 or null, got {val!r}."
+        )
+    return int(val)
+
+
+# Backward-compatible alias for config_loader.__init__ / validators.__init__ re-exports.
+_validate_optional_unit_float = _validate_optional_score_1_to_10
 
 
 def validate_filters_data(data: Any, source_label: str = "filters.yaml") -> dict[str, Any]:

@@ -31,7 +31,7 @@ def _setup_dashboard_client(tmp_path: Path, monkeypatch) -> tuple[TestClient, Pa
                 "blocked_companies": ["BadCo"],
                 "max_years_experience": 5,
                 "enforce_degree_match": False,
-                "min_resume_match_score": 0.5,
+                "min_resume_match_score": 5,
                 "min_llm_fit_score": 6,
                 "custom_llm_notes": "Focus on distributed systems.",
             }

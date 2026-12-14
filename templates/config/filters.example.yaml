@@ -34,7 +34,7 @@ profiles:
     disallowed_locations: []
     blocked_companies: []
     preferred_companies: []
-    min_resume_match_score: 0.15    # BM25 + skill-overlap floor against your resume bank (0.0..1.0 or null)
+    min_resume_match_score: 2       # BM25 + skill-overlap floor against your resume bank (1..10 or null)
     enforce_degree_match: true      # Rejects PhD-only roles unless your resume bank includes a PhD
     min_llm_fit_score: 7            # Minimum 1..10 LLM score required to compile a tailored resume
     custom_llm_notes: ""

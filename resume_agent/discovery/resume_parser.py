@@ -377,12 +377,12 @@ def _skill_present_in_text(skill: str, job_text_lower: str, job_tokens_set: set[
 
 def compute_resume_match_breakdown(job_text: str, parsed_resume: ParsedResume) -> dict[str, object]:
     """
-    Computes deterministic BM25 + skill-overlap score in [0.0, 1.0] along with
+    Computes deterministic BM25 + skill-overlap score in [1, 10] along with
     component breakdown (`score`, `bm25_norm`, `skill_norm`, `matched_skills`, `skill_target`).
     """
     if not job_text or not parsed_resume.corpus_tokens:
         return {
-            "score": 0.0,
+            "score": 1,
             "bm25_norm": 0.0,
             "skill_norm": 0.0,
             "matched_skills": [],
@@ -392,7 +392,7 @@ def compute_resume_match_breakdown(job_text: str, parsed_resume: ParsedResume) -
     job_tokens = tokenize_text(job_text)
     if not job_tokens:
         return {
-            "score": 0.0,
+            "score": 1,
             "bm25_norm": 0.0,
             "skill_norm": 0.0,
             "matched_skills": [],
@@ -453,7 +453,8 @@ def compute_resume_match_breakdown(job_text: str, parsed_resume: ParsedResume) -
         skill_norm = 0.0
 
     combined = 0.65 * bm25_norm + 0.35 * skill_norm
-    final_score = round(min(1.0, max(0.0, combined)), 6)
+    raw_score = min(1.0, max(0.0, combined))
+    final_score = max(1, min(10, round(raw_score * 9) + 1))
     return {
         "score": final_score,
         "bm25_norm": round(bm25_norm, 4),
@@ -463,8 +464,8 @@ def compute_resume_match_breakdown(job_text: str, parsed_resume: ParsedResume) -
     }
 
 
-def compute_resume_match_score(job_text: str, parsed_resume: ParsedResume) -> float:
+def compute_resume_match_score(job_text: str, parsed_resume: ParsedResume) -> int:
     """
-    Computes a deterministic pure-Python BM25 + normalized skill-overlap score in [0.0, 1.0].
+    Computes a deterministic pure-Python BM25 + normalized skill-overlap score in [1, 10].
     """
-    return float(compute_resume_match_breakdown(job_text, parsed_resume)["score"])
+    return int(compute_resume_match_breakdown(job_text, parsed_resume)["score"])

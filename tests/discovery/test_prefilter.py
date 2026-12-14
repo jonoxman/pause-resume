@@ -244,8 +244,12 @@ def test_resume_parser_includes_all_projects_and_scores_bm25():
         "Registered Nurse: Provide bedside clinical patient care in hospital ICU.",
         parsed,
     )
-    assert relevant_score >= 0.30
-    assert unrelated_score < 0.15
+    assert isinstance(relevant_score, int)
+    assert isinstance(unrelated_score, int)
+    assert 1 <= relevant_score <= 10
+    assert 1 <= unrelated_score <= 10
+    assert relevant_score >= 3
+    assert unrelated_score == 1
     assert relevant_score > unrelated_score
 
 
@@ -255,7 +259,7 @@ def test_eligibility_knockout_degree_gate_and_resume_score_gate(tmp_path: Path):
     from resume_agent.ops import daily_pipeline
 
     parsed = resume_parser.parse_resume_bank(Path("templates/resume_bank"))
-    prof = _sample_profile(min_resume_match_score=0.15, enforce_degree_match=True)
+    prof = _sample_profile(min_resume_match_score=2, enforce_degree_match=True)
 
     candidate_profile = {
         "work_authorization": {
@@ -321,7 +325,7 @@ def test_eligibility_knockout_degree_gate_and_resume_score_gate(tmp_path: Path):
             "role": "Software Engineer",
             "raw_text": "Python and SQL for mainframe COBOL payroll billing systems.",
         },
-        _sample_profile(min_resume_match_score=0.50),
+        _sample_profile(min_resume_match_score=5),
         parsed_resume=parsed,
     )
     assert s_low_bm25 == "REJECTED_RULES"
@@ -350,7 +354,7 @@ def test_eligibility_knockout_degree_gate_and_resume_score_gate(tmp_path: Path):
 
     # filters.example.yaml validates cleanly with new schema fields
     loaded = config_loader.load_filters(Path("templates/config/filters.example.yaml"))
-    assert loaded["profiles"]["default"]["min_resume_match_score"] == 0.15
+    assert loaded["profiles"]["default"]["min_resume_match_score"] == 2
     assert loaded["profiles"]["default"]["enforce_degree_match"] is True
     assert loaded["profiles"]["default"]["disallowed_locations"] == []
 
@@ -631,6 +635,7 @@ def test_run_prefilter_persists_deterministic_fit_and_pay_without_overwriting_ll
     assert job["status"] == "PREFILTER_PASSED"
     assert job["fit_score"] == 9
     assert job["fit_reason"] == "AI fit: Strong Python and PyTorch alignment with candidate projects."
-    assert job["resume_match_score"] is not None and job["resume_match_score"] > 0.0
+    assert isinstance(job["resume_match_score"], int)
+    assert 1 <= job["resume_match_score"] <= 10
     assert (job["deterministic_fit_reason"] or "").startswith("Rule pass:")
     assert job["pay_display"] == "80000-120000 CAD/year"

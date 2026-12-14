@@ -103,7 +103,7 @@ def _format_deterministic_reason(
     *,
     rule_eval: Optional[tuple[str, str]] = None,
 ) -> str:
-    score = float(breakdown["score"])
+    score = int(breakdown["score"])
     bm25_norm = float(breakdown["bm25_norm"])
     skill_norm = float(breakdown["skill_norm"])
     matched_skills = list(breakdown["matched_skills"])
@@ -117,7 +117,7 @@ def _format_deterministic_reason(
         skills_desc = f"0/{skill_target} matched"
 
     reason = (
-        f"Match score {score:.2f} "
+        f"Resume match {score}/10 "
         f"(BM25={bm25_norm:.2f} [65%], Skills={skill_norm:.2f} [35%]: {skills_desc})"
     )
     if rule_eval is not None:
@@ -142,15 +142,15 @@ def recalculate_deterministic_fit(
     parsed_resume = _resolve_parsed_resume(cfg)
 
     if parsed_resume is None:
-        score = 0.0
-        reason = "Resume bank not found; deterministic score 0.00 (BM25=0.00, Skills=0.00)."
+        score = 1
+        reason = "Resume bank not found; deterministic score 1/10 (BM25=0.00, Skills=0.00)."
     else:
         raw_text = job.get("raw_text") or ""
         body_text = "\n".join(prefilter._strip_metadata_header(raw_text))
         title_header = prefilter.extract_title_header(job)
         job_text = f"{title_header}\n{body_text}".strip()
         breakdown = resume_parser.compute_resume_match_breakdown(job_text, parsed_resume)
-        score = float(breakdown["score"])
+        score = int(breakdown["score"])
 
         rule_eval: Optional[tuple[str, str]] = None
         filter_profile, candidate_profile = _load_optional_filter_and_profile(cfg)
@@ -171,7 +171,7 @@ def recalculate_deterministic_fit(
         conn=active_conn,
     )
     return {
-        "resume_match_score": float(score),
+        "resume_match_score": int(score),
         "deterministic_fit_reason": reason,
         "job": updated_job,
     }
