@@ -103,9 +103,9 @@ def test_topbar_static_assets_present_and_zero_external_cdns():
         "qa-maintenance",
         "topbar-quota-bar",
         "topbar-quota-groups",
-        "topbar-quota-refresh-btn",
     ):
         assert f'id="{required_id}"' in index_html
+    assert 'id="topbar-quota-refresh-btn"' not in index_html
 
     # Zero external CDN / external script/stylesheet/font links in all new/modified static assets
     external_ref_re = re.compile(
@@ -693,6 +693,9 @@ def test_topbar_quota_bar_thresholds_refresh_and_unavailable(tmp_path: Path):
             page.route("http://127.0.0.1:8765/**", handle_route)
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
+            # Separate quota refresh button intentionally removed; refresh uses #refresh-btn & pr:ai-task-done
+            assert page.locator("#topbar-quota-refresh-btn").count() == 0
+
             # Verify only configured model families render
             pills = page.locator("#topbar-quota-groups .quota-group-pill")
             assert pills.count() == 2
@@ -734,12 +737,14 @@ def test_topbar_quota_bar_thresholds_refresh_and_unavailable(tmp_path: Path):
             assert refreshed.nth(1).locator(".quota-bar-pct").inner_text().strip() == "12%"
             assert "quota-red" in (refreshed.nth(1).locator(".quota-bar-fill").get_attribute("class") or "")
 
-            # Unavailable agy handled gracefully
+            # Unavailable agy handled gracefully via #refresh-btn
+            before_refresh_count = len(refresh_calls)
             quota_state["payload"] = {"available": False, "message": "agy CLI unavailable"}
-            page.locator("#topbar-quota-refresh-btn").click()
+            page.locator("#refresh-btn").click()
             page.wait_for_function(
                 "() => document.querySelector('#topbar-quota-groups .quota-muted')?.textContent?.includes('agy CLI unavailable')"
             )
+            assert len(refresh_calls) > before_refresh_count
             assert page.locator("#topbar-quota-groups .quota-group-pill").count() == 0
             assert not errors
         finally:

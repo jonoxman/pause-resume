@@ -598,6 +598,8 @@ def test_two_line_quota_bars_thresholds_clamping_and_missing_fields(tmp_path: Pa
             page.route("**/*", handle_route)
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
+            assert page.locator("#topbar-quota-refresh-btn").count() == 0
+
             pills = page.locator("#topbar-quota-groups .quota-group-pill")
             assert pills.count() == 5
 
@@ -641,14 +643,14 @@ def test_two_line_quota_bars_thresholds_clamping_and_missing_fields(tmp_path: Pa
 
             assert pills.nth(4).locator(".quota-muted").inner_text().strip() == "N/A"
 
-            # Empty groups state
+            # Empty groups state (refreshed via #refresh-btn)
             quota_payload.update({"available": True, "groups": [], "message": "No configured model families"})
-            page.locator("#topbar-quota-refresh-btn").click()
+            page.locator("#refresh-btn").click()
             page.wait_for_function("() => document.querySelector('#topbar-quota-groups .quota-muted')?.textContent?.includes('No configured model families')")
 
-            # Unavailable state
+            # Unavailable state (refreshed via AI task completion)
             quota_payload.update({"available": False, "message": "Quota offline"})
-            page.locator("#topbar-quota-refresh-btn").click()
+            page.evaluate("() => window.dispatchEvent(new CustomEvent('pr:ai-task-done', { detail: { task: 'filter' } }))")
             page.wait_for_function("() => document.querySelector('#topbar-quota-groups .quota-muted')?.textContent?.includes('Quota offline')")
             assert not page_errors
         finally:
