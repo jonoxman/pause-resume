@@ -261,9 +261,11 @@ def test_settings_reorg_static_structure_and_zero_cdns(tmp_path: Path) -> None:
     assert '"Run AI Answer Drafting"' in apply_slice
     assert "pipe.run_answer_drafting" in apply_slice
 
-    # System subtab has Pipeline Execution & Paths without run_stale_check_before_tailor or run_answer_drafting
+    # System subtab hides Pipeline Execution & Paths and internal log/backup paths (UX-2.5)
     sys_fn = _extract_js_block(js, "function renderSystemScheduler(container, s)")
-    for expected in (
+    assert '"Dashboard Server"' in sys_fn
+    assert '"Windows Task Scheduler"' in sys_fn
+    for hidden in (
         '"Pipeline Execution & Paths"',
         "pipe.lockfile_path",
         "pipe.digest_dir",
@@ -271,10 +273,10 @@ def test_settings_reorg_static_structure_and_zero_cdns(tmp_path: Path) -> None:
         "maint.log_dir",
         "maint.log_max_bytes",
         "maint.log_backup_count",
+        "pipe.run_stale_check_before_tailor",
+        "pipe.run_answer_drafting",
     ):
-        assert expected in sys_fn
-    assert "pipe.run_stale_check_before_tailor" not in sys_fn
-    assert "pipe.run_answer_drafting" not in sys_fn
+        assert hidden not in sys_fn
 
 
 # ---------------------------------------------------------------------------
@@ -314,31 +316,39 @@ def test_browser_ai_settings_subtab_order_and_toast(tmp_path: Path) -> None:
             assert ai_btn.inner_text().strip() == "AI Settings"
             ai_btn.click()
             page.wait_for_selector('#settings-subtabs-bar [data-subtab="ai-prompts"].active')
+            details_loc = page.locator("details.settings-advanced-prompts-details")
+            details_loc.wait_for()
+            assert details_loc.get_attribute("open") is None
+
+            # Expand Advanced: AI Instructions fold-out
+            page.locator("summary.settings-advanced-prompts-summary").click()
             page.wait_for_selector('.settings-prompt-card[data-prompt-key="fit_scoring"]')
 
-            # Verify ordering: LLM Configuration -> Answer Drafting -> red warning banner -> prompt editors
+            # Verify ordering: LLM Configuration -> Answer Drafting -> Advanced: AI Instructions (warning -> prompts)
             order_ok = page.evaluate(
                 """() => {
                     const body = document.querySelector('#settings-config-panels .settings-config-body');
                     const children = Array.from(body.children);
                     const llmIdx = children.findIndex(el => el.querySelector('h2')?.textContent === 'LLM Configuration');
                     const draftIdx = children.findIndex(el => el.querySelector('h2')?.textContent === 'Answer Drafting');
-                    const warnIdx = children.findIndex(el => el.classList.contains('danger-zone-warning') && el.getAttribute('role') === 'alert');
-                    const promptsIdx = children.findIndex(el => el.classList.contains('settings-prompts-list'));
-                    return llmIdx !== -1 && draftIdx !== -1 && warnIdx !== -1 && promptsIdx !== -1
-                        && llmIdx < draftIdx && draftIdx < warnIdx && warnIdx < promptsIdx;
+                    const detailsIdx = children.findIndex(el => el.classList.contains('settings-advanced-prompts-details'));
+                    const detailsBody = detailsIdx !== -1 ? children[detailsIdx].querySelector('.rb-panel-body') : null;
+                    const dChildren = detailsBody ? Array.from(detailsBody.children) : [];
+                    const warnIdx = dChildren.findIndex(el => el.classList.contains('danger-zone-warning') && el.getAttribute('role') === 'alert');
+                    const promptsIdx = dChildren.findIndex(el => el.classList.contains('settings-prompts-list'));
+                    return llmIdx !== -1 && draftIdx !== -1 && detailsIdx !== -1 && warnIdx !== -1 && promptsIdx !== -1
+                        && llmIdx < draftIdx && draftIdx < detailsIdx && warnIdx < promptsIdx;
                 }"""
             )
             assert order_ok is True
 
-            # Edit LLM overrides & Answer Drafting and save -> toast confirmation, no inline banner
+            # Edit single Model Slug & CLI Command and save -> toast confirmation, no inline banner
             def fill_field(label_text: str, value: str) -> None:
                 row = page.locator("#tab-ops .setting-row", has=page.locator("label", has_text=label_text)).first
                 row.locator("input").fill(value)
 
-            fill_field("AI Filter Fit Model (Optional)", "gpt-5.4-nano")
-            fill_field("Tailor Model (Optional)", "claude-sonnet-4")
-            fill_field("Tailor Fallback Model (Optional)", "gpt-5.4")
+            fill_field("Model Slug", "claude-sonnet-4")
+            fill_field("CLI Command", "agy")
 
             page.click("#settings-save-btn")
             page.wait_for_selector("#action-notice-bar.action-notice-bar.success")
@@ -346,14 +356,13 @@ def test_browser_ai_settings_subtab_order_and_toast(tmp_path: Path) -> None:
 
             put_settings = [body for m, p, body in recorded_calls if m == "PUT" and p == "/api/settings"]
             assert len(put_settings) == 1
-            assert put_settings[0]["llm"]["fit_model"] == "gpt-5.4-nano"
-            assert put_settings[0]["llm"]["tailor_model"] == "claude-sonnet-4"
-            assert put_settings[0]["llm"]["tailor_fallback_model"] == "gpt-5.4"
+            assert put_settings[0]["llm"]["default_model"] == "claude-sonnet-4"
+            assert put_settings[0]["llm"]["cli_command"] == "agy"
 
             # Save & reset a prompt -> toast confirmation, no inline banner
             prompt_card = page.locator('.settings-prompt-card[data-prompt-key="fit_scoring"]')
             prompt_card.locator("textarea").fill("Custom fit prompt")
-            prompt_card.locator("button", has_text="Save").click()
+            prompt_card.locator("button", has_text="Save Instruction").click()
             page.wait_for_selector("#action-notice-bar.action-notice-bar.success")
             assert page.locator("#settings-config-panels .settings-banner").count() == 0
 
@@ -425,9 +434,9 @@ def test_browser_pipeline_and_system_subtabs(tmp_path: Path) -> None:
             fill_field("Ingested Jobs Cache Expiry (days)", "21")
             fill_field("Mark Stale After (days)", "5")
 
-            # Pre-Filter fields
+            # Pre-Filter fields (Highlight Yellow Threshold is hidden per UX-2.8)
             fill_field("Pre-Filter Batch Size (0 = all)", "25")
-            fill_field("Highlight Yellow Threshold (eligible jobs)", "30")
+            assert page.locator("#tab-ops .setting-row label", has_text="Highlight Yellow Threshold").count() == 0
 
             # Tailor fields (stale check, allow without AI filter, multi-page)
             toggle_field("Allow tailoring without AI filter", True)
@@ -442,39 +451,36 @@ def test_browser_pipeline_and_system_subtabs(tmp_path: Path) -> None:
             page.wait_for_selector("#action-notice-bar.action-notice-bar.success")
             assert page.locator("#settings-config-panels .settings-banner").count() == 0
 
-            # Switch to System subtab and verify Pipeline Execution & Paths without moved checkboxes
+            # Switch to System subtab and verify Pipeline Execution & Paths is hidden (UX-2.5)
             page.click('#settings-subtabs-bar [data-subtab="system-scheduler"]')
             page.wait_for_selector('#settings-subtabs-bar [data-subtab="system-scheduler"].active')
 
             sys_titles = page.locator("#tab-ops section.card .card-header h2").all_inner_texts()
-            assert "Pipeline Execution & Paths" in sys_titles
+            assert "Dashboard Server" in sys_titles
+            assert "Windows Task Scheduler" in sys_titles
+            assert "Pipeline Execution & Paths" not in sys_titles
             sys_labels = page.locator("#tab-ops .setting-row label").all_inner_texts()
-            assert "Lockfile Path" in sys_labels
-            assert "Digest Directory" in sys_labels
+            assert "Lockfile Path" not in sys_labels
+            assert "Digest Directory" not in sys_labels
             assert "Run Stale Check Before Tailor" not in sys_labels
             assert "Run AI Answer Drafting" not in sys_labels
 
-            fill_field("Lockfile Path", "custom/pipeline.lock")
-            fill_field("Digest Directory", "custom/digests")
-            page.click("#settings-save-btn")
-            page.wait_for_selector("#action-notice-bar.action-notice-bar.success")
-
             put_calls = [body for m, p, body in recorded_calls if m == "PUT" and p == "/api/settings"]
-            assert len(put_calls) == 2
+            assert len(put_calls) == 1
             latest = put_calls[-1]
             assert latest["pipeline"]["discover_max_new_jobs"] == 75
             assert latest["pipeline"]["discover_max_runtime_sec"] == 600
             assert latest["pipeline"]["ingested_cache_ttl_days"] == 21
             assert latest["pipeline"]["status_stale_days"] == 5
             assert latest["pipeline"]["prefilter_batch_size"] == 25
-            assert latest["pipeline"]["status_many_candidates_threshold"] == 30
+            assert latest["pipeline"]["status_many_candidates_threshold"] == 20
             assert latest["pipeline"]["allow_tailor_without_ai_filter"] is True
             assert latest["pipeline"]["run_stale_check_before_tailor"] is False
             assert latest["pipeline"]["allow_multi_page_resume"] is True
             assert latest["pipeline"]["max_resume_pages"] == 4
             assert latest["pipeline"]["run_answer_drafting"] is False
-            assert latest["pipeline"]["lockfile_path"] == "custom/pipeline.lock"
-            assert latest["pipeline"]["digest_dir"] == "custom/digests"
+            assert latest["pipeline"]["lockfile_path"] == "data/pipeline.lock"
+            assert latest["pipeline"]["digest_dir"] == "data/digests"
 
             assert console_errors == []
             assert page_errors == []

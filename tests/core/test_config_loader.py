@@ -104,17 +104,19 @@ def test_default_path_constants_track_resume_agent_user_dir(monkeypatch: pytest.
 
 def test_settings_defaults_validation_and_legacy_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     tpl = config_loader.load_settings(PROJECT_ROOT / "templates" / "config" / "settings.example.yaml")
+    assert set(tpl["llm"].keys()) == {"cli_command", "default_model"}
     assert tpl["llm"]["cli_command"] == "agy"
     assert tpl["llm"]["default_model"] == "gemini-4-hydrogen-low"
     assert tpl["pipeline"]["max_tailor_per_run"] == 5
     assert tpl["pipeline"]["tailor_batch_size"] == 3
-    assert tpl["pipeline"]["fit_model"] == "gemini-4-hydrogen-low"
-    assert tpl["pipeline"]["tailor_fallback_model"] == "gemini-4-hydrogen-medium"
+    assert "fit_model" not in tpl["pipeline"]
+    assert "tailor_fallback_model" not in tpl["pipeline"]
 
     defaults = config_loader.validate_settings_data({})
     assert defaults["pipeline"]["max_tailor_per_run"] == 5
     assert defaults["pipeline"]["tailor_batch_size"] == 3
-    assert defaults["answer_drafting"]["cli_command"] == "agy"
+    assert "cli_command" not in defaults["answer_drafting"]
+    assert "model" not in defaults["answer_drafting"]
     assert defaults["answer_drafting"]["enabled"] is False
     assert defaults["answer_drafting"]["auto_draft_on_apply"] is False
     assert tpl["answer_drafting"]["enabled"] is False

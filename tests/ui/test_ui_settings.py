@@ -134,7 +134,7 @@ def test_settings_tab_js_served_and_valid(tmp_path: Path) -> None:
     assert "safety.never_auto_submit" in js
     assert "safety.block_linkedin_automation" in js
     assert "next dashboard restart" in js
-    assert "setup_scheduler.bat --install" in js
+    assert "setup_scheduler.bat --install" not in js
     assert "/api/settings" in js
 
     # Card / header / single-column setting-row layout
@@ -474,7 +474,6 @@ def test_settings_reorg_pipeline_ai_settings_and_system_paths(tmp_path: Path) ->
         "pipe.ingested_cache_ttl_days",
         "pipe.status_stale_days",
         "pipe.prefilter_batch_size",
-        "pipe.status_many_candidates_threshold",
         "pipe.run_stale_check_before_tailor",
         "pipe.run_answer_drafting",
         '"Run AI Answer Drafting"',
@@ -483,29 +482,42 @@ def test_settings_reorg_pipeline_ai_settings_and_system_paths(tmp_path: Path) ->
     ):
         assert key in pipe_fn, f"Missing {key} in renderAiPipeline"
 
-    # Paths & LLM models moved out of renderAiPipeline
-    assert "pipe.lockfile_path" not in pipe_fn
-    assert "pipe.digest_dir" not in pipe_fn
-    assert "llm.fit_model" not in pipe_fn
-    assert "llm.tailor_model" not in pipe_fn
+    # Low-level worker/timeout/threshold knobs & paths & LLM models hidden/moved out of renderAiPipeline
+    for hidden_key in (
+        "pipe.status_many_candidates_threshold",
+        "pipe.fit_max_workers",
+        "pipe.fit_timeout_sec",
+        "pipe.tailor_max_workers",
+        "pipe.tailor_timeout_sec",
+        "maint.link_check_timeout_sec",
+        "maint.link_check_max_workers",
+        "pipe.lockfile_path",
+        "pipe.digest_dir",
+        "llm.fit_model",
+        "llm.tailor_model",
+    ):
+        assert hidden_key not in pipe_fn
 
-    # 2. System subtab holds lockfile_path & digest_dir
+    # 2. System subtab hides internal paths/log rotation (UX-2.5)
     sys_fn = _extract_js_block(js, "function renderSystemScheduler(container, s)")
-    assert "pipe.lockfile_path" in sys_fn
-    assert "pipe.digest_dir" in sys_fn
+    assert "pipe.lockfile_path" not in sys_fn
+    assert "pipe.digest_dir" not in sys_fn
     assert "pipe.run_stale_check_before_tailor" not in sys_fn
     assert "pipe.run_answer_drafting" not in sys_fn
 
-    # 3. AI Settings holds LLM config + Answer Drafting
+    # 3. AI Settings holds single LLM config + Answer Drafting (UX-2.6)
     ai_fn = _extract_js_block(js, "function renderAiSettingsConfig(container, s)")
     for key in (
         "llm.default_model",
         "llm.cli_command",
+        "draft.enabled",
+    ):
+        assert key in ai_fn, f"Missing {key} in renderAiSettingsConfig"
+    for removed_key in (
         "llm.fit_model",
         "llm.tailor_model",
         "llm.tailor_fallback_model",
         "llm.answer_drafting_model",
         "llm.custom_site_assist_model",
-        "draft.enabled",
     ):
-        assert key in ai_fn, f"Missing {key} in renderAiSettingsConfig"
+        assert removed_key not in ai_fn
