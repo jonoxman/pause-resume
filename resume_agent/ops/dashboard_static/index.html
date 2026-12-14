@@ -108,23 +108,61 @@
     <div class="quick-actions-section">
       <div class="quick-actions-header">Quick Actions</div>
       <section id="quick-actions-strip" class="quick-actions-strip" aria-label="Quick Actions">
-        <button type="button" class="quick-action-tile" id="qa-discover" data-action="discover">
+        <div class="quick-action-tile" id="qa-initialize" data-action="initialize" role="button" tabindex="0">
+          <div class="qa-head">
+            <span class="qa-title">Initialize</span>
+            <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+          </div>
+          <span class="qa-subtitle" id="qa-initialize-sub">Bootstrap workspace</span>
+          <span class="qa-eligible" id="qa-initialize-eligible">Ready</span>
+        </div>
+        <span class="qa-arrow" aria-hidden="true">&rarr;</span>
+
+        <div class="quick-action-tile" id="qa-discover" data-action="discover" role="button" tabindex="0">
           <div class="qa-head">
             <span class="qa-title">Find Jobs</span>
             <span class="quick-action-spinner hidden" aria-hidden="true"></span>
           </div>
           <span class="qa-subtitle" id="qa-discover-sub">All sources</span>
           <span class="qa-eligible" id="qa-discover-eligible">0 active boards</span>
-        </button>
-        <button type="button" class="quick-action-tile" id="qa-refilter" data-action="refilter">
+          <div class="qa-controls">
+            <div class="qa-control-row">
+              <label class="qa-control-label" for="qa-ctl-discover-max-new">Max New</label>
+              <div class="qa-combo-slot" id="qa-slot-discover-max-new"></div>
+            </div>
+            <div class="qa-control-row">
+              <label class="qa-control-label" for="qa-ctl-discover-runtime">Time Limit</label>
+              <div class="qa-combo-slot" id="qa-slot-discover-runtime"></div>
+            </div>
+          </div>
+        </div>
+        <span class="qa-arrow" aria-hidden="true">&rarr;</span>
+
+        <div class="quick-action-tile" id="qa-refilter" data-action="refilter" role="button" tabindex="0">
           <div class="qa-head">
             <span class="qa-title">Pre-Filter</span>
             <span class="quick-action-spinner hidden" aria-hidden="true"></span>
           </div>
           <span class="qa-subtitle" id="qa-refilter-sub">Active profile</span>
           <span class="qa-eligible" id="qa-refilter-eligible">0 eligible</span>
-        </button>
-        <button type="button" class="quick-action-tile" id="qa-ai-filter" data-action="ai-filter">
+          <div class="qa-controls">
+            <div class="qa-control-row">
+              <label class="qa-control-label" for="qa-ctl-prefilter-batch">Batch</label>
+              <div class="qa-combo-slot" id="qa-slot-prefilter-batch"></div>
+            </div>
+            <div class="qa-control-row">
+              <label class="qa-control-label" for="qa-ctl-prefilter-profile">Profile</label>
+              <div class="qa-combo-slot" id="qa-slot-prefilter-profile"></div>
+            </div>
+            <div class="qa-control-row">
+              <label class="qa-control-label" for="qa-ctl-prefilter-score">Min Score</label>
+              <div class="qa-combo-slot" id="qa-slot-prefilter-score"></div>
+            </div>
+          </div>
+        </div>
+        <span class="qa-arrow" aria-hidden="true">&rarr;</span>
+
+        <div class="quick-action-tile" id="qa-ai-filter" data-action="ai-filter" role="button" tabindex="0">
           <div class="qa-head">
             <span class="qa-title-wrap">
               <span class="qa-title">Filter</span>
@@ -134,8 +172,24 @@
           </div>
           <span class="qa-subtitle" id="qa-ai-filter-sub">Batch: 20</span>
           <span class="qa-eligible" id="qa-ai-filter-eligible">0 eligible</span>
-        </button>
-        <button type="button" class="quick-action-tile" id="qa-tailor" data-action="tailor">
+          <div class="qa-controls">
+            <div class="qa-control-row">
+              <label class="qa-control-label" for="qa-ctl-aifilter-batch">Batch</label>
+              <div class="qa-combo-slot" id="qa-slot-aifilter-batch"></div>
+            </div>
+            <div class="qa-control-row">
+              <label class="qa-control-label" for="qa-ctl-aifilter-profile">Profile</label>
+              <div class="qa-combo-slot" id="qa-slot-aifilter-profile"></div>
+            </div>
+            <div class="qa-control-row">
+              <label class="qa-control-label" for="qa-ctl-aifilter-score">Min Fit</label>
+              <div class="qa-combo-slot" id="qa-slot-aifilter-score"></div>
+            </div>
+          </div>
+        </div>
+        <span class="qa-arrow" aria-hidden="true">&rarr;</span>
+
+        <div class="quick-action-tile" id="qa-tailor" data-action="tailor" role="button" tabindex="0">
           <div class="qa-head">
             <span class="qa-title-wrap">
               <span class="qa-title">Tailor</span>
@@ -145,36 +199,83 @@
           </div>
           <span class="qa-subtitle" id="qa-tailor-sub">Batch: 3</span>
           <span class="qa-eligible" id="qa-tailor-eligible">0 eligible</span>
-        </button>
-        <button type="button" class="quick-action-tile" id="qa-batch-apply" data-action="batch-apply">
+          <div class="qa-controls">
+            <div class="qa-control-row">
+              <label class="qa-control-label" for="qa-ctl-tailor-batch">Batch</label>
+              <div class="qa-combo-slot" id="qa-slot-tailor-batch"></div>
+            </div>
+          </div>
+        </div>
+        <span class="qa-arrow" aria-hidden="true">&rarr;</span>
+
+        <div class="quick-action-tile" id="qa-batch-apply" data-action="batch-apply" role="button" tabindex="0">
           <div class="qa-head">
             <span class="qa-title-wrap">
-              <span class="qa-title">Batch Apply</span>
+              <span class="qa-title">Apply</span>
               <svg class="qa-ai-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
             </span>
             <span class="quick-action-spinner hidden" aria-hidden="true"></span>
           </div>
           <span class="qa-subtitle" id="qa-batch-apply-sub">Limit: 5 &middot; 3 tabs</span>
           <span class="qa-eligible" id="qa-batch-apply-eligible">0 eligible</span>
-        </button>
-        <button type="button" class="quick-action-tile" id="qa-maintenance" data-action="maintenance">
+          <div class="qa-controls">
+            <div class="qa-control-row">
+              <label class="qa-control-label" for="qa-ctl-apply-batch">Batch</label>
+              <div class="qa-combo-slot" id="qa-slot-apply-batch"></div>
+            </div>
+            <div class="qa-control-row">
+              <label class="qa-control-label" for="qa-ctl-apply-draft">AI Draft</label>
+              <div class="qa-combo-slot" id="qa-slot-apply-draft"></div>
+            </div>
+          </div>
+        </div>
+        <span class="qa-arrow" aria-hidden="true">&rarr;</span>
+
+        <div class="quick-action-tile" id="qa-maintenance" data-action="maintenance" role="button" tabindex="0">
           <div class="qa-head">
             <span class="qa-title">Maintenance</span>
             <span class="quick-action-spinner hidden" aria-hidden="true"></span>
           </div>
           <span class="qa-subtitle" id="qa-maintenance-sub">Ghosted: 30d &middot; Keep: 60d</span>
           <span class="qa-eligible" id="qa-maintenance-eligible">0 tracked</span>
-        </button>
+          <div class="qa-controls">
+            <div class="qa-control-row qa-maint-row">
+              <span class="qa-control-label">Tasks</span>
+              <div class="qa-maint-wrap">
+                <button type="button" id="qa-ctl-maint-btn" class="qa-maint-btn" aria-haspopup="true" aria-expanded="false">4 selected &#9662;</button>
+                <div id="qa-ctl-maint-popover" class="qa-maint-popover hidden" role="group" aria-label="Maintenance tasks">
+                  <label class="qa-maint-opt"><input type="checkbox" value="check_links"> Check Links</label>
+                  <label class="qa-maint-opt"><input type="checkbox" value="mark_ghosted"> Mark Ghosted</label>
+                  <label class="qa-maint-opt"><input type="checkbox" value="cleanup"> Cleanup</label>
+                  <label class="qa-maint-opt"><input type="checkbox" value="backup"> Backup</label>
+                  <label class="qa-maint-opt"><input type="checkbox" value="health_check"> Check Setup Health</label>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <span class="qa-arrow" aria-hidden="true">&rarr;</span>
+
+        <div class="quick-action-tile qa-tile-pipeline" id="qa-run-pipeline" data-action="run-pipeline" role="button" tabindex="0">
+          <div class="qa-head">
+            <span class="qa-title">Run Whole Pipeline</span>
+            <span class="quick-action-spinner hidden" aria-hidden="true"></span>
+          </div>
+          <span class="qa-subtitle" id="qa-run-pipeline-sub">All pipeline steps</span>
+          <span class="qa-eligible" id="qa-run-pipeline-eligible">Uses current settings</span>
+        </div>
       </section>
     </div>
 
-    <section id="topbar-quota-bar" class="topbar-quota-bar" aria-label="AI Quota">
-      <span class="quota-bar-label">AI Quota</span>
-      <div id="topbar-quota-groups" class="quota-groups">
-        <span class="quota-muted">Loading quota...</span>
-      </div>
-      <button type="button" id="topbar-quota-refresh-btn" class="quota-refresh-btn" aria-label="Refresh AI Quota" title="Refresh AI Quota">&#x21bb;</button>
-    </section>
+    <div class="topbar-quota-section">
+      <section id="topbar-quota-bar" class="topbar-quota-bar" aria-label="AI Quota">
+        <span class="quota-bar-label">AI Quota</span>
+        <div id="topbar-quota-groups" class="quota-groups">
+          <span class="quota-muted">Loading quota...</span>
+        </div>
+        <button type="button" id="topbar-quota-refresh-btn" class="quota-refresh-btn" aria-label="Refresh AI Quota" title="Refresh AI Quota">&#x21bb;</button>
+      </section>
+    </div>
 
     <section id="tab-home" class="tab-panel active">
       <div class="card">

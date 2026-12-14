@@ -7,25 +7,75 @@
   const state = {
     notifications: [],
     settings: null,
+    filters: null,
     summary: null,
-    activeTaskAction: null,
-    lastRunningTaskType: null,
-    backgroundTaskRunning: false,
+    activeTasks: {},
+    prevActiveActions: new Set(),
     pollTimer: null,
     pollInFlight: false,
     syncActionInFlight: null,
     confirmAction: null,
     confirmTimer: null,
+    confirmStopAction: null,
+    confirmStopTimer: null,
+    actionStatuses: {},
+    controlsInitialized: false,
+    controls: {},
+    maintenanceTasks: ["check_links", "mark_ghosted", "cleanup", "backup"],
+    suppressMetadataEvent: false,
   };
 
-  const TASK_TO_ACTION = {
+  const BACKEND_TO_TILE_ACTION = {
+    initialize: "initialize",
+    "init-workspace": "initialize",
     discover: "discover",
+    prefilter: "refilter",
+    refilter: "refilter",
     "ai-filter": "ai-filter",
     ai_filter: "ai-filter",
     "run-agent": "tailor",
     tailor: "tailor",
     "batch-apply": "batch-apply",
     maintenance: "maintenance",
+    "run-pipeline": "run-pipeline",
+    "run-whole-pipeline": "run-pipeline",
+  };
+
+  const TILE_TO_BACKEND_ACTION = {
+    initialize: "initialize",
+    discover: "discover",
+    refilter: "prefilter",
+    "ai-filter": "ai-filter",
+    tailor: "tailor",
+    "batch-apply": "batch-apply",
+    maintenance: "maintenance",
+    "run-pipeline": "run-pipeline",
+  };
+
+  const TASK_CONFLICTS = {
+    "run-pipeline": new Set([
+      "initialize",
+      "discover",
+      "refilter",
+      "ai-filter",
+      "tailor",
+      "batch-apply",
+      "maintenance",
+    ]),
+    maintenance: new Set([
+      "initialize",
+      "discover",
+      "refilter",
+      "ai-filter",
+      "tailor",
+      "run-pipeline",
+    ]),
+    initialize: new Set(["maintenance", "run-pipeline"]),
+    discover: new Set(["maintenance", "run-pipeline"]),
+    refilter: new Set(["maintenance", "run-pipeline"]),
+    "ai-filter": new Set(["maintenance", "run-pipeline"]),
+    tailor: new Set(["maintenance", "run-pipeline"]),
+    "batch-apply": new Set(["run-pipeline"]),
   };
 
   const AI_TASK_TYPES = new Set([
@@ -34,6 +84,7 @@
     "run-agent",
     "tailor",
     "run-pipeline",
+    "run-whole-pipeline",
     "draft-answers",
     "batch-apply",
   ]);
@@ -308,6 +359,36 @@
   // 3. Second Row: One-Click Quick-Action Pipeline Tiles
   // ---------------------------------------------------------------------------
 
+  function normalizeTileAction(raw) {
+    const key = String(raw || "").trim().toLowerCase();
+    return BACKEND_TO_TILE_ACTION[key] || key;
+  }
+
+  function toBackendAction(tileAction) {
+    return TILE_TO_BACKEND_ACTION[tileAction] || tileAction;
+  }
+
+  function getDiscoverMaxNewJobs() {
+    const raw = state.settings?.pipeline?.discover_max_new_jobs;
+    if (raw === undefined || raw === null || raw === "" || Number(raw) <= 0) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
+  }
+
+  function getDiscoverMaxRuntimeSec() {
+    const raw = state.settings?.pipeline?.discover_max_runtime_sec;
+    if (raw === undefined || raw === null || raw === "" || Number(raw) <= 0) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
+  }
+
+  function getPrefilterBatchSize() {
+    const raw = state.settings?.pipeline?.prefilter_batch_size;
+    if (raw === undefined || raw === null || raw === "") return 0;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
+  }
+
   function getAiFilterMaxJobs() {
     const p = state.settings?.pipeline || {};
     const raw = p.ai_filter_max_jobs;
@@ -315,7 +396,7 @@
     if (String(raw).trim().toLowerCase() === "all") return 0;
     const parsed = Number(raw);
     if (Number.isFinite(parsed) && parsed === 0) return 0;
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 20;
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 20;
   }
 
   function getAllowTailorWithoutAiFilter() {
@@ -324,25 +405,55 @@
 
   function getTailorBatchSize() {
     const p = state.settings?.pipeline || {};
-    const val = p.max_tailor_per_run ?? p.max_tailor ?? p.tailor_batch_size ?? 3;
+    const val = p.tailor_batch_size ?? p.max_tailor_per_run ?? p.max_tailor ?? 3;
+    if (String(val).trim().toLowerCase() === "all" || Number(val) === 0) return 0;
     const parsed = Number(val);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 3;
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 3;
   }
 
   function getBatchApplyConfig() {
     const s = state.settings || {};
     const limitVal = s.apply?.limit ?? s.pipeline?.batch_apply_limit ?? 5;
     const tabsVal = s.apply?.parallel_tabs ?? s.pipeline?.parallel_tabs ?? 3;
-    const limit = Number.isFinite(Number(limitVal)) && Number(limitVal) > 0 ? Number(limitVal) : 5;
+    const limit = Number.isFinite(Number(limitVal)) && Number(limitVal) > 0 ? Math.round(Number(limitVal)) : 5;
     const parallelTabs =
-      Number.isFinite(Number(tabsVal)) && Number(tabsVal) > 0 ? Number(tabsVal) : 3;
+      Number.isFinite(Number(tabsVal)) && Number(tabsVal) > 0 ? Math.round(Number(tabsVal)) : 3;
     return { limit, parallelTabs };
   }
 
-  function isAnyQuickActionRunning() {
-    return Boolean(
-      state.syncActionInFlight || state.activeTaskAction || state.backgroundTaskRunning,
-    );
+  function getAnswerDraftingEnabled() {
+    return Boolean(state.settings?.answer_drafting?.enabled);
+  }
+
+  function getMaintenanceTasks() {
+    const raw = state.settings?.pipeline?.maintenance_tasks;
+    if (Array.isArray(raw) && raw.length) {
+      return raw.map((t) => String(t).trim()).filter(Boolean);
+    }
+    return state.maintenanceTasks.slice();
+  }
+
+  function isActionRunning(action) {
+    return Boolean(state.activeTasks[action] || state.syncActionInFlight === action);
+  }
+
+  function getRunningActionsList() {
+    const running = new Set(Object.keys(state.activeTasks));
+    if (state.syncActionInFlight) {
+      running.add(state.syncActionInFlight);
+    }
+    return Array.from(running);
+  }
+
+  function findConflictingRunningAction(action) {
+    const conflicts = TASK_CONFLICTS[action];
+    if (!conflicts) return null;
+    for (const runningAction of getRunningActionsList()) {
+      if (runningAction !== action && conflicts.has(runningAction)) {
+        return runningAction;
+      }
+    }
+    return null;
   }
 
   function clearConfirmState() {
@@ -366,8 +477,30 @@
     }
   }
 
+  function clearConfirmStopState() {
+    if (state.confirmStopTimer !== null) {
+      window.clearTimeout(state.confirmStopTimer);
+      state.confirmStopTimer = null;
+    }
+    if (state.confirmStopAction) {
+      const tile = document.querySelector(
+        `.quick-action-tile[data-action="${state.confirmStopAction}"]`,
+      );
+      if (tile) {
+        tile.classList.remove("is-confirming-stop");
+        const subEl = tile.querySelector(".qa-subtitle");
+        if (subEl && tile.dataset.originalSubtitle !== undefined) {
+          subEl.textContent = tile.dataset.originalSubtitle;
+        }
+        delete tile.dataset.originalSubtitle;
+      }
+      state.confirmStopAction = null;
+    }
+  }
+
   function armConfirmState(action) {
     clearConfirmState();
+    clearConfirmStopState();
     const tile = document.querySelector(`.quick-action-tile[data-action="${action}"]`);
     if (!tile) return;
     state.confirmAction = action;
@@ -382,10 +515,30 @@
     }, 2000);
   }
 
+  function armConfirmStopState(action) {
+    clearConfirmState();
+    clearConfirmStopState();
+    const tile = document.querySelector(`.quick-action-tile[data-action="${action}"]`);
+    if (!tile) return;
+    state.confirmStopAction = action;
+    const subEl = tile.querySelector(".qa-subtitle");
+    if (subEl) {
+      tile.dataset.originalSubtitle = subEl.textContent;
+      subEl.textContent = "Click again to stop";
+    }
+    tile.classList.add("is-confirming-stop");
+    state.confirmStopTimer = window.setTimeout(() => {
+      clearConfirmStopState();
+    }, 2000);
+  }
+
   function setTileSubtitle(subEl, text) {
     if (!subEl) return;
     const tile = subEl.closest(".quick-action-tile");
-    if (tile && tile.classList.contains("is-confirming")) {
+    if (
+      tile &&
+      (tile.classList.contains("is-confirming") || tile.classList.contains("is-confirming-stop"))
+    ) {
       tile.dataset.originalSubtitle = text;
       return;
     }
@@ -404,19 +557,552 @@
   }
 
   function syncQuickActionLoadingStates() {
-    const anyRunning = isAnyQuickActionRunning();
-    if (anyRunning && state.confirmAction) {
+    if (state.confirmAction && (isActionRunning(state.confirmAction) || findConflictingRunningAction(state.confirmAction))) {
       clearConfirmState();
+    }
+    if (state.confirmStopAction && !isActionRunning(state.confirmStopAction)) {
+      clearConfirmStopState();
     }
     document.querySelectorAll(".quick-action-tile[data-action]").forEach((tile) => {
       const action = tile.dataset.action;
-      const isLoading = Boolean(
-        (state.activeTaskAction && state.activeTaskAction === action) ||
-          (state.syncActionInFlight && state.syncActionInFlight === action),
-      );
-      const isBlocked = Boolean(anyRunning && !isLoading);
+      const isLoading = isActionRunning(action);
+      const isBlocked = Boolean(!isLoading && findConflictingRunningAction(action));
       setTileState(tile, isLoading, isBlocked);
     });
+  }
+
+  function applyActionStatuses(summary) {
+    const rawStatuses = summary?.action_statuses || {};
+    state.actionStatuses = rawStatuses;
+    document.querySelectorAll(".quick-action-tile[data-action]").forEach((tile) => {
+      const action = tile.dataset.action;
+      const backendKey = toBackendAction(action);
+      const st = rawStatuses[action] || rawStatuses[backendKey] || null;
+      tile.classList.remove("qa-status-green", "qa-status-yellow", "qa-status-red");
+      if (st && (st.color === "green" || st.color === "yellow" || st.color === "red")) {
+        tile.classList.add(`qa-status-${st.color}`);
+        if (st.reason) {
+          tile.title = st.reason;
+        }
+      } else {
+        tile.removeAttribute("title");
+      }
+    });
+  }
+
+  function triggerRedTileFeedback(tile, action) {
+    if (!tile) return;
+    tile.classList.remove("qa-shake");
+    void tile.offsetWidth;
+    tile.classList.add("qa-shake");
+    window.setTimeout(() => {
+      tile.classList.remove("qa-shake");
+    }, 500);
+
+    const backendKey = toBackendAction(action);
+    const st = state.actionStatuses[action] || state.actionStatuses[backendKey] || {};
+    const prereqs = Array.isArray(st.prereqs) ? st.prereqs : [];
+    for (const rawPrereq of prereqs) {
+      const targetAction = normalizeTileAction(rawPrereq);
+      const prereqTile = document.querySelector(`.quick-action-tile[data-action="${targetAction}"]`);
+      if (prereqTile) {
+        prereqTile.classList.remove("qa-prereq-highlight");
+        void prereqTile.offsetWidth;
+        prereqTile.classList.add("qa-prereq-highlight");
+        window.setTimeout(() => {
+          prereqTile.classList.remove("qa-prereq-highlight");
+        }, 1500);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3b. Inline Quick-Settings Controls
+  // ---------------------------------------------------------------------------
+
+  function stopControlEvents(el) {
+    if (!el) return;
+    ["click", "mousedown", "pointerdown"].forEach((evt) => {
+      el.addEventListener(evt, (e) => e.stopPropagation());
+    });
+    el.addEventListener("keydown", (e) => {
+      if (e.key !== "Tab") {
+        e.stopPropagation();
+      }
+    });
+  }
+
+  function mountComboControl(cfg) {
+    const slot = byId(cfg.slotId);
+    if (!slot) return null;
+    slot.innerHTML = "";
+
+    const select = document.createElement("select");
+    select.className = "qa-select";
+    if (cfg.selectId) select.id = cfg.selectId;
+    stopControlEvents(select);
+
+    const populateOptions = (presets) => {
+      select.innerHTML = "";
+      for (const opt of presets || []) {
+        const o = document.createElement("option");
+        o.value = String(opt.value);
+        o.textContent = opt.label;
+        select.appendChild(o);
+      }
+      if (cfg.allowCustom !== false) {
+        const customOpt = document.createElement("option");
+        customOpt.value = "__custom__";
+        customOpt.textContent = "Custom...";
+        select.appendChild(customOpt);
+      }
+    };
+
+    populateOptions(cfg.presets);
+    slot.appendChild(select);
+
+    let customWrap = null;
+    let customInput = null;
+    let lastValue = "";
+
+    if (cfg.allowCustom !== false) {
+      customWrap = document.createElement("div");
+      customWrap.className = "qa-custom-wrap hidden";
+      stopControlEvents(customWrap);
+
+      customInput = document.createElement("input");
+      customInput.type = "number";
+      customInput.className = "qa-custom-input";
+      if (cfg.step !== undefined) customInput.step = String(cfg.step);
+      if (cfg.min !== undefined) customInput.min = String(cfg.min);
+      if (cfg.max !== undefined) customInput.max = String(cfg.max);
+      stopControlEvents(customInput);
+
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "qa-custom-back";
+      backBtn.title = "Back to presets";
+      backBtn.innerHTML = "&times;";
+      stopControlEvents(backBtn);
+
+      customWrap.appendChild(customInput);
+      customWrap.appendChild(backBtn);
+      slot.appendChild(customWrap);
+
+      backBtn.addEventListener("click", () => {
+        customWrap.classList.add("hidden");
+        select.classList.remove("hidden");
+        setValue(lastValue);
+      });
+
+      const commitCustom = () => {
+        const raw = customInput.value.trim();
+        if (!raw) {
+          customWrap.classList.add("hidden");
+          select.classList.remove("hidden");
+          setValue(lastValue);
+          return;
+        }
+        const num = cfg.isFloat ? parseFloat(raw) : parseInt(raw, 10);
+        if (!Number.isFinite(num)) return;
+        if (cfg.min !== undefined && num < cfg.min) return;
+        if (cfg.max !== undefined && num > cfg.max) return;
+        customWrap.classList.add("hidden");
+        select.classList.remove("hidden");
+        setValue(num);
+        cfg.onChange?.(String(num));
+      };
+
+      customInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commitCustom();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          customWrap.classList.add("hidden");
+          select.classList.remove("hidden");
+          setValue(lastValue);
+        }
+      });
+
+      customInput.addEventListener("change", commitCustom);
+    }
+
+    function setValue(val) {
+      const strVal = val === null || val === undefined ? "" : String(val);
+      lastValue = strVal;
+      const existingDynamic = select.querySelector('option[data-dynamic-custom="1"]');
+      if (existingDynamic) existingDynamic.remove();
+
+      const hasMatch = Array.from(select.options).some(
+        (o) => o.value === strVal && o.value !== "__custom__",
+      );
+      if (hasMatch) {
+        select.value = strVal;
+      } else if (cfg.allowCustom !== false && strVal !== "") {
+        const dyn = document.createElement("option");
+        dyn.value = strVal;
+        dyn.textContent = cfg.formatCustom ? cfg.formatCustom(strVal) : strVal;
+        dyn.dataset.dynamicCustom = "1";
+        const customOpt = select.querySelector('option[value="__custom__"]');
+        select.insertBefore(dyn, customOpt || null);
+        select.value = strVal;
+      } else if (select.options.length) {
+        select.selectedIndex = 0;
+      }
+    }
+
+    select.addEventListener("change", () => {
+      if (select.value === "__custom__" && customWrap && customInput) {
+        select.classList.add("hidden");
+        customWrap.classList.remove("hidden");
+        customInput.value = lastValue && lastValue !== "0" ? lastValue : "";
+        customInput.focus();
+        customInput.select();
+        return;
+      }
+      lastValue = select.value;
+      cfg.onChange?.(select.value);
+    });
+
+    return {
+      select,
+      setValue,
+      setOptions(newPresets, selectedVal) {
+        populateOptions(newPresets);
+        setValue(selectedVal);
+      },
+    };
+  }
+
+  async function saveQuickSettings(patch) {
+    try {
+      let res = null;
+      const resp = await fetch("/api/ops/quick-settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (resp.ok) {
+        res = await resp.json().catch(() => null);
+      } else if (resp.status === 404 || resp.status === 405 || resp.status === 501) {
+        // Fallback to PUT /api/settings and/or PUT /api/filters
+        if (patch.pipeline || patch.apply || patch.answer_drafting) {
+          const nextSettings = structuredClone(state.settings || {});
+          if (patch.pipeline) {
+            nextSettings.pipeline = { ...(nextSettings.pipeline || {}), ...patch.pipeline };
+          }
+          if (patch.apply) {
+            nextSettings.apply = { ...(nextSettings.apply || {}), ...patch.apply };
+          }
+          if (patch.answer_drafting) {
+            nextSettings.answer_drafting = {
+              ...(nextSettings.answer_drafting || {}),
+              ...patch.answer_drafting,
+            };
+          }
+          res = await requestJson("/api/settings", {
+            method: "PUT",
+            body: JSON.stringify(nextSettings),
+          });
+        }
+        if (patch.filters) {
+          const nextFilters = structuredClone(state.filters || {});
+          if (patch.filters.active_profile) {
+            nextFilters.active_profile = patch.filters.active_profile;
+          }
+          const activeProf = nextFilters.active_profile || "default";
+          nextFilters.profiles = nextFilters.profiles || {};
+          nextFilters.profiles[activeProf] = nextFilters.profiles[activeProf] || {};
+          if (patch.filters.min_resume_match_score !== undefined) {
+            nextFilters.profiles[activeProf].min_resume_match_score =
+              patch.filters.min_resume_match_score;
+          }
+          if (patch.filters.min_llm_fit_score !== undefined) {
+            nextFilters.profiles[activeProf].min_llm_fit_score = patch.filters.min_llm_fit_score;
+          }
+          await requestJson("/api/filters", {
+            method: "PUT",
+            body: JSON.stringify(nextFilters),
+          });
+        }
+      } else {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData.detail || errData.message || `HTTP ${resp.status}`);
+      }
+
+      if (res?.settings) state.settings = res.settings;
+      if (res?.filters) state.filters = res.filters;
+      if (res?.summary) state.summary = res.summary;
+
+      state.suppressMetadataEvent = true;
+      try {
+        window.dispatchEvent(new CustomEvent("pr:settings-saved", { detail: { source: "quick-actions" } }));
+      } finally {
+        state.suppressMetadataEvent = false;
+      }
+      await refreshQuickActionMetadata();
+    } catch (err) {
+      showToast(`Failed to save setting: ${err.message}`, "error");
+    }
+  }
+
+  function updateMaintenanceButtonLabel() {
+    const btn = byId("qa-ctl-maint-btn");
+    if (!btn) return;
+    const count = state.maintenanceTasks.length;
+    const label = count === 5 ? "All 5" : count === 0 ? "None" : `${count} selected`;
+    btn.textContent = `${label} \u25BE`;
+  }
+
+  function initQuickControls() {
+    if (state.controlsInitialized) return;
+    state.controlsInitialized = true;
+
+    state.controls.discoverMaxNew = mountComboControl({
+      slotId: "qa-slot-discover-max-new",
+      selectId: "qa-ctl-discover-max-new",
+      min: 1,
+      presets: [
+        { value: "", label: "Unlimited" },
+        { value: "25", label: "25" },
+        { value: "50", label: "50" },
+        { value: "100", label: "100" },
+      ],
+      onChange: (val) => {
+        const parsed = val === "" || Number(val) <= 0 ? null : Number(val);
+        saveQuickSettings({ pipeline: { discover_max_new_jobs: parsed } });
+      },
+    });
+
+    state.controls.discoverRuntime = mountComboControl({
+      slotId: "qa-slot-discover-runtime",
+      selectId: "qa-ctl-discover-runtime",
+      min: 1,
+      formatCustom: (v) => `${v}s`,
+      presets: [
+        { value: "", label: "Unlimited" },
+        { value: "60", label: "60s" },
+        { value: "180", label: "180s" },
+        { value: "300", label: "300s" },
+        { value: "600", label: "600s" },
+      ],
+      onChange: (val) => {
+        const parsed = val === "" || Number(val) <= 0 ? null : Number(val);
+        saveQuickSettings({ pipeline: { discover_max_runtime_sec: parsed } });
+      },
+    });
+
+    state.controls.prefilterBatch = mountComboControl({
+      slotId: "qa-slot-prefilter-batch",
+      selectId: "qa-ctl-prefilter-batch",
+      min: 0,
+      presets: [
+        { value: "0", label: "All" },
+        { value: "25", label: "25" },
+        { value: "50", label: "50" },
+        { value: "100", label: "100" },
+      ],
+      onChange: (val) => {
+        const parsed = Number(val) <= 0 ? 0 : Number(val);
+        saveQuickSettings({ pipeline: { prefilter_batch_size: parsed } });
+      },
+    });
+
+    const onProfileChange = (val) => {
+      if (!val) return;
+      saveQuickSettings({ filters: { active_profile: val } });
+    };
+
+    state.controls.prefilterProfile = mountComboControl({
+      slotId: "qa-slot-prefilter-profile",
+      selectId: "qa-ctl-prefilter-profile",
+      allowCustom: false,
+      presets: [{ value: "default", label: "default" }],
+      onChange: onProfileChange,
+    });
+
+    state.controls.prefilterScore = mountComboControl({
+      slotId: "qa-slot-prefilter-score",
+      selectId: "qa-ctl-prefilter-score",
+      isFloat: true,
+      step: "0.05",
+      min: 0,
+      max: 1,
+      presets: [
+        { value: "0.1", label: "0.1" },
+        { value: "0.2", label: "0.2" },
+        { value: "0.3", label: "0.3" },
+        { value: "0.4", label: "0.4" },
+        { value: "0.5", label: "0.5" },
+      ],
+      onChange: (val) => {
+        saveQuickSettings({ filters: { min_resume_match_score: Number(val) } });
+      },
+    });
+
+    state.controls.aifilterBatch = mountComboControl({
+      slotId: "qa-slot-aifilter-batch",
+      selectId: "qa-ctl-aifilter-batch",
+      min: 0,
+      presets: [
+        { value: "5", label: "5" },
+        { value: "10", label: "10" },
+        { value: "20", label: "20" },
+        { value: "0", label: "All" },
+      ],
+      onChange: (val) => {
+        const parsed = Number(val) <= 0 ? 0 : Number(val);
+        saveQuickSettings({ pipeline: { ai_filter_max_jobs: parsed } });
+      },
+    });
+
+    state.controls.aifilterProfile = mountComboControl({
+      slotId: "qa-slot-aifilter-profile",
+      selectId: "qa-ctl-aifilter-profile",
+      allowCustom: false,
+      presets: [{ value: "default", label: "default" }],
+      onChange: onProfileChange,
+    });
+
+    state.controls.aifilterScore = mountComboControl({
+      slotId: "qa-slot-aifilter-score",
+      selectId: "qa-ctl-aifilter-score",
+      min: 1,
+      max: 10,
+      presets: [
+        { value: "5", label: "5" },
+        { value: "6", label: "6" },
+        { value: "7", label: "7" },
+        { value: "8", label: "8" },
+        { value: "9", label: "9" },
+      ],
+      onChange: (val) => {
+        saveQuickSettings({ filters: { min_llm_fit_score: Number(val) } });
+      },
+    });
+
+    state.controls.tailorBatch = mountComboControl({
+      slotId: "qa-slot-tailor-batch",
+      selectId: "qa-ctl-tailor-batch",
+      min: 0,
+      presets: [
+        { value: "3", label: "3" },
+        { value: "5", label: "5" },
+        { value: "10", label: "10" },
+        { value: "20", label: "20" },
+        { value: "0", label: "All" },
+      ],
+      onChange: (val) => {
+        const parsed = Number(val) <= 0 ? 0 : Number(val);
+        saveQuickSettings({ pipeline: { tailor_batch_size: parsed, max_tailor_per_run: parsed } });
+      },
+    });
+
+    state.controls.applyBatch = mountComboControl({
+      slotId: "qa-slot-apply-batch",
+      selectId: "qa-ctl-apply-batch",
+      min: 1,
+      presets: [
+        { value: "3", label: "3" },
+        { value: "5", label: "5" },
+        { value: "10", label: "10" },
+        { value: "20", label: "20" },
+      ],
+      onChange: (val) => {
+        saveQuickSettings({ apply: { limit: Number(val) } });
+      },
+    });
+
+    state.controls.applyDraft = mountComboControl({
+      slotId: "qa-slot-apply-draft",
+      selectId: "qa-ctl-apply-draft",
+      allowCustom: false,
+      presets: [
+        { value: "true", label: "On" },
+        { value: "false", label: "Off" },
+      ],
+      onChange: (val) => {
+        saveQuickSettings({ answer_drafting: { enabled: val === "true" } });
+      },
+    });
+
+    // Maintenance multi-select popover
+    const maintBtn = byId("qa-ctl-maint-btn");
+    const maintPop = byId("qa-ctl-maint-popover");
+    if (maintBtn && maintPop) {
+      stopControlEvents(maintBtn);
+      stopControlEvents(maintPop);
+
+      maintBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const willOpen = maintPop.classList.contains("hidden");
+        maintPop.classList.toggle("hidden", !willOpen);
+        maintBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+      });
+
+      maintPop.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+        stopControlEvents(cb);
+        cb.addEventListener("change", () => {
+          const checked = Array.from(
+            maintPop.querySelectorAll('input[type="checkbox"]:checked'),
+          ).map((el) => el.value);
+          state.maintenanceTasks = checked;
+          updateMaintenanceButtonLabel();
+          saveQuickSettings({ pipeline: { maintenance_tasks: checked } });
+        });
+      });
+
+      document.addEventListener("click", (e) => {
+        if (maintPop.classList.contains("hidden")) return;
+        if (maintBtn.contains(e.target) || maintPop.contains(e.target)) return;
+        maintPop.classList.add("hidden");
+        maintBtn.setAttribute("aria-expanded", "false");
+      });
+    }
+  }
+
+  function syncQuickControlsFromState() {
+    initQuickControls();
+    const f = state.filters || {};
+    const profilesObj = f.profiles || {};
+    const profileNames = Object.keys(profilesObj);
+    const activeProfile = f.active_profile || profileNames[0] || "default";
+    const profilePresets = (profileNames.length ? profileNames : [activeProfile]).map((name) => ({
+      value: name,
+      label: name,
+    }));
+    const activeCfg = profilesObj[activeProfile] || {};
+
+    state.controls.discoverMaxNew?.setValue(getDiscoverMaxNewJobs() ?? "");
+    state.controls.discoverRuntime?.setValue(getDiscoverMaxRuntimeSec() ?? "");
+    state.controls.prefilterBatch?.setValue(getPrefilterBatchSize());
+    state.controls.prefilterProfile?.setOptions(profilePresets, activeProfile);
+    if (typeof activeCfg.min_resume_match_score === "number") {
+      state.controls.prefilterScore?.setValue(activeCfg.min_resume_match_score);
+    }
+
+    state.controls.aifilterBatch?.setValue(getAiFilterMaxJobs());
+    state.controls.aifilterProfile?.setOptions(profilePresets, activeProfile);
+    if (typeof activeCfg.min_llm_fit_score === "number") {
+      state.controls.aifilterScore?.setValue(activeCfg.min_llm_fit_score);
+    }
+
+    state.controls.tailorBatch?.setValue(getTailorBatchSize());
+
+    const { limit } = getBatchApplyConfig();
+    state.controls.applyBatch?.setValue(limit);
+    state.controls.applyDraft?.setValue(getAnswerDraftingEnabled() ? "true" : "false");
+
+    state.maintenanceTasks = getMaintenanceTasks();
+    const maintPop = byId("qa-ctl-maint-popover");
+    if (maintPop) {
+      const selectedSet = new Set(state.maintenanceTasks);
+      maintPop.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+        cb.checked = selectedSet.has(cb.value);
+      });
+    }
+    updateMaintenanceButtonLabel();
   }
 
   async function refreshQuickActionMetadata() {
@@ -433,16 +1119,31 @@
       state.settings = settingsRes.value;
     }
 
+    if (filtersRes.status === "fulfilled" && filtersRes.value) {
+      state.filters = filtersRes.value;
+    }
+
     if (summaryRes.status === "fulfilled" && summaryRes.value) {
       state.summary = summaryRes.value;
     }
 
     updateSummaryKpis(state.summary);
+    applyActionStatuses(state.summary);
+    syncQuickControlsFromState();
 
     const sc = state.summary?.status_counts || {};
     const ec = state.summary?.eligible_counts || {};
 
-    // 1. Find Jobs subtitle & eligible count
+    // 1. Initialize
+    const initSub = byId("qa-initialize-sub");
+    const initElig = byId("qa-initialize-eligible");
+    if (initSub) setTileSubtitle(initSub, "Bootstrap workspace");
+    if (initElig) {
+      const st = state.actionStatuses.initialize;
+      initElig.textContent = st?.reason || "Ready";
+    }
+
+    // 2. Find Jobs subtitle & eligible count
     const discoverSub = byId("qa-discover-sub");
     const discoverElig = byId("qa-discover-eligible");
     const src = sourcesRes.status === "fulfilled" ? sourcesRes.value : null;
@@ -460,18 +1161,18 @@
       discoverElig.textContent = `${activeBoards} active boards`;
     }
 
-    // 2. Pre-Filter subtitle & eligible count
+    // 3. Pre-Filter subtitle & eligible count
     const refilterSub = byId("qa-refilter-sub");
     const refilterElig = byId("qa-refilter-eligible");
     if (refilterSub) {
-      const f = filtersRes.status === "fulfilled" ? filtersRes.value : null;
+      const f = state.filters;
       const profileName = f?.active_profile || "default";
       const profileCfg = f?.profiles?.[profileName] || {};
       const minScore = profileCfg.min_resume_match_score;
       setTileSubtitle(
         refilterSub,
         typeof minScore === "number"
-          ? `${profileName} · ≥ ${minScore}`
+          ? `${profileName} \u00B7 \u2265 ${minScore}`
           : `Profile: ${profileName}`,
       );
     }
@@ -480,7 +1181,7 @@
       refilterElig.textContent = `${prefilterCount} eligible`;
     }
 
-    // 3. Filter (AI Fit Assessment) subtitle & eligible count
+    // 4. Filter (AI Fit Assessment) subtitle & eligible count
     const aiFilterSub = byId("qa-ai-filter-sub");
     const aiFilterElig = byId("qa-ai-filter-eligible");
     if (aiFilterSub) {
@@ -492,11 +1193,12 @@
       aiFilterElig.textContent = `${aiFilterCount} eligible`;
     }
 
-    // 4. Tailor subtitle & eligible count
+    // 5. Tailor subtitle & eligible count
     const tailorSub = byId("qa-tailor-sub");
     const tailorElig = byId("qa-tailor-eligible");
     if (tailorSub) {
-      setTileSubtitle(tailorSub, `Batch: ${getTailorBatchSize()}`);
+      const tailorMax = getTailorBatchSize();
+      setTileSubtitle(tailorSub, tailorMax === 0 ? "Batch: All" : `Batch: ${tailorMax}`);
     }
     if (tailorElig) {
       const allowOverride = getAllowTailorWithoutAiFilter();
@@ -509,12 +1211,12 @@
       tailorElig.textContent = `${tailorCount} eligible`;
     }
 
-    // 5. Batch Apply subtitle & eligible count
+    // 6. Apply subtitle & eligible count
     const applySub = byId("qa-batch-apply-sub");
     const applyElig = byId("qa-batch-apply-eligible");
     if (applySub) {
       const { limit, parallelTabs } = getBatchApplyConfig();
-      setTileSubtitle(applySub, `Limit: ${limit} · ${parallelTabs} tabs`);
+      setTileSubtitle(applySub, `Limit: ${limit} \u00B7 ${parallelTabs} tabs`);
     }
     if (applyElig) {
       const applyFallback = Number(sc.TAILORED ?? 0) + Number(sc.READY_FOR_REVIEW ?? 0);
@@ -522,19 +1224,25 @@
       applyElig.textContent = `${applyCount} eligible`;
     }
 
-    // 6. Maintenance subtitle & eligible count
+    // 7. Maintenance subtitle & eligible count
     const maintSub = byId("qa-maintenance-sub");
     const maintElig = byId("qa-maintenance-eligible");
     if (maintSub) {
       const ghosted = state.settings?.lifecycle?.ghosted_after_days ?? 30;
       const keep = state.settings?.maintenance?.digest_retention_days ?? 60;
-      setTileSubtitle(maintSub, `Ghosted: ${ghosted}d · Keep: ${keep ?? "all"}d`);
+      setTileSubtitle(maintSub, `Ghosted: ${ghosted}d \u00B7 Keep: ${keep ?? "all"}d`);
     }
     if (maintElig) {
       const totalTracked = Object.values(sc).reduce((acc, v) => acc + (Number(v) || 0), 0);
       const maintCount = ec.maintenance ?? state.summary?.total_jobs ?? totalTracked;
       maintElig.textContent = `${maintCount} tracked`;
     }
+
+    // 8. Run Whole Pipeline
+    const pipeSub = byId("qa-run-pipeline-sub");
+    const pipeElig = byId("qa-run-pipeline-eligible");
+    if (pipeSub) setTileSubtitle(pipeSub, "All pipeline steps");
+    if (pipeElig) pipeElig.textContent = "Uses current settings";
   }
 
   function stopTaskPolling() {
@@ -571,35 +1279,69 @@
     state.pollInFlight = true;
     try {
       const task = await safeGet("/api/ops/tasks/current");
-      const running = Boolean(task?.running || task?.status === "running");
-      const taskType = String(task?.name || task?.task_type || "").toLowerCase();
+      const nextActive = {};
 
-      if (running) {
-        state.backgroundTaskRunning = true;
-        state.lastRunningTaskType = taskType || state.lastRunningTaskType || "task";
-        state.activeTaskAction = TASK_TO_ACTION[taskType] || state.activeTaskAction;
-        syncQuickActionLoadingStates();
+      if (task?.active_tasks && typeof task.active_tasks === "object") {
+        for (const [rawKey, info] of Object.entries(task.active_tasks)) {
+          if (info && (info.running === undefined || info.running || info.status === "running")) {
+            const tileAction = normalizeTileAction(info.action || info.name || rawKey);
+            nextActive[tileAction] = info;
+          }
+        }
+      } else if (task?.running || task?.status === "running") {
+        const rawType = String(task?.name || task?.task_type || "").toLowerCase();
+        const tileAction = normalizeTileAction(rawType);
+        if (tileAction) {
+          nextActive[tileAction] = task;
+        }
+      }
+
+      const prevSet = state.prevActiveActions;
+      const currSet = new Set(Object.keys(nextActive));
+      const finishedActions = [];
+      for (const prevAct of prevSet) {
+        if (!currSet.has(prevAct)) {
+          finishedActions.push(prevAct);
+        }
+      }
+
+      state.activeTasks = nextActive;
+      state.prevActiveActions = currSet;
+      syncQuickActionLoadingStates();
+
+      if (currSet.size > 0) {
         scheduleTaskPoll();
       } else {
         stopTaskPolling();
-        const prevType = state.lastRunningTaskType;
-        state.backgroundTaskRunning = false;
-        state.lastRunningTaskType = null;
-        state.activeTaskAction = null;
-        syncQuickActionLoadingStates();
-        if (prevType) {
-          await onBackgroundTaskFinished(prevType);
-        }
+      }
+
+      for (const fin of finishedActions) {
+        await onBackgroundTaskFinished(fin);
       }
     } finally {
       state.pollInFlight = false;
     }
   }
 
+  async function cancelRunningAction(action) {
+    const backendAction = toBackendAction(action);
+    try {
+      const res = await requestJson(`/api/ops/tasks/${encodeURIComponent(backendAction)}/cancel`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      showToast(res?.message || `Stopping ${action}...`, "info");
+      await pollCurrentTask();
+    } catch (err) {
+      showToast(`Failed to stop ${action}: ${err.message}`, "error");
+    }
+  }
+
   async function runQuickAction(action) {
-    if (isAnyQuickActionRunning()) {
+    const conflict = findConflictingRunningAction(action);
+    if (conflict) {
       showToast(
-        "Another quick action is already running. Wait for it to finish before starting a new task.",
+        `Cannot start ${action} while ${conflict} is running.`,
         "error",
       );
       return;
@@ -609,9 +1351,10 @@
       state.syncActionInFlight = "refilter";
       syncQuickActionLoadingStates();
       try {
+        const maxJobs = getPrefilterBatchSize();
         const res = await requestJson("/api/jobs/refilter", {
           method: "POST",
-          body: JSON.stringify({}),
+          body: JSON.stringify({ max_jobs: maxJobs > 0 ? maxJobs : null }),
         });
         showToast(
           res?.message ||
@@ -634,17 +1377,26 @@
       return;
     }
 
-    // Background ops tasks: discover, ai-filter, tailor, batch-apply, maintenance
-    state.activeTaskAction = action;
-    state.backgroundTaskRunning = true;
+    state.activeTasks[action] = { running: true, name: action };
+    state.prevActiveActions.add(action);
     syncQuickActionLoadingStates();
 
     try {
       let res;
-      if (action === "discover") {
+      if (action === "initialize") {
+        res = await requestJson("/api/ops/init-workspace", {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+      } else if (action === "discover") {
+        const payload = { source_mode: "all", dry_run: false };
+        const maxNew = getDiscoverMaxNewJobs();
+        const maxRuntime = getDiscoverMaxRuntimeSec();
+        if (maxNew !== null) payload.max_new_jobs = maxNew;
+        if (maxRuntime !== null) payload.max_runtime_sec = maxRuntime;
         res = await requestJson("/api/ops/discover", {
           method: "POST",
-          body: JSON.stringify({ source_mode: "all", dry_run: false }),
+          body: JSON.stringify(payload),
         });
       } else if (action === "ai-filter") {
         const maxJobsRaw = getAiFilterMaxJobs();
@@ -660,7 +1412,7 @@
         res = await requestJson("/api/ops/run-agent", {
           method: "POST",
           body: JSON.stringify({
-            max_jobs: maxJobs,
+            max_jobs: maxJobs === 0 ? "all" : maxJobs,
             dry_run: false,
             include_unfiltered: getAllowTailorWithoutAiFilter(),
           }),
@@ -672,34 +1424,68 @@
           body: JSON.stringify({ limit, parallel_tabs: parallelTabs, dry_run: false }),
         });
       } else if (action === "maintenance") {
+        const tasks = getMaintenanceTasks();
         res = await requestJson("/api/ops/maintenance", {
           method: "POST",
-          body: JSON.stringify({ task: "all", dry_run: false }),
+          body: JSON.stringify({ tasks, dry_run: false }),
+        });
+      } else if (action === "run-pipeline") {
+        const { limit, parallelTabs } = getBatchApplyConfig();
+        res = await requestJson("/api/ops/run-whole-pipeline", {
+          method: "POST",
+          body: JSON.stringify({
+            discover_max_new_jobs: getDiscoverMaxNewJobs(),
+            discover_max_runtime_sec: getDiscoverMaxRuntimeSec(),
+            prefilter_batch_size: getPrefilterBatchSize(),
+            ai_filter_max_jobs: getAiFilterMaxJobs(),
+            tailor_batch_size: getTailorBatchSize(),
+            apply_limit: limit,
+            parallel_tabs: parallelTabs,
+            maintenance_tasks: getMaintenanceTasks(),
+            dry_run: false,
+          }),
         });
       }
 
       if (res?.message) {
         showToast(res.message, "success");
       }
-      state.lastRunningTaskType =
-        action === "tailor" ? "run-agent" : action;
       await pollCurrentTask();
     } catch (err) {
-      state.activeTaskAction = null;
-      state.backgroundTaskRunning = false;
+      delete state.activeTasks[action];
+      state.prevActiveActions.delete(action);
       syncQuickActionLoadingStates();
       showToast(`Action failed: ${err.message}`, "error");
     }
   }
 
   function handleQuickActionClick(action) {
-    if (isAnyQuickActionRunning()) {
+    if (isActionRunning(action)) {
+      if (state.confirmStopAction === action) {
+        clearConfirmStopState();
+        cancelRunningAction(action);
+      } else {
+        armConfirmStopState(action);
+      }
+      return;
+    }
+
+    const tile = document.querySelector(`.quick-action-tile[data-action="${action}"]`);
+    if (tile && tile.classList.contains("qa-status-red")) {
+      clearConfirmState();
+      triggerRedTileFeedback(tile, action);
+      return;
+    }
+
+    const conflict = findConflictingRunningAction(action);
+    if (conflict) {
       showToast(
-        "Another quick action is already running. Wait for it to finish before starting a new task.",
+        `Cannot start ${action} while ${conflict} is running.`,
         "error",
       );
       return;
     }
+
     if (state.confirmAction === action) {
       clearConfirmState();
       runQuickAction(action);
@@ -716,6 +1502,41 @@
     if (pct > 50) return "quota-green";
     if (pct >= 25) return "quota-yellow";
     return "quota-red";
+  }
+
+  function createQuotaBarRow(label, rawPct) {
+    const pct = Math.max(0, Math.min(100, Math.round(rawPct)));
+    const colorCls = quotaColorClass(pct);
+
+    const row = document.createElement("div");
+    row.className = "quota-bar-row";
+
+    const labelEl = document.createElement("span");
+    labelEl.className = "quota-bar-row-label";
+    labelEl.textContent = label;
+    row.appendChild(labelEl);
+
+    const wrap = document.createElement("div");
+    wrap.className = "quota-bar-wrap";
+
+    const track = document.createElement("div");
+    track.className = "quota-bar-track";
+
+    const fill = document.createElement("div");
+    fill.className = `quota-bar-fill ${colorCls}`;
+    fill.style.width = `${pct}%`;
+    track.appendChild(fill);
+    wrap.appendChild(track);
+
+    const pctEl = document.createElement("span");
+    pctEl.className = `quota-bar-pct ${colorCls}`;
+    pctEl.style.left = `${pct}%`;
+    pctEl.style.transform = `translateX(-${pct}%)`;
+    pctEl.textContent = `${pct}%`;
+    wrap.appendChild(pctEl);
+
+    row.appendChild(wrap);
+    return row;
   }
 
   function renderQuotaBar(data) {
@@ -739,7 +1560,7 @@
 
     container.innerHTML = "";
     for (const g of groups) {
-      const pill = document.createElement("span");
+      const pill = document.createElement("div");
       pill.className = "quota-group-pill";
 
       const nameEl = document.createElement("span");
@@ -747,22 +1568,19 @@
       nameEl.textContent = g.family || g.name || g.label || "Model";
       pill.appendChild(nameEl);
 
+      const stack = document.createElement("div");
+      stack.className = "quota-bars-stack";
+
       const weekly = g.weekly_pct ?? g.weekly_remaining_pct ?? g.weekly ?? null;
       const fiveHour =
         g.five_hour_pct ?? g.five_hour_remaining_pct ?? g.five_hour ?? g.session_pct ?? null;
 
       if (typeof weekly === "number" && Number.isFinite(weekly)) {
-        const wEl = document.createElement("span");
-        wEl.className = `quota-metric ${quotaColorClass(weekly)}`;
-        wEl.textContent = `Weekly ${Math.round(weekly)}%`;
-        pill.appendChild(wEl);
+        stack.appendChild(createQuotaBarRow("Weekly", weekly));
       }
 
       if (typeof fiveHour === "number" && Number.isFinite(fiveHour)) {
-        const hEl = document.createElement("span");
-        hEl.className = `quota-metric ${quotaColorClass(fiveHour)}`;
-        hEl.textContent = `5h ${Math.round(fiveHour)}%`;
-        pill.appendChild(hEl);
+        stack.appendChild(createQuotaBarRow("5-Hour", fiveHour));
       }
 
       if (
@@ -772,9 +1590,10 @@
         const naEl = document.createElement("span");
         naEl.className = "quota-muted";
         naEl.textContent = "N/A";
-        pill.appendChild(naEl);
+        stack.appendChild(naEl);
       }
 
+      pill.appendChild(stack);
       container.appendChild(pill);
     }
   }
@@ -814,6 +1633,9 @@
   function bindKeyActivate(el, handler) {
     if (!el) return;
     el.addEventListener("keydown", (e) => {
+      if (e.target && typeof e.target.closest === "function" && e.target.closest(".qa-controls")) {
+        return;
+      }
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         handler(e);
@@ -846,21 +1668,34 @@
     });
 
     document.querySelectorAll(".quick-action-tile[data-action]").forEach((tile) => {
-      tile.addEventListener("click", () => {
-        const action = tile.dataset.action;
-        if (action) handleQuickActionClick(action);
-      });
+      const action = tile.dataset.action;
+      if (!action) return;
+      tile.addEventListener("click", () => handleQuickActionClick(action));
+      bindKeyActivate(tile, () => handleQuickActionClick(action));
     });
+
+    // Group hover on #qa-run-pipeline highlights all other pipeline tiles
+    const runPipelineTile = byId("qa-run-pipeline");
+    if (runPipelineTile) {
+      const setGroupHover = (active) => {
+        document.querySelectorAll(".quick-action-tile:not(#qa-run-pipeline)").forEach((t) => {
+          t.classList.toggle("qa-group-hover", active);
+        });
+      };
+      runPipelineTile.addEventListener("mouseenter", () => setGroupHover(true));
+      runPipelineTile.addEventListener("mouseleave", () => setGroupHover(false));
+    }
 
     document.addEventListener(
       "click",
       (e) => {
-        if (!state.confirmAction) return;
+        if (!state.confirmAction && !state.confirmStopAction) return;
         const target = e.target;
         if (target && typeof target.closest === "function" && target.closest(".quick-action-tile")) {
           return;
         }
         clearConfirmState();
+        clearConfirmStopState();
       },
       true,
     );
@@ -881,6 +1716,7 @@
 
     ["pr:profile-saved", "pr:settings-saved", "pr:refilter-done", "pr:prompts-updated"].forEach((evt) => {
       window.addEventListener(evt, () => {
+        if (state.suppressMetadataEvent) return;
         loadNotifications();
         refreshQuickActionMetadata();
       });
@@ -891,6 +1727,7 @@
     });
 
     // Initial load (non-blocking)
+    initQuickControls();
     loadNotifications();
     refreshQuickActionMetadata();
     loadQuota(false);
