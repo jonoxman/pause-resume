@@ -43,10 +43,6 @@
     return `${(n / (1024 * 1024)).toFixed(2)} MB`;
   }
 
-  function isDryRun() {
-    return Boolean(el("ops-dry-run-toggle")?.checked);
-  }
-
   function taskStatusBadgeClass(status) {
     switch (status) {
       case "running":
@@ -117,7 +113,7 @@
       logsEl.textContent = "Logs cleared.";
     } else {
       logsEl.textContent =
-        emptyMessage || "No active task. Start an operation below to stream live output.";
+        emptyMessage || "No active task. Start an operation from Quick Actions to stream live output.";
     }
     if (wasNearBottom || running) {
       logsEl.scrollTop = logsEl.scrollHeight;
@@ -311,7 +307,7 @@
   }
 
   async function refreshAfterTaskCompletion() {
-    const calls = [loadTaskHistory(), loadBackups()];
+    const calls = [loadTaskHistory(), loadBackups(), loadRunLogs()];
     if (typeof pr().loadSummary === "function") calls.push(pr().loadSummary());
     if (typeof pr().loadJobs === "function") calls.push(pr().loadJobs());
     if (typeof pr().loadBoards === "function") calls.push(pr().loadBoards());
@@ -552,13 +548,287 @@
     });
   }
 
+  function buildRunLogsCard() {
+    if (el("ops-run-logs-card")) return;
+    const opsTab = el("tab-operations");
+    const dangerCard = el("danger-zone-card");
+    if (!opsTab) return;
+
+    const card = document.createElement("div");
+    card.className = "card";
+    card.id = "ops-run-logs-card";
+    card.innerHTML = `
+      <div class="card-header">
+        <div>
+          <h2>Run Logs</h2>
+          <p class="card-subtitle muted">Recent daily pipeline and discovery execution history.</p>
+        </div>
+        <div class="action-buttons">
+          <button type="button" id="ops-run-logs-refresh-btn" class="btn btn-secondary btn-sm">Refresh</button>
+        </div>
+      </div>
+      <div class="ops-card-body">
+        <div class="ops-subsection">
+          <div class="ops-subsection-head">
+            <h3>Daily Pipeline Runs</h3>
+            <span class="muted" id="ops-pipeline-runs-count-label">0 runs</span>
+          </div>
+          <div class="table-wrap scrollable-list-box" id="ops-pipeline-runs-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Trigger</th>
+                  <th>Profile</th>
+                  <th>Status</th>
+                  <th>Started</th>
+                  <th>Finished</th>
+                  <th>Discovered</th>
+                  <th>Passed</th>
+                  <th>Tailored</th>
+                  <th>Drafted</th>
+                  <th>Stale Closed</th>
+                  <th>Errors</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody id="ops-pipeline-runs-tbody">
+                <tr><td colspan="13" class="empty-cell">No daily pipeline runs recorded.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="ops-subsection">
+          <div class="ops-subsection-head">
+            <h3>Recent Discovery Runs</h3>
+            <span class="muted" id="ops-discovery-runs-count-label">0 runs</span>
+          </div>
+          <div class="table-wrap scrollable-list-box" id="ops-discovery-runs-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Source</th>
+                  <th>Started</th>
+                  <th>Finished</th>
+                  <th>Fetched</th>
+                  <th>Inserted</th>
+                  <th>Duplicates</th>
+                  <th>Errors</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody id="ops-discovery-runs-tbody">
+                <tr><td colspan="9" class="empty-cell">No discovery runs recorded.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (dangerCard && dangerCard.parentElement === opsTab) {
+      opsTab.insertBefore(card, dangerCard);
+    } else {
+      opsTab.appendChild(card);
+    }
+  }
+
+  function renderOpsPipelineRuns(runs) {
+    const tbody = el("ops-pipeline-runs-tbody");
+    const countLabel = el("ops-pipeline-runs-count-label");
+    if (countLabel) countLabel.textContent = `${runs.length} runs`;
+    if (!tbody) return;
+    tbody.innerHTML = "";
+    if (!runs.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 13;
+      td.className = "empty-cell";
+      td.textContent = "No daily pipeline runs recorded.";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    for (const r of runs) {
+      const tr = document.createElement("tr");
+      const preCells = [
+        { text: String(r.id), cls: "mono" },
+        { text: r.trigger || "-" },
+        { text: r.profile_name || "-" },
+      ];
+      for (const c of preCells) {
+        const td = document.createElement("td");
+        if (c.cls) td.className = c.cls;
+        td.textContent = c.text;
+        tr.appendChild(td);
+      }
+
+      const tdSt = document.createElement("td");
+      const stBadge = document.createElement("span");
+      const st = r.status || "running";
+      stBadge.className =
+        st === "completed"
+          ? "badge badge-success"
+          : st === "partial"
+            ? "badge badge-warn"
+            : st === "failed"
+              ? "badge badge-danger"
+              : "badge badge-accent";
+      stBadge.textContent = st;
+      tdSt.appendChild(stBadge);
+      tr.appendChild(tdSt);
+
+      const postCells = [
+        { text: formatTimestamp(r.started_at), cls: "mono" },
+        { text: formatTimestamp(r.finished_at), cls: "mono" },
+        { text: String(r.discovered_count ?? 0), cls: "mono" },
+        { text: String(r.prefilter_passed_count ?? 0), cls: "mono" },
+        { text: String(r.tailored_count ?? 0), cls: "mono" },
+        { text: String(r.drafted_count ?? 0), cls: "mono" },
+        { text: String(r.stale_closed_count ?? 0), cls: "mono" },
+        { text: String(r.error_count ?? 0), cls: "mono" },
+        { text: r.notes || "" },
+      ];
+      for (const c of postCells) {
+        const td = document.createElement("td");
+        if (c.cls) td.className = c.cls;
+        td.textContent = c.text;
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+  }
+
+  function renderOpsDiscoveryRuns(runs) {
+    const tbody = el("ops-discovery-runs-tbody");
+    const countLabel = el("ops-discovery-runs-count-label");
+    if (countLabel) countLabel.textContent = `${runs.length} runs`;
+    if (!tbody) return;
+    tbody.innerHTML = "";
+    if (!runs.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 9;
+      td.className = "empty-cell";
+      td.textContent = "No discovery runs recorded.";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    for (const r of runs) {
+      const tr = document.createElement("tr");
+      const vals = [
+        { text: String(r.id), cls: "mono" },
+        { text: r.source || "-" },
+        { text: formatTimestamp(r.started_at), cls: "mono" },
+        { text: formatTimestamp(r.finished_at), cls: "mono" },
+        { text: String(r.fetched_count ?? 0), cls: "mono" },
+        { text: String(r.inserted_count ?? 0), cls: "mono" },
+        { text: String(r.duplicate_count ?? 0), cls: "mono" },
+        { text: String(r.error_count ?? 0), cls: "mono" },
+        { text: r.notes || "" },
+      ];
+      for (const v of vals) {
+        const td = document.createElement("td");
+        if (v.cls) td.className = v.cls;
+        td.textContent = v.text;
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+  }
+
+  async function loadRunLogs() {
+    const [pipelineRes, summaryRes] = await Promise.allSettled([
+      apiFetch("/api/ops/runs?limit=20"),
+      apiFetch("/api/summary"),
+    ]);
+    if (pipelineRes.status === "fulfilled") {
+      const items = Array.isArray(pipelineRes.value?.items) ? pipelineRes.value.items : [];
+      renderOpsPipelineRuns(items);
+    }
+    if (summaryRes.status === "fulfilled") {
+      const runs = Array.isArray(summaryRes.value?.recent_discovery_runs)
+        ? summaryRes.value.recent_discovery_runs
+        : [];
+      renderOpsDiscoveryRuns(runs);
+    }
+  }
+
+  function streamlineOperationsLayout() {
+    const opsTab = el("tab-operations");
+    if (!opsTab) return;
+
+    // UX-2.2: Remove Dry Run switch bar
+    opsTab.querySelector(".ops-mode-bar")?.remove();
+
+    // UX-1.19: Remove duplicate stage launchers card and maintenance launcher subsection
+    const topGrid = opsTab.querySelector(".ops-top-grid");
+    if (topGrid) {
+      const dailyBtn = el("run-daily-btn");
+      const launchersCard = dailyBtn?.closest(".ops-card");
+      if (launchersCard) {
+        launchersCard.remove();
+      }
+
+      const maintBtn = el("run-maintenance-btn");
+      const maintSubsection = maintBtn?.closest(".ops-subsection");
+      if (maintSubsection) {
+        maintSubsection.remove();
+      }
+
+      const healthBtn = el("ops-health-check-btn");
+      const healthCard = healthBtn?.closest(".ops-card");
+      const healthCardTitle = healthCard?.querySelector(".card-header h2");
+      if (healthCardTitle) {
+        healthCardTitle.textContent = "Setup Health";
+      }
+
+      // UX-2.1: Add Initialize Workspace button inside Operations -> Setup Health
+      const healthSubHead = healthBtn?.closest(".ops-subsection-head");
+      if (healthSubHead && !el("ops-init-workspace-btn")) {
+        const btnGroup = document.createElement("div");
+        btnGroup.className = "action-buttons";
+        const initBtn = document.createElement("button");
+        initBtn.type = "button";
+        initBtn.id = "ops-init-workspace-btn";
+        initBtn.className = "btn btn-primary btn-sm";
+        initBtn.textContent = "Initialize Workspace";
+        healthBtn.replaceWith(btnGroup);
+        btnGroup.appendChild(initBtn);
+        btnGroup.appendChild(healthBtn);
+      }
+    }
+
+    // UX-2.13: Add dedicated Run Logs section
+    buildRunLogsCard();
+  }
+
   function bindDangerZone() {
-    const dangerResetIds = [
-      "reset-pipeline-data-btn",
-      "reset-pipeline-metadata-btn",
-      "reset-user-data-btn",
-      "reset-answer-pool-btn",
-    ];
+    const listEl = el("danger-zone-card")?.querySelector(".danger-zone-list");
+    if (listEl) {
+      listEl.innerHTML = `
+        <div class="danger-zone-row">
+          <div class="danger-zone-row-info">
+            <strong>Clear Job History, Keep My Profile</strong>
+            <p class="muted">Clears scraped jobs, pipeline and discovery runs, tailored resumes, backups, digests, and logs while preserving your <span class="mono">user_data/</span> profile and Form Responses (Answer Pool).</p>
+          </div>
+          <button type="button" id="reset-job-history-btn" class="btn btn-danger">Clear Job History, Keep My Profile</button>
+        </div>
+        <div class="danger-zone-row">
+          <div class="danger-zone-row-info">
+            <strong>Reset Everything to Blank</strong>
+            <p class="muted">Wipes all scraped jobs, run history, Form Responses (Answer Pool), and <span class="mono">user_data/</span> profile files, restoring blank template files.</p>
+          </div>
+          <button type="button" id="reset-everything-btn" class="btn btn-danger">Reset Everything to Blank</button>
+        </div>
+      `;
+    }
+
+    const dangerResetIds = ["reset-job-history-btn", "reset-everything-btn"];
 
     async function runDangerZoneReset(opts, triggerBtn) {
       if (!window.confirm(opts.confirmText)) return;
@@ -580,7 +850,7 @@
           if (opts.clearSelection && typeof pr().clearJobSelection === "function") {
             pr().clearJobSelection();
           }
-          const refreshes = [loadBackups(), loadTaskHistory()];
+          const refreshes = [loadBackups(), loadTaskHistory(), loadRunLogs()];
           if (typeof pr().loadSummary === "function") refreshes.push(pr().loadSummary());
           if (typeof pr().loadJobs === "function") refreshes.push(pr().loadJobs());
           if (typeof pr().loadBoards === "function") refreshes.push(pr().loadBoards());
@@ -605,59 +875,36 @@
 
     const dangerConfigs = [
       {
-        id: "reset-pipeline-data-btn",
-        label: "Reset All Pipeline Data",
-        endpoint: "/api/ops/reset/pipeline-data",
-        pendingText: "Resetting all pipeline runtime data...",
+        id: "reset-job-history-btn",
+        label: "Clear Job History, Keep My Profile",
+        endpoint: "/api/ops/reset/job-history",
+        pendingText: "Clearing job history while keeping profile and Form Responses...",
         confirmText:
-          "Reset All Pipeline Data?\n\nThis permanently deletes the SQLite DB, jobs, tailored resumes, backups, digests, logs, queues, and Answer Pool. Your user_data/ folder and browser profile will be kept.\n\nThis cannot be undone.",
+          "Clear Job History, Keep My Profile?\n\nThis permanently deletes scraped jobs, pipeline/discovery runs, tailored resumes, backups, digests, and logs. Your user_data/ profile and Form Responses (Answer Pool) will be kept.\n\nThis cannot be undone.",
         clearSelection: true,
         refreshMeta: false,
         formatResult: (res) => {
+          const rows = Number(res?.deleted_rows ?? 0);
           const files = Array.isArray(res?.removed_files) ? res.removed_files.length : 0;
           const dirs = Array.isArray(res?.removed_dirs) ? res.removed_dirs.length : 0;
-          return `Pipeline data reset complete: removed ${files} file(s) and ${dirs} directory(ies).`;
+          return `Job history cleared (${rows} DB row(s), ${files} file(s), ${dirs} directory(ies)). Profile & Form Responses preserved.`;
         },
       },
       {
-        id: "reset-pipeline-metadata-btn",
-        label: "Clear Pipeline Metadata",
-        endpoint: "/api/ops/reset/pipeline-metadata",
-        pendingText: "Clearing pipeline metadata...",
-        confirmText:
-          "Clear Pipeline Metadata?\n\nThis permanently clears discovery runs, pipeline runs, job events, failed board cache, tracked ATS boards, and company overrides. Jobs, Answer Pool, and user_data/ will be kept.\n\nThis cannot be undone.",
-        clearSelection: false,
-        refreshMeta: true,
-        formatResult: (res) =>
-          `Pipeline metadata cleared (${Number(res?.total_deleted ?? 0)} row(s) deleted).`,
-      },
-      {
-        id: "reset-user-data-btn",
-        label: "Clear All Data & User Data",
+        id: "reset-everything-btn",
+        label: "Reset Everything to Blank",
         endpoint: "/api/ops/reset/user-data",
-        pendingText: "Clearing all pipeline data and user_data/...",
+        pendingText: "Resetting everything to blank...",
         confirmText:
-          "Clear All Data & User Data?\n\nThis permanently wipes ALL pipeline runtime data AND deletes your user_data/ profile, config, filters, and resume bank, restoring blank template files.\n\nThis cannot be undone.",
+          "Reset Everything to Blank?\n\nThis permanently wipes ALL job history, Form Responses (Answer Pool), and your user_data/ profile, config, filters, and resume bank, restoring blank template files.\n\nThis cannot be undone.",
         clearSelection: true,
         refreshMeta: true,
         formatResult: (res) => {
           const files = Array.isArray(res?.removed_files) ? res.removed_files.length : 0;
           const dirs = Array.isArray(res?.removed_dirs) ? res.removed_dirs.length : 0;
           const restored = Array.isArray(res?.restored_files) ? res.restored_files.length : 0;
-          return `All data & user_data cleared: removed ${files} file(s), ${dirs} directory(ies), restored ${restored} template file(s).`;
+          return `Workspace reset to blank: removed ${files} file(s), ${dirs} directory(ies), restored ${restored} template file(s).`;
         },
-      },
-      {
-        id: "reset-answer-pool-btn",
-        label: "Reset Answer Pool",
-        endpoint: "/api/ops/reset/answer-pool",
-        pendingText: "Resetting Answer Pool...",
-        confirmText:
-          "Reset Answer Pool?\n\nThis permanently deletes all saved Human and Auto entries in the Answer Pool. Jobs, pipeline metadata, and user_data/ will be kept.\n\nThis cannot be undone.",
-        clearSelection: false,
-        refreshMeta: false,
-        formatResult: (res) =>
-          `Answer Pool reset complete (${Number(res?.deleted_count ?? 0)} entry(ies) deleted).`,
       },
     ];
 
@@ -670,206 +917,6 @@
   }
 
   function bindOperationsEvents() {
-    const runDailyBtn = el("run-daily-btn");
-    if (runDailyBtn) {
-      runDailyBtn.addEventListener("click", () =>
-        withButtonSpinner(runDailyBtn, async () => {
-          try {
-            const res = await apiFetch("/api/ops/run-pipeline", {
-              method: "POST",
-              body: JSON.stringify({ dry_run: isDryRun() }),
-            });
-            await handleTaskLaunchResponse(res, "Daily pipeline");
-          } catch (err) {
-            showToast(`Run pipeline failed: ${err.message}`, "error");
-          }
-        })
-      );
-    }
-
-    const discoverBtn = el("ops-discover-btn");
-    if (discoverBtn) {
-      discoverBtn.addEventListener("click", () =>
-        withButtonSpinner(discoverBtn, async () => {
-          const sourceMode = el("ops-discover-source")?.value || "all";
-          try {
-            const res = await apiFetch("/api/ops/discover", {
-              method: "POST",
-              body: JSON.stringify({
-                source_mode: sourceMode,
-                dry_run: isDryRun(),
-              }),
-            });
-            await handleTaskLaunchResponse(res, `Discovery (${sourceMode})`);
-          } catch (err) {
-            showToast(`Discovery failed: ${err.message}`, "error");
-          }
-        })
-      );
-    }
-
-    const prefilterBtn = el("ops-prefilter-btn");
-    if (prefilterBtn) {
-      prefilterBtn.addEventListener("click", () =>
-        withButtonSpinner(prefilterBtn, async () => {
-          try {
-            const res = await apiFetch("/api/jobs/refilter", { method: "POST" });
-            const passed = res?.passed ?? 0;
-            const rejected = res?.rejected ?? 0;
-            const staged = res?.staged ?? 0;
-            const msg = `Pre-Filter complete: ${passed} passed, ${rejected} rejected, ${staged} staged.`;
-            showToast(msg, "success");
-            window.dispatchEvent(new CustomEvent("pr:refilter-done"));
-            await refreshAfterTaskCompletion();
-          } catch (err) {
-            showToast(`Pre-Filter failed: ${err.message}`, "error");
-          }
-        })
-      );
-    }
-
-    async function launchAiFilter(maxJobs, triggerBtn) {
-      await withButtonSpinner(triggerBtn, async () => {
-        try {
-          const res = await apiFetch("/api/ops/ai-filter", {
-            method: "POST",
-            body: JSON.stringify({
-              max_jobs: maxJobs,
-              dry_run: isDryRun(),
-            }),
-          });
-          await handleTaskLaunchResponse(res, `AI Fit Filter (${maxJobs})`);
-        } catch (err) {
-          showToast(`AI Fit Filtering failed: ${err.message}`, "error");
-        }
-      });
-    }
-
-    document.querySelectorAll("#ops-ai-filter-presets [data-ai-filter-max]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const raw = btn.dataset.aiFilterMax;
-        const maxJobs = raw === "all" ? "all" : Number.parseInt(raw, 10);
-        launchAiFilter(maxJobs, btn);
-      });
-    });
-
-    const aiFilterCustomBtn = el("ops-ai-filter-custom-btn");
-    if (aiFilterCustomBtn) {
-      aiFilterCustomBtn.addEventListener("click", () => {
-        const input = el("ops-ai-filter-custom-input");
-        const val = Number.parseInt(input?.value || "", 10);
-        if (!Number.isFinite(val) || val < 1) {
-          showToast("Enter a valid positive integer for custom AI filter batch size.", "error");
-          return;
-        }
-        launchAiFilter(val, aiFilterCustomBtn);
-      });
-    }
-
-    async function launchBatchTailor(maxJobs, triggerBtn) {
-      const includeUnfiltered = Boolean(el("ops-tailor-include-unfiltered")?.checked);
-      await withButtonSpinner(triggerBtn, async () => {
-        try {
-          const res = await apiFetch("/api/ops/run-agent", {
-            method: "POST",
-            body: JSON.stringify({
-              max_jobs: maxJobs,
-              dry_run: isDryRun(),
-              include_unfiltered: includeUnfiltered,
-            }),
-          });
-          await handleTaskLaunchResponse(res, `Batch tailor (${maxJobs})`);
-        } catch (err) {
-          showToast(`Batch tailoring failed: ${err.message}`, "error");
-        }
-      });
-    }
-
-    document.querySelectorAll("#ops-tailor-presets [data-tailor-max]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const raw = btn.dataset.tailorMax;
-        const maxJobs = raw === "all" ? "all" : Number.parseInt(raw, 10);
-        launchBatchTailor(maxJobs, btn);
-      });
-    });
-
-    const tailorCustomBtn = el("ops-tailor-custom-btn");
-    if (tailorCustomBtn) {
-      tailorCustomBtn.addEventListener("click", () => {
-        const input = el("ops-tailor-custom-input");
-        const val = Number.parseInt(input?.value || "", 10);
-        if (!Number.isFinite(val) || val < 1) {
-          showToast("Enter a valid positive integer for custom batch size.", "error");
-          return;
-        }
-        launchBatchTailor(val, tailorCustomBtn);
-      });
-    }
-
-    const batchApplyBtn = el("ops-batch-apply-btn");
-    if (batchApplyBtn) {
-      batchApplyBtn.addEventListener("click", () =>
-        withButtonSpinner(batchApplyBtn, async () => {
-          const limitVal = Number.parseInt(el("ops-batch-apply-limit")?.value || "5", 10);
-          const tabsVal = Number.parseInt(el("ops-batch-apply-tabs")?.value || "3", 10);
-          if (!Number.isFinite(limitVal) || limitVal < 1) {
-            showToast("Job limit must be at least 1.", "error");
-            return;
-          }
-          if (!Number.isFinite(tabsVal) || tabsVal < 1) {
-            showToast("Parallel tabs must be at least 1.", "error");
-            return;
-          }
-          try {
-            const res = await apiFetch("/api/ops/batch-apply", {
-              method: "POST",
-              body: JSON.stringify({
-                limit: limitVal,
-                parallel_tabs: tabsVal,
-                dry_run: isDryRun(),
-              }),
-            });
-            await handleTaskLaunchResponse(res, "Batch apply");
-          } catch (err) {
-            showToast(`Batch apply failed: ${err.message}`, "error");
-          }
-        })
-      );
-    }
-
-    async function launchMaintenance(taskName, btn) {
-      await withButtonSpinner(btn, async () => {
-        try {
-          const res = await apiFetch("/api/ops/maintenance", {
-            method: "POST",
-            body: JSON.stringify({
-              task: taskName,
-              dry_run: isDryRun(),
-            }),
-          });
-          if (res && "task_id" in res) {
-            await handleTaskLaunchResponse(res, `Maintenance (${taskName})`);
-          } else {
-            const msg = `Maintenance complete: checked ${res?.links_checked ?? 0} links (${res?.links_closed ?? 0} closed), ghosted ${res?.ghosted_count ?? 0}.`;
-            showToast(msg, "success");
-            await refreshAfterTaskCompletion();
-          }
-        } catch (err) {
-          showToast(`Maintenance failed: ${err.message}`, "error");
-        }
-      });
-    }
-
-    const maintAllBtn = el("run-maintenance-btn");
-    if (maintAllBtn) {
-      maintAllBtn.addEventListener("click", () => launchMaintenance("all", maintAllBtn));
-    }
-    document.querySelectorAll("[data-maint-task]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        launchMaintenance(btn.dataset.maintTask || "all", btn);
-      });
-    });
-
     const clearLogsBtn = el("ops-clear-logs-btn");
     if (clearLogsBtn) {
       clearLogsBtn.addEventListener("click", () => {
@@ -880,7 +927,7 @@
           logsEl.textContent =
             state.currentLineCount > 0
               ? "Logs cleared."
-              : "No active task. Start an operation below to stream live output.";
+              : "No active task. Start an operation from Quick Actions to stream live output.";
         }
       });
     }
@@ -899,6 +946,23 @@
         });
         stopBtn.disabled = !state.wasRunning;
       });
+    }
+
+    const initWorkspaceBtn = el("ops-init-workspace-btn");
+    if (initWorkspaceBtn) {
+      initWorkspaceBtn.addEventListener("click", () =>
+        withButtonSpinner(initWorkspaceBtn, async () => {
+          try {
+            const res = await apiFetch("/api/ops/init-workspace", {
+              method: "POST",
+              body: JSON.stringify({}),
+            });
+            await handleTaskLaunchResponse(res, "Initialize Workspace");
+          } catch (err) {
+            showToast(`Initialize Workspace failed: ${err.message}`, "error");
+          }
+        })
+      );
     }
 
     const healthBtn = el("ops-health-check-btn");
@@ -945,44 +1009,38 @@
         withButtonSpinner(refreshBackupsBtn, () => loadBackups())
       );
     }
-  }
 
-  async function syncTailorIncludeUnfilteredFromSettings() {
-    const cb = el("ops-tailor-include-unfiltered");
-    if (!cb) return;
-    try {
-      const data = await apiFetch("/api/settings");
-      const pipe = data?.settings?.pipeline ?? data?.pipeline;
-      cb.checked = Boolean(pipe?.allow_tailor_without_ai_filter);
-    } catch (_) {
-      // Ignore transient settings load errors
+    const refreshRunLogsBtn = el("ops-run-logs-refresh-btn");
+    if (refreshRunLogsBtn) {
+      refreshRunLogsBtn.addEventListener("click", () =>
+        withButtonSpinner(refreshRunLogsBtn, () => loadRunLogs())
+      );
     }
   }
 
   function refreshOperationsTab() {
     pollCurrentTask();
     loadBackups();
+    loadRunLogs();
     scheduleHistoryRefresh();
-    syncTailorIncludeUnfilteredFromSettings();
   }
 
   function init() {
     if (!el("tab-operations")) return;
+    streamlineOperationsLayout();
     bindOperationsEvents();
     bindDangerZone();
-    syncTailorIncludeUnfilteredFromSettings();
 
     if (typeof pr().makeCardCollapsible === "function") {
       pr().makeCardCollapsible(el("ops-backups-card"));
+      pr().makeCardCollapsible(el("ops-run-logs-card"));
     }
     if (typeof pr().attachScrollJumpTop === "function") {
       pr().attachScrollJumpTop(el("ops-backups-wrap"));
+      pr().attachScrollJumpTop(el("ops-pipeline-runs-wrap"));
+      pr().attachScrollJumpTop(el("ops-discovery-runs-wrap"));
     }
   }
-
-  window.addEventListener("pr:settings-saved", () => {
-    syncTailorIncludeUnfilteredFromSettings();
-  });
 
   window.addEventListener("pause-resume:tab", (ev) => {
     if (ev?.detail?.tab === "operations") {
