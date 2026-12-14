@@ -140,7 +140,27 @@
     }
   }
 
+  function activateVaultSubtab(subtab) {
+    const target = subtab === "app-profile" ? "app-profile" : "answer-pool";
+    document.querySelectorAll("#tab-vault [data-vault-subtab]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.vaultSubtab === target);
+    });
+    const poolPanel = el("vault-panel-answer-pool");
+    const appPanel = el("vault-panel-app-profile");
+    if (poolPanel) poolPanel.classList.toggle("active", target === "answer-pool");
+    if (appPanel) appPanel.classList.toggle("active", target === "app-profile");
+    window.dispatchEvent(
+      new CustomEvent("pause-resume:vault-subtab", { detail: { subtab: target } })
+    );
+  }
+
   function bindAnswerPoolEvents() {
+    document.querySelectorAll("#tab-vault [data-vault-subtab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activateVaultSubtab(btn.dataset.vaultSubtab);
+      });
+    });
+
     let searchTimer = null;
     el("vault-search").addEventListener("input", () => {
       window.clearTimeout(searchTimer);
@@ -181,7 +201,7 @@
           el("vault-new-question").value = "";
           el("vault-new-answer").value = "";
           el("vault-add-form").classList.add("hidden");
-          showToast("Added Q&A to Answer Pool as Human.", "success");
+          showToast("Added Form Response to Answer Pool as Human.", "success");
           await Promise.all([loadAnswerPool(), getShell().loadSummary()]);
         } catch (err) {
           showToast(`Failed to add answer: ${err.message}`, "error");
@@ -194,6 +214,7 @@
     loadAnswerPool,
     renderAnswerPoolList,
     bindAnswerPoolEvents,
+    activateVaultSubtab,
     loadVault: loadAnswerPool,
   };
 })();

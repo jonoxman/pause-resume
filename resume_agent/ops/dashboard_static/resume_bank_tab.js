@@ -271,21 +271,14 @@
   function renderRbBulletCards(container, bullets, onMutate, subtab, entryId) {
     container.innerHTML = "";
     bullets.forEach((b, idx) => {
+      if (!b.id) {
+        b.id = `${entryId || "entry"}_b${idx + 1}_${Date.now().toString().slice(-4)}`;
+      }
       const card = document.createElement("div");
       card.className = "rb-bullet-card";
 
       const rowTop = document.createElement("div");
       rowTop.className = "rb-row";
-
-      const idIn = document.createElement("input");
-      idIn.type = "text";
-      idIn.placeholder = "Bullet ID (e.g. exp_role_b1)";
-      idIn.value = b.id || "";
-      idIn.className = "mono rb-row-grow";
-      idIn.addEventListener("input", () => {
-        b.id = idIn.value;
-      });
-      rowTop.appendChild(idIn);
 
       const reqLbl = document.createElement("label");
       reqLbl.className = "rb-checkbox-label";
@@ -340,7 +333,7 @@
 
       const textIn = document.createElement("textarea");
       textIn.rows = 2;
-      textIn.placeholder = "Bullet text (LaTeX special chars auto-escaped, or toggle Raw)...";
+      textIn.placeholder = "Bullet text...";
       if (subtab) textIn.dataset.rbSubtab = subtab;
       if (entryId) textIn.dataset.rbEntryId = entryId;
       textIn.dataset.rbField = "bullets";
@@ -579,28 +572,17 @@
     }
 
     exps.forEach((exp, idx) => {
+      if (!exp.id) {
+        exp.id = `exp_role_${idx + 1}_${Date.now().toString().slice(-4)}`;
+      }
       const card = document.createElement("div");
       card.className = "rb-entry-card";
       card.dataset.rbSubtab = "experience";
-      card.dataset.rbEntryId = exp.id || "";
+      card.dataset.rbEntryId = exp.id;
       card.dataset.rbPinned = exp.pinned ? "true" : "false";
 
       const head = document.createElement("div");
       head.className = "rb-row";
-
-      const idIn = document.createElement("input");
-      idIn.type = "text";
-      idIn.placeholder = "Role ID";
-      idIn.className = "mono";
-      idIn.value = exp.id || "";
-      idIn.addEventListener("input", () => {
-        exp.id = idIn.value;
-        card.dataset.rbEntryId = exp.id;
-        card.querySelectorAll("[data-rb-entry-id]").forEach((elNode) => {
-          elNode.dataset.rbEntryId = exp.id;
-        });
-      });
-      head.appendChild(idIn);
 
       const compIn = document.createElement("input");
       compIn.type = "text";
@@ -749,27 +731,17 @@
     }
 
     edus.forEach((ed, idx) => {
+      if (!ed.id) {
+        ed.id = `edu_${idx + 1}_${Date.now().toString().slice(-4)}`;
+      }
       const card = document.createElement("div");
       card.className = "rb-entry-card";
       card.dataset.rbSubtab = "education";
-      card.dataset.rbEntryId = ed.id || "";
+      card.dataset.rbEntryId = ed.id;
       card.dataset.rbPinned = ed.pinned ? "true" : "false";
 
       const head = document.createElement("div");
       head.className = "rb-row";
-      const idIn = document.createElement("input");
-      idIn.type = "text";
-      idIn.placeholder = "Education ID";
-      idIn.className = "mono";
-      idIn.value = ed.id || "";
-      idIn.addEventListener("input", () => {
-        ed.id = idIn.value;
-        card.dataset.rbEntryId = ed.id;
-        card.querySelectorAll("[data-rb-entry-id]").forEach((elNode) => {
-          elNode.dataset.rbEntryId = ed.id;
-        });
-      });
-      head.appendChild(idIn);
 
       const instIn = document.createElement("input");
       instIn.type = "text";
@@ -886,18 +858,11 @@
       const cwWrap = document.createElement("div");
       cwWrap.className = "rb-stack";
       (ed.coursework || []).forEach((cw, cwIdx) => {
+        if (!cw.id) {
+          cw.id = `${ed.id || "edu"}_cw${cwIdx + 1}_${Date.now().toString().slice(-4)}`;
+        }
         const crow = document.createElement("div");
         crow.className = "rb-row";
-
-        const cidIn = document.createElement("input");
-        cidIn.type = "text";
-        cidIn.placeholder = "ID";
-        cidIn.className = "mono";
-        cidIn.value = cw.id || "";
-        cidIn.addEventListener("input", () => {
-          cw.id = cidIn.value;
-        });
-        crow.appendChild(cidIn);
 
         const cnameIn = document.createElement("input");
         cnameIn.type = "text";
@@ -1187,16 +1152,6 @@
     const actions = document.createElement("div");
     actions.className = "rb-project-top-actions";
 
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.id = "rb-save-project-btn";
-    saveBtn.className = "btn btn-primary btn-sm";
-    saveBtn.textContent = isNew ? "Create Project File" : "Save Project";
-    saveBtn.addEventListener("click", async () => {
-      await saveAllResumeBankSections("Saved Resume Bank.", saveBtn);
-    });
-    actions.appendChild(saveBtn);
-
     const previewProjBtn = document.createElement("button");
     previewProjBtn.type = "button";
     previewProjBtn.id = "rb-preview-unsaved-project-btn";
@@ -1259,20 +1214,11 @@
 
     editor.appendChild(actions);
 
+    if (!proj.id) {
+      proj.id = `proj_${state.rbSelectedProjectIdx + 1}_${Date.now().toString().slice(-4)}`;
+    }
     const headRow = document.createElement("div");
     headRow.className = "rb-row";
-    const idIn = document.createElement("input");
-    idIn.type = "text";
-    idIn.placeholder = "Project ID (e.g. proj_my_tool)";
-    idIn.className = "mono";
-    idIn.value = proj.id || "";
-    idIn.addEventListener("input", () => {
-      proj.id = idIn.value;
-      editor.querySelectorAll("[data-rb-entry-id]").forEach((elNode) => {
-        elNode.dataset.rbEntryId = proj.id;
-      });
-    });
-    headRow.appendChild(idIn);
 
     const nameIn = document.createElement("input");
     nameIn.type = "text";
@@ -1586,9 +1532,12 @@
       renderRbHeaderSection();
     });
 
-    el("rb-save-bank-btn").addEventListener("click", async () => {
-      await saveAllResumeBankSections("Saved Resume Bank.", el("rb-save-bank-btn"));
-    });
+    const saveAllBtn = el("rb-save-all-btn");
+    if (saveAllBtn) {
+      saveAllBtn.addEventListener("click", async () => {
+        await saveAllResumeBankSections("Saved Resume Bank.", saveAllBtn);
+      });
+    }
 
     el("rb-preview-unsaved-bank-btn").addEventListener("click", async () => {
       const bank = syncRbHeaderFromDom();
@@ -1631,10 +1580,6 @@
       showToast("Added new experience role draft.", "info");
     });
 
-    el("rb-save-exp-btn").addEventListener("click", async () => {
-      await saveAllResumeBankSections("Saved Resume Bank.", el("rb-save-exp-btn"));
-    });
-
     el("rb-preview-unsaved-exp-btn").addEventListener("click", async () => {
       if (!state.resumeBank) return;
       const btn = el("rb-preview-unsaved-exp-btn");
@@ -1665,10 +1610,6 @@
       });
       renderRbEducationSection();
       showToast("Added new education entry draft.", "info");
-    });
-
-    el("rb-save-edu-btn").addEventListener("click", async () => {
-      await saveAllResumeBankSections("Saved Resume Bank.", el("rb-save-edu-btn"));
     });
 
     el("rb-preview-unsaved-edu-btn").addEventListener("click", async () => {
@@ -1727,10 +1668,6 @@
       showToast("Added new skill draft.", "info");
     });
 
-    el("rb-save-skills-btn").addEventListener("click", async () => {
-      await saveAllResumeBankSections("Saved Resume Bank.", el("rb-save-skills-btn"));
-    });
-
     el("rb-preview-unsaved-skills-btn").addEventListener("click", async () => {
       const skillsPayload = syncRbSkillsRulesFromDom();
       if (!skillsPayload) return;
@@ -1771,10 +1708,6 @@
       state.rbSelectedProjectIdx = state.resumeBank.projects.length - 1;
       renderRbProjectsSection();
       showToast("Created new project draft.", "info");
-    });
-
-    el("rb-save-template-btn").addEventListener("click", async () => {
-      await saveAllResumeBankSections("Saved Resume Bank.", el("rb-save-template-btn"));
     });
 
     el("rb-reset-template-btn").addEventListener("click", async () => {

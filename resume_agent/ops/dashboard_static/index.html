@@ -900,58 +900,70 @@
     </section>
 
     <section id="tab-vault" class="tab-panel">
-      <div class="card filter-bar" id="vault-filter-bar">
-        <div class="filter-bar-primary">
-          <div class="filter-group filter-group-grow">
-            <label for="vault-search">Search Answer Pool</label>
-            <input type="search" id="vault-search" placeholder="Search question or answer text...">
+      <div class="card rb-toolbar vault-toolbar">
+        <h2 class="vault-toolbar-title">Form Responses</h2>
+        <div class="rb-subtabs vault-subtabs" role="tablist" aria-label="Form Responses sections">
+          <button type="button" class="rb-subtab-btn active" data-vault-subtab="answer-pool">Answer Pool</button>
+          <button type="button" class="rb-subtab-btn" data-vault-subtab="app-profile">Application Profile</button>
+        </div>
+      </div>
+
+      <div id="vault-panel-answer-pool" class="vault-subpanel active">
+        <div class="card filter-bar" id="vault-filter-bar">
+          <div class="filter-bar-primary">
+            <div class="filter-group filter-group-grow">
+              <label for="vault-search">Search Answer Pool</label>
+              <input type="search" id="vault-search" placeholder="Search question or answer text...">
+            </div>
+            <div class="filter-actions">
+              <button type="button" id="vault-add-toggle-btn" class="btn btn-primary"><span class="label-full">+ Add Answer</span><span class="label-short">+ Add</span></button>
+              <button type="button" id="vault-filters-toggle-btn" class="btn btn-secondary filter-drawer-toggle" aria-expanded="false" aria-controls="vault-filters-panel">More</button>
+            </div>
           </div>
-          <div class="filter-actions">
-            <button type="button" id="vault-add-toggle-btn" class="btn btn-primary"><span class="label-full">+ Add Answer</span><span class="label-short">+ Add</span></button>
-            <button type="button" id="vault-filters-toggle-btn" class="btn btn-secondary filter-drawer-toggle" aria-expanded="false" aria-controls="vault-filters-panel">More</button>
+          <div id="vault-filters-panel" class="filter-bar-secondary">
+            <div class="filter-group">
+              <label for="vault-source-filter">Tag</label>
+              <select id="vault-source-filter" data-tag-filter>
+                <option value="">All Tags</option>
+                <option value="Human">Human</option>
+                <option value="Auto">Auto</option>
+              </select>
+            </div>
           </div>
         </div>
-        <div id="vault-filters-panel" class="filter-bar-secondary">
-          <div class="filter-group">
-            <label for="vault-source-filter">Tag</label>
-            <select id="vault-source-filter" data-tag-filter>
-              <option value="">All Tags</option>
-              <option value="Human">Human</option>
-              <option value="Auto">Auto</option>
-            </select>
+
+        <div id="vault-add-form" class="card vault-form-card hidden">
+          <div class="card-header">
+            <h2>Add Form Response to Answer Pool</h2>
+          </div>
+          <div class="vault-form-body">
+            <div class="filter-group">
+              <label for="vault-new-question">Question Text</label>
+              <input type="text" id="vault-new-question" placeholder="e.g. Why do you want to work here?">
+            </div>
+            <div class="filter-group">
+              <label for="vault-new-answer">Generic Answer</label>
+              <textarea id="vault-new-answer" rows="3" placeholder="Enter your crisp, factual generic answer..."></textarea>
+            </div>
+            <div class="action-buttons">
+              <button type="button" id="vault-save-new-btn" class="btn btn-primary btn-sm">Save</button>
+              <button type="button" id="vault-cancel-new-btn" class="btn btn-secondary btn-sm">Cancel</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="vault-list-card">
+          <div class="card-header">
+            <h2>Answer Pool</h2>
+            <span class="muted" id="vault-count-label">0 answers</span>
+          </div>
+          <div id="vault-list" class="vault-list scrollable-list-box">
+            <p class="empty-cell">Loading Answer Pool...</p>
           </div>
         </div>
       </div>
 
-      <div id="vault-add-form" class="card vault-form-card hidden">
-        <div class="card-header">
-          <h2>Add Generic Q&amp;A to Answer Pool</h2>
-        </div>
-        <div class="vault-form-body">
-          <div class="filter-group">
-            <label for="vault-new-question">Question Text</label>
-            <input type="text" id="vault-new-question" placeholder="e.g. Why do you want to work here?">
-          </div>
-          <div class="filter-group">
-            <label for="vault-new-answer">Generic Answer</label>
-            <textarea id="vault-new-answer" rows="3" placeholder="Enter your crisp, factual generic answer..."></textarea>
-          </div>
-          <div class="action-buttons">
-            <button type="button" id="vault-save-new-btn" class="btn btn-primary btn-sm">Save</button>
-            <button type="button" id="vault-cancel-new-btn" class="btn btn-secondary btn-sm">Cancel</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="card" id="vault-list-card">
-        <div class="card-header">
-          <h2>Answer Pool</h2>
-          <span class="muted" id="vault-count-label">0 answers</span>
-        </div>
-        <div id="vault-list" class="vault-list scrollable-list-box">
-          <p class="empty-cell">Loading Answer Pool...</p>
-        </div>
-      </div>
+      <div id="vault-panel-app-profile" class="card vault-subpanel"></div>
     </section>
 
     <section id="tab-resume-bank" class="tab-panel">
@@ -964,8 +976,8 @@
           <button type="button" class="rb-subtab-btn" data-rb-subtab="skills">Skills</button>
           <button type="button" class="rb-subtab-btn" data-rb-subtab="projects">Projects</button>
           <button type="button" class="rb-subtab-btn" data-rb-subtab="template">Template</button>
-          <button type="button" class="rb-subtab-btn" data-rb-subtab="app-profile">App Profile</button>
         </div>
+        <button type="button" id="rb-save-all-btn" class="btn btn-primary btn-sm rb-save-all-btn">Save All Profile Changes</button>
       </div>
 
       <div id="rb-latex-warnings" class="rb-error-box notify-bar hidden" role="alert">
@@ -980,7 +992,6 @@
               <h2>Header, Section Order &amp; Selection Limits</h2>
               <div class="action-buttons">
                 <button type="button" id="rb-preview-unsaved-bank-btn" class="btn btn-secondary btn-sm">Preview</button>
-                <button type="button" id="rb-save-bank-btn" class="btn btn-primary btn-sm">Save</button>
               </div>
             </div>
             <div class="rb-panel-body">
@@ -1012,7 +1023,7 @@
 
               <div class="rb-subsection">
                 <h3>Selection Limits</h3>
-                <div class="rb-limits-grid rb-limits-grid-7">
+                <div class="rb-limits-grid rb-limits-grid-6">
                   <div class="filter-group">
                     <label for="rb-limit-exp" title="Max Experiences">Max Exp</label>
                     <input type="number" id="rb-limit-exp" min="1">
@@ -1037,12 +1048,28 @@
                     <label for="rb-limit-pubs" title="Max Publications">Max Pubs</label>
                     <input type="number" id="rb-limit-pubs" min="0">
                   </div>
-                  <div class="filter-group">
-                    <label for="rb-limit-fill" title="Min Page Fill Ratio">Min Fill</label>
-                    <input type="number" id="rb-limit-fill" min="0.1" max="1" step="0.05">
-                  </div>
                 </div>
               </div>
+
+              <details id="rb-advanced-layout" class="rb-subsection rb-advanced-layout">
+                <summary>Advanced Layout</summary>
+                <div class="rb-limits-grid rb-advanced-layout-grid">
+                  <div class="filter-group">
+                    <label for="rb-limit-fill" title="Min Page Fill Ratio">Min Page Fill Ratio</label>
+                    <input type="number" id="rb-limit-fill" min="0.1" max="1" step="0.05">
+                  </div>
+                  <div class="filter-group">
+                    <label for="rb-skills-max-tier3">Max Tier 3 Skills</label>
+                    <input type="number" id="rb-skills-max-tier3" min="0">
+                  </div>
+                  <div class="filter-group">
+                    <label class="rb-checkbox-label">
+                      <input type="checkbox" id="rb-skills-prefer-substantiated">
+                      <span>Prefer Substantiated Skills</span>
+                    </label>
+                  </div>
+                </div>
+              </details>
 
               <div class="rb-subsection" id="rb-pinned-sections-subsection">
                 <h3>Pinned Sections</h3>
@@ -1066,7 +1093,6 @@
               <div class="action-buttons">
                 <button type="button" id="rb-add-exp-btn" class="btn btn-secondary btn-sm">+ Role</button>
                 <button type="button" id="rb-preview-unsaved-exp-btn" class="btn btn-secondary btn-sm">Preview</button>
-                <button type="button" id="rb-save-exp-btn" class="btn btn-primary btn-sm">Save</button>
               </div>
             </div>
             <div class="rb-panel-body">
@@ -1080,7 +1106,6 @@
               <div class="action-buttons">
                 <button type="button" id="rb-add-edu-btn" class="btn btn-secondary btn-sm">+ Education</button>
                 <button type="button" id="rb-preview-unsaved-edu-btn" class="btn btn-secondary btn-sm">Preview</button>
-                <button type="button" id="rb-save-edu-btn" class="btn btn-primary btn-sm">Save</button>
               </div>
             </div>
             <div class="rb-panel-body">
@@ -1094,7 +1119,6 @@
               <div class="action-buttons">
                 <button type="button" id="rb-add-pub-btn" class="btn btn-secondary btn-sm">+ Add Publication</button>
                 <button type="button" id="rb-preview-unsaved-pub-btn" class="btn btn-secondary btn-sm">Preview</button>
-                <button type="button" id="rb-save-pub-btn" class="btn btn-primary btn-sm">Save</button>
               </div>
             </div>
             <div class="rb-panel-body">
@@ -1107,22 +1131,9 @@
               <h2>Skills, Categories &amp; Anti-Stuffing Tiers</h2>
               <div class="action-buttons">
                 <button type="button" id="rb-preview-unsaved-skills-btn" class="btn btn-secondary btn-sm">Preview</button>
-                <button type="button" id="rb-save-skills-btn" class="btn btn-primary btn-sm">Save</button>
               </div>
             </div>
             <div class="rb-panel-body">
-              <div class="rb-limits-grid">
-                <div class="filter-group">
-                  <label for="rb-skills-max-tier3">Max Tier 3 Total</label>
-                  <input type="number" id="rb-skills-max-tier3" min="0">
-                </div>
-                <div class="filter-group">
-                  <label class="rb-checkbox-label">
-                    <input type="checkbox" id="rb-skills-prefer-substantiated">
-                    <span>Prefer Substantiated Skills</span>
-                  </label>
-                </div>
-              </div>
 
               <div class="rb-subsection">
                 <div class="section-row">
@@ -1165,10 +1176,12 @@
                 <div class="action-buttons">
                   <button type="button" id="rb-preview-unsaved-tpl-btn" class="btn btn-secondary btn-sm">Preview</button>
                   <button type="button" id="rb-reset-template-btn" class="btn btn-warn btn-sm">Reset</button>
-                  <button type="button" id="rb-save-template-btn" class="btn btn-primary btn-sm">Save</button>
                 </div>
               </div>
               <div class="rb-panel-body">
+                <div class="rb-info-banner" id="rb-template-optional-note">
+                  <strong>Optional:</strong> A default resume template comes built into the software and is already loaded if you do not modify it. You only need to edit this LaTeX template if you want to customize the layout or styling.
+                </div>
                 <p class="muted">Must include <span class="mono">%%HEADER%%</span> and <span class="mono">%%SECTIONS%%</span> placeholders.</p>
                 <textarea id="rb-template-editor" rows="15" class="mono rb-code-textarea"></textarea>
               </div>
@@ -1194,7 +1207,6 @@
             </div>
           </div>
 
-          <div id="rb-panel-app-profile" class="card rb-subpanel"></div>
         </div>
 
         <aside class="card rb-preview-card">
