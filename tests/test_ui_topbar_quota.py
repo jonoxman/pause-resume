@@ -452,6 +452,30 @@ def test_quick_actions_strip_subtitles_endpoints_navigation_and_spinners(tmp_pat
                             {
                                 "board_counts": {"active": 2, "total": 3},
                                 "answer_pool": {"total": 10, "auto": 3},
+                                "status_counts": {
+                                    "DISCOVERED": 10,
+                                    "PREFILTER_PASSED": 5,
+                                    "AI_FILTER_PASSED": 4,
+                                    "TAILORED": 3,
+                                    "READY_FOR_REVIEW": 2,
+                                },
+                                "eligible_counts": {
+                                    "prefilter": 10,
+                                    "ai_filter": 5,
+                                    "tailor": 4,
+                                    "batch_apply": 3,
+                                    "maintenance": 24,
+                                },
+                                "action_statuses": {
+                                    "initialize": {"color": "green", "reason": "Ready", "prereqs": []},
+                                    "discover": {"color": "green", "reason": "Ready", "prereqs": []},
+                                    "prefilter": {"color": "green", "reason": "10 eligible", "prereqs": []},
+                                    "ai-filter": {"color": "green", "reason": "5 eligible", "prereqs": []},
+                                    "tailor": {"color": "green", "reason": "4 eligible", "prereqs": []},
+                                    "batch-apply": {"color": "green", "reason": "3 eligible", "prereqs": []},
+                                    "maintenance": {"color": "green", "reason": "Ready", "prereqs": []},
+                                    "run-pipeline": {"color": "green", "reason": "Ready", "prereqs": []},
+                                },
                             }
                         ),
                     )
@@ -534,9 +558,9 @@ def test_quick_actions_strip_subtitles_endpoints_navigation_and_spinners(tmp_pat
             page.route("http://127.0.0.1:8765/**", handle_route)
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
-            # Verify all 6 tiles & their settings subtitles (#qa-review-answers removed)
+            # Verify all 8 tiles & their settings subtitles (#qa-review-answers removed)
             assert page.locator("#qa-review-answers").count() == 0
-            assert page.locator("#quick-actions-strip .quick-action-tile").count() == 6
+            assert page.locator("#quick-actions-strip .quick-action-tile").count() == 8
             assert page.locator("#qa-discover-sub").inner_text().strip() == "All sources (2 boards)"
             assert page.locator("#qa-refilter-sub").inner_text().strip() == "engineering · ≥ 65"
             assert page.locator("#qa-ai-filter-sub").inner_text().strip() == "Batch: 20"
@@ -544,13 +568,13 @@ def test_quick_actions_strip_subtitles_endpoints_navigation_and_spinners(tmp_pat
             assert page.locator("#qa-batch-apply-sub").inner_text().strip() == "Limit: 7 · 2 tabs"
             assert page.locator("#qa-maintenance-sub").inner_text().strip() == "Ghosted: 21d · Keep: 45d"
 
-            # Click Filter twice (2-click confirmation -> sync POST /api/jobs/refilter)
-            page.locator("#qa-refilter").click()
+            # Click Pre-Filter twice (2-click confirmation -> sync POST /api/jobs/refilter)
+            page.locator("#qa-refilter .qa-head").click()
             assert "is-confirming" in (page.locator("#qa-refilter").get_attribute("class") or "")
-            assert ("/api/jobs/refilter", {}) not in recorded_calls
-            page.locator("#qa-refilter").click()
+            assert not any(p == "/api/jobs/refilter" for p, _ in recorded_calls)
+            page.locator("#qa-refilter .qa-head").click()
             page.wait_for_timeout(100)
-            assert ("/api/jobs/refilter", {}) in recorded_calls
+            assert any(p == "/api/jobs/refilter" for p, _ in recorded_calls)
 
             # Click each background task tile twice, verify spinner while running, then finish task
             for tile_id, expected_path, expected_payload in (
@@ -562,11 +586,11 @@ def test_quick_actions_strip_subtitles_endpoints_navigation_and_spinners(tmp_pat
                     {"max_jobs": 4, "dry_run": False, "include_unfiltered": False},
                 ),
                 ("#qa-batch-apply", "/api/ops/batch-apply", {"limit": 7, "parallel_tabs": 2, "dry_run": False}),
-                ("#qa-maintenance", "/api/ops/maintenance", {"task": "all", "dry_run": False}),
+                ("#qa-maintenance", "/api/ops/maintenance", {"tasks": ["check_links", "mark_ghosted", "cleanup", "backup"], "dry_run": False}),
             ):
-                page.locator(tile_id).click()
+                page.locator(f"{tile_id} .qa-head").click()
                 assert "is-confirming" in (page.locator(tile_id).get_attribute("class") or "")
-                page.locator(tile_id).click()
+                page.locator(f"{tile_id} .qa-head").click()
                 page.wait_for_function(
                     f"() => document.querySelector('{tile_id}')?.classList.contains('is-loading')"
                 )
@@ -675,18 +699,24 @@ def test_topbar_quota_bar_thresholds_refresh_and_unavailable(tmp_path: Path):
             assert pills.nth(0).locator(".quota-group-name").inner_text().strip() == "Configured-A"
             assert pills.nth(1).locator(".quota-group-name").inner_text().strip() == "Configured-B"
 
-            # Exact color thresholds: >50 green, 25-50 yellow, <25 red
-            metrics_a = pills.nth(0).locator(".quota-metric")
-            assert metrics_a.nth(0).inner_text().strip() == "Weekly 51%"
-            assert "quota-green" in (metrics_a.nth(0).get_attribute("class") or "")
-            assert metrics_a.nth(1).inner_text().strip() == "5h 50%"
-            assert "quota-yellow" in (metrics_a.nth(1).get_attribute("class") or "")
+            # Exact color thresholds: >50 green, 25-50 yellow, <25 red (2-line Weekly & 5-Hour bars)
+            rows_a = pills.nth(0).locator(".quota-bar-row")
+            assert rows_a.count() == 2
+            assert rows_a.nth(0).locator(".quota-bar-row-label").inner_text().strip() == "Weekly"
+            assert rows_a.nth(0).locator(".quota-bar-pct").inner_text().strip() == "51%"
+            assert "quota-green" in (rows_a.nth(0).locator(".quota-bar-fill").get_attribute("class") or "")
+            assert rows_a.nth(1).locator(".quota-bar-row-label").inner_text().strip() == "5-Hour"
+            assert rows_a.nth(1).locator(".quota-bar-pct").inner_text().strip() == "50%"
+            assert "quota-yellow" in (rows_a.nth(1).locator(".quota-bar-fill").get_attribute("class") or "")
 
-            metrics_b = pills.nth(1).locator(".quota-metric")
-            assert metrics_b.nth(0).inner_text().strip() == "Weekly 25%"
-            assert "quota-yellow" in (metrics_b.nth(0).get_attribute("class") or "")
-            assert metrics_b.nth(1).inner_text().strip() == "5h 24%"
-            assert "quota-red" in (metrics_b.nth(1).get_attribute("class") or "")
+            rows_b = pills.nth(1).locator(".quota-bar-row")
+            assert rows_b.count() == 2
+            assert rows_b.nth(0).locator(".quota-bar-row-label").inner_text().strip() == "Weekly"
+            assert rows_b.nth(0).locator(".quota-bar-pct").inner_text().strip() == "25%"
+            assert "quota-yellow" in (rows_b.nth(0).locator(".quota-bar-fill").get_attribute("class") or "")
+            assert rows_b.nth(1).locator(".quota-bar-row-label").inner_text().strip() == "5-Hour"
+            assert rows_b.nth(1).locator(".quota-bar-pct").inner_text().strip() == "24%"
+            assert "quota-red" in (rows_b.nth(1).locator(".quota-bar-fill").get_attribute("class") or "")
 
             # Refresh on pr:ai-task-done event
             quota_state["payload"] = {
@@ -698,11 +728,11 @@ def test_topbar_quota_bar_thresholds_refresh_and_unavailable(tmp_path: Path):
                 "() => document.querySelectorAll('#topbar-quota-groups .quota-group-pill').length === 1"
             )
             assert len(refresh_calls) >= 1
-            refreshed = page.locator("#topbar-quota-groups .quota-group-pill").first.locator(".quota-metric")
-            assert refreshed.nth(0).inner_text().strip() == "Weekly 88%"
-            assert "quota-green" in (refreshed.nth(0).get_attribute("class") or "")
-            assert refreshed.nth(1).inner_text().strip() == "5h 12%"
-            assert "quota-red" in (refreshed.nth(1).get_attribute("class") or "")
+            refreshed = page.locator("#topbar-quota-groups .quota-group-pill").first.locator(".quota-bar-row")
+            assert refreshed.nth(0).locator(".quota-bar-pct").inner_text().strip() == "88%"
+            assert "quota-green" in (refreshed.nth(0).locator(".quota-bar-fill").get_attribute("class") or "")
+            assert refreshed.nth(1).locator(".quota-bar-pct").inner_text().strip() == "12%"
+            assert "quota-red" in (refreshed.nth(1).locator(".quota-bar-fill").get_attribute("class") or "")
 
             # Unavailable agy handled gracefully
             quota_state["payload"] = {"available": False, "message": "agy CLI unavailable"}
