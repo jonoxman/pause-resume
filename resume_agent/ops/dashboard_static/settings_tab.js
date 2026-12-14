@@ -1472,7 +1472,7 @@
         "Settings saved to settings.yaml and applied to dashboard actions.",
         "success"
       );
-      window.dispatchEvent(new CustomEvent("pr:settings-saved"));
+      window.dispatchEvent(new CustomEvent("pr:settings-saved", { detail: { source: "settings-tab" } }));
     } catch (err) {
       showToast(`Settings save failed: ${err.message || String(err)}`, "error");
     } finally {
@@ -1612,6 +1612,11 @@
     } else if (state.activeSubtab === "system-scheduler") {
       runSchedulerAction("status", { silent: true });
     }
+  });
+
+  window.addEventListener("pr:settings-saved", (ev) => {
+    if (ev && ev.detail && ev.detail.source === "settings-tab") return;
+    loadSettings();
   });
 
   if (document.readyState === "loading") {

@@ -112,6 +112,8 @@ class InitWorkspaceRequest(BaseModel):
 class QuickSettingsRequest(BaseModel):
     pipeline: Optional[dict[str, Any]] = None
     apply: Optional[dict[str, Any]] = None
+    answer_drafting: Optional[dict[str, Any]] = None
+    filters: Optional[dict[str, Any]] = None
     active_profile: Optional[str] = None
     min_resume_match_score: Optional[float] = None
     min_llm_fit_score: Optional[int] = None
@@ -896,7 +898,11 @@ def create_ops_router(
         filters_updated = False
 
         settings_data = load_live_settings_fn()
-        if body.pipeline is not None or body.apply is not None:
+        if (
+            body.pipeline is not None
+            or body.apply is not None
+            or body.answer_drafting is not None
+        ):
             if body.pipeline is not None:
                 pipe_dict = dict(settings_data.get("pipeline") or {})
                 pipe_dict.update(body.pipeline)
@@ -905,6 +911,10 @@ def create_ops_router(
                 apply_dict = dict(settings_data.get("apply") or {})
                 apply_dict.update(body.apply)
                 settings_data["apply"] = apply_dict
+            if body.answer_drafting is not None:
+                draft_dict = dict(settings_data.get("answer_drafting") or {})
+                draft_dict.update(body.answer_drafting)
+                settings_data["answer_drafting"] = draft_dict
             try:
                 validated_settings = config_loader.validate_settings_data(
                     settings_data,
@@ -931,13 +941,39 @@ def create_ops_router(
             if filters_source is not None
             else {"active_profile": "default", "profiles": {}}
         )
+        filters_patch = body.filters if isinstance(body.filters, dict) else {}
+        eff_active_profile = (
+            body.active_profile
+            if body.active_profile is not None
+            else filters_patch.get("active_profile")
+        )
+        eff_min_resume = (
+            body.min_resume_match_score
+            if body.min_resume_match_score is not None
+            else filters_patch.get("min_resume_match_score")
+        )
+        eff_min_llm = (
+            body.min_llm_fit_score
+            if body.min_llm_fit_score is not None
+            else filters_patch.get("min_llm_fit_score")
+        )
+        if isinstance(eff_min_resume, bool):
+            raise HTTPException(
+                status_code=422,
+                detail="min_resume_match_score must be a number, not bool.",
+            )
+        if isinstance(eff_min_llm, bool):
+            raise HTTPException(
+                status_code=422,
+                detail="min_llm_fit_score must be an integer, not bool.",
+            )
         if (
-            body.active_profile is not None
-            or body.min_resume_match_score is not None
-            or body.min_llm_fit_score is not None
+            eff_active_profile is not None
+            or eff_min_resume is not None
+            or eff_min_llm is not None
         ):
-            if body.active_profile is not None:
-                filters_data["active_profile"] = body.active_profile.strip()
+            if eff_active_profile is not None:
+                filters_data["active_profile"] = str(eff_active_profile).strip()
             active_name = str(filters_data.get("active_profile") or "")
             profiles = filters_data.get("profiles") or {}
             if active_name not in profiles:
@@ -945,10 +981,10 @@ def create_ops_router(
                     status_code=422,
                     detail=f"Unknown filter profile '{active_name}'.",
                 )
-            if body.min_resume_match_score is not None:
-                profiles[active_name]["min_resume_match_score"] = body.min_resume_match_score
-            if body.min_llm_fit_score is not None:
-                profiles[active_name]["min_llm_fit_score"] = body.min_llm_fit_score
+            if eff_min_resume is not None:
+                profiles[active_name]["min_resume_match_score"] = float(eff_min_resume)
+            if eff_min_llm is not None:
+                profiles[active_name]["min_llm_fit_score"] = int(eff_min_llm)
             try:
                 validated_filters = config_loader.validate_filters_data(
                     filters_data,

@@ -79,14 +79,17 @@
   };
 
   const AI_TASK_TYPES = new Set([
+    "filter",
     "ai-filter",
     "ai_filter",
     "run-agent",
     "tailor",
+    "pipeline",
     "run-pipeline",
     "run-whole-pipeline",
     "draft-answers",
     "batch-apply",
+    "apply",
   ]);
 
   const NOTIFICATION_KEY_HINTS = {
@@ -836,6 +839,7 @@
       if (res?.filters) state.filters = res.filters;
       if (res?.summary) state.summary = res.summary;
 
+      showToast("Settings saved to settings.yaml and applied to dashboard actions.", "success");
       state.suppressMetadataEvent = true;
       try {
         window.dispatchEvent(new CustomEvent("pr:settings-saved", { detail: { source: "quick-actions" } }));
@@ -1606,8 +1610,6 @@
   }
 
   async function loadQuota(useRefresh = false) {
-    const btn = byId("topbar-quota-refresh-btn");
-    if (btn) btn.disabled = true;
     try {
       let data = null;
       if (useRefresh) {
@@ -1622,8 +1624,6 @@
       renderQuotaBar(data);
     } catch {
       renderQuotaBar(null);
-    } finally {
-      if (btn) btn.disabled = false;
     }
   }
 
@@ -1644,7 +1644,18 @@
     });
   }
 
+  function renderStepArrows() {
+    document.querySelectorAll(".quick-actions-strip .qa-arrow").forEach((el) => {
+      el.innerHTML =
+        '<svg class="qa-arrow-svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">' +
+        '<circle cx="12" cy="12" r="10.5" fill="var(--surface)" stroke="var(--border-strong, var(--border))" stroke-width="1.5"/>' +
+        '<path d="M8.5 12h7m0 0-3-3m3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
+        "</svg>";
+    });
+  }
+
   function initTopbarWidgets() {
+    renderStepArrows();
     const notifTile = byId("tile-notifications");
     const notifDismiss = byId("tile-notifications-dismiss");
     if (notifTile) {
@@ -1701,17 +1712,12 @@
       true,
     );
 
-    const quotaRefreshBtn = byId("topbar-quota-refresh-btn");
-    if (quotaRefreshBtn) {
-      quotaRefreshBtn.addEventListener("click", () => loadQuota(true));
-    }
-
     const refreshBtn = byId("refresh-btn");
     if (refreshBtn) {
       refreshBtn.addEventListener("click", () => {
         loadNotifications();
         refreshQuickActionMetadata();
-        loadQuota(false);
+        loadQuota(true);
       });
     }
 

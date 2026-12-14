@@ -238,6 +238,8 @@ def run_daily_pipeline(
     no_draft: bool = False,
     max_ai_filter: Optional[int] = None,
     max_tailor: Optional[int] = None,
+    max_new_jobs: Optional[int] = None,
+    max_runtime_sec: Optional[int] = None,
     trigger: str = "manual",
     dry_run: bool = False,
     db_path: Path | str = db.DEFAULT_DB_PATH,
@@ -387,6 +389,8 @@ def run_daily_pipeline(
                     profile_override=profile_override,
                     dry_run=dry_run,
                     no_stage=True,
+                    max_new_jobs=max_new_jobs,
+                    max_runtime_sec=max_runtime_sec,
                 )
                 discovered_count = int(disc_summary.get("inserted", 0))
                 prefilter_passed_count = int(disc_summary.get("prefilter_passed", 0))
@@ -779,6 +783,8 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     parser.add_argument("--no-draft", action="store_true", help="Skip answer drafting step")
     parser.add_argument("--max-ai-filter", type=int, default=None, help="Override pipeline.ai_filter_max_jobs cap")
     parser.add_argument("--max-tailor", type=int, default=None, help="Override pipeline.max_tailor_per_run cap")
+    parser.add_argument("--max-new-jobs", type=int, default=None, help="Override pipeline.discover_max_new_jobs cap")
+    parser.add_argument("--max-runtime-sec", type=int, default=None, help="Override pipeline.discover_max_runtime_sec cap")
     parser.add_argument(
         "--trigger",
         choices=db.ALLOWED_PIPELINE_TRIGGERS,
@@ -816,6 +822,8 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             no_draft=args.no_draft,
             max_ai_filter=args.max_ai_filter,
             max_tailor=args.max_tailor,
+            max_new_jobs=args.max_new_jobs,
+            max_runtime_sec=args.max_runtime_sec,
             trigger=args.trigger,
             dry_run=args.dry_run,
             db_path=args.db_path,

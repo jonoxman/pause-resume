@@ -574,6 +574,10 @@
     }
   });
 
+  window.addEventListener("pr:settings-saved", () => {
+    loadFilters(true);
+  });
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => {
       const container = getContainer();
