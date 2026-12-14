@@ -271,7 +271,7 @@ def test_paths_with_spaces_across_build_scheduler_sandbox_and_dashboard(tmp_path
     assert (out_dir / "Space_Co_ML_Eng_SP-1.pdf").is_file()
 
     # 3b. setup_scheduler space quoting
-    bat_with_spaces = spaced / "run_daily.bat"
+    bat_with_spaces = spaced / "run_pipeline.bat"
     bat_with_spaces.write_text("@echo off\n", encoding="utf-8")
     cmd = setup_scheduler.build_create_command(
         "SpaceTask",
@@ -313,7 +313,7 @@ def test_paths_with_spaces_across_build_scheduler_sandbox_and_dashboard(tmp_path
     resp = client.post(f"/api/jobs/{jid}/launch-apply", json={"spawn": True})
     assert resp.status_code == 200
     assert recorded_popen == [
-        ["cmd.exe", "/k", "call", str((spaced / "apply_batch.bat").resolve()), "--job-id", str(jid)]
+        ["cmd.exe", "/k", "call", str((spaced / "05_apply.bat").resolve()), "--job-id", str(jid)]
     ]
 
 

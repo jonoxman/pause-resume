@@ -51,11 +51,17 @@ def test_progress_reporter_formatting_eta_ascii_and_flush():
 
 
 def test_bat_launchers_use_unbuffered_python_u():
-    disc_bat = (PROJECT_ROOT / "discover_and_prep.bat").read_text(encoding="utf-8")
-    agent_bat = (PROJECT_ROOT / "run_agent.bat").read_text(encoding="utf-8")
-    assert "python -u -m resume_agent.discovery.discover" in disc_bat
+    disc_bat = (PROJECT_ROOT / "01_find_jobs.bat").read_text(encoding="utf-8")
+    prefilter_bat = (PROJECT_ROOT / "02_pre_filter.bat").read_text(encoding="utf-8")
+    ai_filter_bat = (PROJECT_ROOT / "03_ai_filter.bat").read_text(encoding="utf-8")
+    tailor_bat = (PROJECT_ROOT / "04_tailor.bat").read_text(encoding="utf-8")
+    pipeline_bat = (PROJECT_ROOT / "run_pipeline.bat").read_text(encoding="utf-8")
+    assert "python -u -m resume_agent.discovery.discover --no-stage" in disc_bat
     assert "python -u -m resume_agent.core.db status" in disc_bat
-    assert "python -u -m resume_agent.tailoring.run_agent" in agent_bat
+    assert "python -u -m resume_agent.discovery.prefilter --recheck" in prefilter_bat
+    assert "python -u -m resume_agent.tailoring.fit_scorer" in ai_filter_bat
+    assert "python -u -m resume_agent.tailoring.run_agent" in tailor_bat
+    assert "python -u -m resume_agent.ops.daily_pipeline" in pipeline_bat
 
 
 def test_optional_config_keys_have_backward_compatible_defaults():

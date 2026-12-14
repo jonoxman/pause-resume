@@ -38,9 +38,9 @@ def test_readme_quick_start_split_into_cli_and_dashboard() -> None:
     cli_section = _extract_markdown_section(quick_start, "CLI", level=3)
     dashboard_section = _extract_markdown_section(quick_start, "Dashboard", level=3)
 
-    assert "run_daily.bat" in cli_section
-    assert "launch_dashboard.bat" in cli_section
-    assert "launch_dashboard.bat" in dashboard_section
+    assert "run_pipeline.bat" in cli_section
+    assert "00_launch_dashboard.bat" in cli_section
+    assert "00_launch_dashboard.bat" in dashboard_section
 
 
 def _extract_numbered_steps(markdown: str) -> list[str]:
@@ -59,7 +59,7 @@ def test_readme_dashboard_quick_start_covers_full_ui_pipeline_without_cli_pipeli
     dashboard_section = _extract_markdown_section(quick_start, "Dashboard", level=3)
 
     required_ui_steps = [
-        "launch_dashboard.bat",
+        "00_launch_dashboard.bat",
         "Profile",
         "Sources",
         "Filters",
@@ -87,13 +87,13 @@ def test_readme_dashboard_quick_start_covers_full_ui_pipeline_without_cli_pipeli
 
     # Dashboard workflow should not require terminal pipeline commands
     forbidden_cli_pipeline_cmds = [
-        "run_daily.bat",
-        "discover_and_prep.bat",
-        "prep_batch.bat",
-        "run_agent.bat",
-        "draft_answers.bat",
-        "apply_batch.bat",
-        "run_maintenance.bat",
+        "run_pipeline.bat",
+        "01_find_jobs.bat",
+        "02_pre_filter.bat",
+        "03_ai_filter.bat",
+        "04_tailor.bat",
+        "05_apply.bat",
+        "06_maintenance.bat",
     ]
     for cmd in forbidden_cli_pipeline_cmds:
         assert cmd not in dashboard_section, f"Dashboard Quick Start should not require {cmd}"
@@ -107,7 +107,7 @@ def test_dashboard_home_omits_launch_cmd_and_matches_readme_post_launch_steps() 
     home_text = DASHBOARD_HOME_PATH.read_text(encoding="utf-8")
     assert "Welcome to your local job search workspace" not in home_text
     assert "\u2014" not in home_text
-    assert "launch_dashboard.bat" not in home_text
+    assert "00_launch_dashboard.bat" not in home_text
     assert "Review Answers" not in home_text
     assert home_text.startswith("# Dashboard Quick Start\n")
 
@@ -116,7 +116,7 @@ def test_dashboard_home_omits_launch_cmd_and_matches_readme_post_launch_steps() 
     readme_steps = _extract_numbered_steps(dashboard_section)
 
     assert len(readme_steps) == 8
-    assert "launch_dashboard.bat" in readme_steps[0]
+    assert "00_launch_dashboard.bat" in readme_steps[0]
     assert home_steps == readme_steps[1:]
 
     # Concise single-line numbered steps with no branching multi-option phrasing

@@ -585,7 +585,7 @@ def test_setup_scheduler_commands_and_mocked_actions(tmp_path: Path, capsys):
     assert "/SC DAILY" in out
     assert "/ST 06:30" in out
     assert "ResumeAgentDailyPipelineTest" in out
-    assert "run_daily.bat" in out
+    assert "run_pipeline.bat" in out
     assert "/Delete" in out
     assert "/RL HIGHEST" not in out
 

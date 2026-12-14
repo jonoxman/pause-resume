@@ -10,7 +10,7 @@ if %ERRORLEVEL% NEQ 0 (
     goto :finish
 )
 
-python -m resume_agent.ops.maintenance %*
+python -m resume_agent.ops.maintenance --all %*
 set "EXIT_CODE=%ERRORLEVEL%"
 
 :finish
