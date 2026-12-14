@@ -27,10 +27,9 @@ NUMBERED_SCRIPT_STEMS = (
 )
 
 QUICK_ACTION_TILES = (
-    "Initialize",
     "Find Jobs",
-    "Pre-Filter",
-    "Filter",
+    "Keyword Filter",
+    "AI Filter",
     "Tailor",
     "Apply",
     "Maintenance",
