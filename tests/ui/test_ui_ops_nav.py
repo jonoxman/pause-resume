@@ -180,7 +180,7 @@ def test_top_level_nav_order_and_assets(tmp_path: Path) -> None:
     assert tab_buttons == [
         ("jobs", "Jobs"),
         ("analytics", "Analytics"),
-        ("vault", "Q&A"),
+        ("vault", "Form Responses"),
         ("resume-bank", "Profile"),
         ("filters", "Filters"),
         ("boards", "Sources"),
@@ -326,32 +326,44 @@ def test_operations_tab_js_all_controls_and_endpoints(tmp_path: Path) -> None:
     assert 'ev?.detail?.tab === "operations"' in js
     assert 'window.addEventListener("pause-resume:refresh"' in js
 
-    # Dry-run toggle helper
-    dry_run_body = _extract_js_block(js, "function isDryRun()")
-    assert 'el("ops-dry-run-toggle")?.checked' in dry_run_body
+    assert "function isDryRun()" not in js
+    assert "ops-dry-run-toggle" not in js
 
     # Live Task Monitor + Cancel
     poll_body = _extract_js_block(js, "async function pollCurrentTask()")
     assert '"/api/ops/tasks/current"' in poll_body
     assert "renderTaskState(task)" in poll_body
 
+    layout_body = _extract_js_block(js, "function streamlineOperationsLayout()")
+    assert '".ops-mode-bar"' in layout_body
+    assert 'el("run-daily-btn")' in layout_body
+    assert 'el("run-maintenance-btn")' in layout_body
+    assert '"ops-init-workspace-btn"' in layout_body
+    assert '"Initialize Workspace"' in layout_body
+    assert "buildRunLogsCard()" in layout_body
+
     bind_body = _extract_js_block(js, "function bindOperationsEvents()")
     for snippet in (
         '"/api/ops/tasks/cancel"',
+        '"/api/ops/init-workspace"',
+        '"/api/ops/health-check"',
+        '"/api/ops/backup"',
+        "renderHealthChecks(res)",
+        "loadRunLogs()",
+    ):
+        assert snippet in bind_body
+    for removed_endpoint in (
         '"/api/ops/run-pipeline"',
         '"/api/ops/discover"',
         '"/api/ops/run-agent"',
         '"/api/ops/batch-apply"',
         '"/api/ops/maintenance"',
-        '"/api/ops/health-check"',
-        '"/api/ops/backup"',
-        "dry_run: isDryRun()",
-        'raw === "all" ? "all" : Number.parseInt(raw, 10)',
-        'launchMaintenance("all", maintAllBtn)',
-        'launchMaintenance(btn.dataset.maintTask || "all", btn)',
-        "renderHealthChecks(res)",
     ):
-        assert snippet in bind_body
+        assert removed_endpoint not in bind_body
+
+    run_logs_body = _extract_js_block(js, "async function loadRunLogs()")
+    assert '"/api/ops/runs?limit=20"' in run_logs_body
+    assert '"/api/summary"' in run_logs_body
 
     # Backups list & restore
     load_backups_body = _extract_js_block(js, "async function loadBackups()")
@@ -363,15 +375,19 @@ def test_operations_tab_js_all_controls_and_endpoints(tmp_path: Path) -> None:
     assert '"/api/ops/backups/restore"' in restore_body
     assert "JSON.stringify({ filename })" in restore_body
 
-    # All 4 Danger Zone routes
+    # 2 Danger Zone routes (UX-2.14)
     danger_body = _extract_js_block(js, "function bindDangerZone()")
     for route in (
-        "/api/ops/reset/pipeline-data",
-        "/api/ops/reset/pipeline-metadata",
+        "/api/ops/reset/job-history",
         "/api/ops/reset/user-data",
-        "/api/ops/reset/answer-pool",
     ):
         assert f'"{route}"' in danger_body
+    for legacy_route in (
+        "/api/ops/reset/pipeline-data",
+        "/api/ops/reset/pipeline-metadata",
+        "/api/ops/reset/answer-pool",
+    ):
+        assert legacy_route not in danger_body
 
 
 def test_settings_tab_js_subtabs_scheduler_and_ai_prompts(tmp_path: Path) -> None:
@@ -448,7 +464,7 @@ def test_browser_non_persistent_theme_and_nav_analytics_ops_settings_flows(
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
-            context = browser.new_context(color_scheme="light")
+            context = browser.new_context(color_scheme="light", viewport={"width": 1600, "height": 900})
             page = context.new_page()
             console_errors: list[str] = []
             page_errors: list[str] = []
@@ -532,15 +548,10 @@ def test_browser_non_persistent_theme_and_nav_analytics_ops_settings_flows(
                     task_running = False
                     fulfill_json({"ok": True, "message": "Cancellation requested."})
                     return
-                if parsed.path in (
-                    "/api/ops/run-pipeline",
-                    "/api/ops/discover",
-                    "/api/ops/run-agent",
-                    "/api/ops/batch-apply",
-                ):
+                if parsed.path == "/api/ops/init-workspace":
                     task_running = True
                     fulfill_json(
-                        {"task_id": "t-101", "message": f"Launched {parsed.path}"}
+                        {"task_id": "t-101", "message": "Launched workspace initialization"}
                     )
                     return
                 if parsed.path == "/api/ops/maintenance":
@@ -664,14 +675,21 @@ def test_browser_non_persistent_theme_and_nav_analytics_ops_settings_flows(
                 "() => document.getElementById('digest-viewer').innerText.includes('Older archive content.')"
             )
 
-            # 3. Operations tab: Dry Run, Pipeline, Discover, Tailor, Batch Apply, Maintenance, Monitor Stop, Health, Restore, Reset
+            # 3. Operations tab: No Dry Run/launchers, Setup Health + Initialize Workspace, Run Logs, Monitor Stop, Health, Restore, 2 Danger Zone buttons
             page.click('.tab-btn[data-tab="operations"]')
             page.wait_for_selector("#tab-operations.active")
             page.wait_for_selector("#ops-backups-tbody tr button")
             assert "jobs_20261209_080000.db" in page.locator("#ops-backups-tbody").inner_text()
 
-            page.check("#ops-dry-run-toggle")
-            page.click("#run-daily-btn")
+            assert page.locator("#ops-dry-run-toggle").count() == 0
+            assert page.locator("#run-daily-btn").count() == 0
+            assert page.locator("#ops-discover-btn").count() == 0
+            assert page.locator("#ops-tailor-presets").count() == 0
+            assert page.locator("#ops-batch-apply-btn").count() == 0
+            assert page.locator("#run-maintenance-btn").count() == 0
+            assert page.locator("#ops-run-logs-card").count() == 1
+
+            page.click("#ops-init-workspace-btn")
             page.wait_for_function(
                 "() => document.getElementById('ops-task-status-badge').textContent === 'running'"
             )
@@ -680,18 +698,6 @@ def test_browser_non_persistent_theme_and_nav_analytics_ops_settings_flows(
             page.wait_for_function(
                 "() => document.getElementById('ops-task-status-badge').textContent === 'idle'"
             )
-
-            page.select_option("#ops-discover-source", "ats")
-            page.click("#ops-discover-btn")
-            page.click('#ops-tailor-presets button[data-tailor-max="10"]')
-            page.click('#ops-tailor-presets button[data-tailor-max="all"]')
-            page.fill("#ops-tailor-custom-input", "7")
-            page.click("#ops-tailor-custom-btn")
-            page.fill("#ops-batch-apply-limit", "4")
-            page.fill("#ops-batch-apply-tabs", "2")
-            page.click("#ops-batch-apply-btn")
-            page.click("#ops-maint-links-btn")
-            page.click("#run-maintenance-btn")
 
             page.click("#ops-health-check-btn")
             page.wait_for_selector("#ops-health-check-list .ops-health-item")
@@ -702,15 +708,16 @@ def test_browser_non_persistent_theme_and_nav_analytics_ops_settings_flows(
                 "() => document.getElementById('backup-status-msg').textContent.includes('jobs_20261209_080000.db')"
             )
 
-            page.click("#reset-answer-pool-btn")
+            assert page.locator("#danger-zone-card .danger-zone-row button").count() == 2
+            page.click("#reset-job-history-btn")
             page.wait_for_function(
-                "() => window.PauseResumeCommon.getNoticeQueue().some((n) => n.message.includes('Answer Pool reset complete'))"
+                "() => window.PauseResumeCommon.getNoticeQueue().some((n) => n.message.includes('Job history cleared'))"
             )
             while page.locator("#action-notice-dismiss").is_visible():
-                if "Answer Pool reset complete" in page.locator("#action-notice-message").inner_text():
+                if "Job history cleared" in page.locator("#action-notice-message").inner_text():
                     break
                 page.click("#action-notice-dismiss")
-            assert "Answer Pool reset complete" in page.locator("#action-notice-message").inner_text()
+            assert "Job history cleared" in page.locator("#action-notice-message").inner_text()
 
             # 4. Settings tab: default ai-pipeline, no operations subtab, AI Instructions save/reset, System scheduler
             page.click('.tab-btn[data-tab="ops"]')
@@ -720,11 +727,13 @@ def test_browser_non_persistent_theme_and_nav_analytics_ops_settings_flows(
             assert page.locator('#settings-subtabs-bar [data-subtab="ai-pipeline"].active').count() == 1
 
             page.click('#settings-subtabs-bar [data-subtab="ai-prompts"]')
+            page.wait_for_selector("summary.settings-advanced-prompts-summary")
+            page.click("summary.settings-advanced-prompts-summary")
             page.wait_for_selector('.settings-prompt-card[data-prompt-key="fit_eval"]')
             page.fill('.settings-prompt-card[data-prompt-key="fit_eval"] textarea', "Custom prompt text")
             page.click('.settings-prompt-card[data-prompt-key="fit_eval"] button.btn-primary')
             page.wait_for_function(
-                "() => document.querySelector('.settings-prompt-card[data-prompt-key=\"fit_eval\"]').innerText.includes('Saved custom instruction override.')"
+                "() => document.querySelector('.settings-prompt-card[data-prompt-key=\"fit_eval\"]').innerText.includes('Saved custom instruction override')"
             )
             page.click('.settings-prompt-card[data-prompt-key="fit_eval"] button.btn-warn')
             page.wait_for_function(
@@ -746,17 +755,10 @@ def test_browser_non_persistent_theme_and_nav_analytics_ops_settings_flows(
             assert page_errors == [], f"Page errors: {page_errors}"
 
             # Verify exact API payloads sent by UI controls
-            assert ("POST", "/api/ops/run-pipeline", {"dry_run": True}) in recorded_calls
+            assert ("POST", "/api/ops/init-workspace", {}) in recorded_calls
             assert ("POST", "/api/ops/tasks/cancel", None) in recorded_calls
-            assert ("POST", "/api/ops/discover", {"source_mode": "ats", "dry_run": True}) in recorded_calls
-            assert ("POST", "/api/ops/run-agent", {"max_jobs": 10, "dry_run": True, "include_unfiltered": False}) in recorded_calls
-            assert ("POST", "/api/ops/run-agent", {"max_jobs": "all", "dry_run": True, "include_unfiltered": False}) in recorded_calls
-            assert ("POST", "/api/ops/run-agent", {"max_jobs": 7, "dry_run": True, "include_unfiltered": False}) in recorded_calls
-            assert ("POST", "/api/ops/batch-apply", {"limit": 4, "parallel_tabs": 2, "dry_run": True}) in recorded_calls
-            assert ("POST", "/api/ops/maintenance", {"task": "check_links", "dry_run": True}) in recorded_calls
-            assert ("POST", "/api/ops/maintenance", {"task": "all", "dry_run": True}) in recorded_calls
             assert ("POST", "/api/ops/backups/restore", {"filename": "jobs_20261209_080000.db"}) in recorded_calls
-            assert ("POST", "/api/ops/reset/answer-pool", {"confirm": True}) in recorded_calls
+            assert ("POST", "/api/ops/reset/job-history", {"confirm": True}) in recorded_calls
             assert ("PUT", "/api/settings/prompts/fit_eval", {"content": "Custom prompt text"}) in recorded_calls
             assert ("POST", "/api/settings/prompts/fit_eval/reset", None) in recorded_calls
             assert ("POST", "/api/ops/scheduler/install", None) in recorded_calls
