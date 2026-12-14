@@ -387,7 +387,7 @@ def test_browser_settings_pipeline_ai_filtering_and_tailoring_cards(tmp_path: Pa
             fill_field("Tailor Fallback Model (Optional)", "gpt-5.4")
 
             page.click("#settings-save-btn")
-            page.wait_for_selector("#toast.toast.success")
+            page.wait_for_selector("#action-notice-bar.action-notice-bar.success")
 
             put_calls = [body for m, p, body in recorded_calls if m == "PUT" and p == "/api/settings"]
             assert len(put_calls) == 1

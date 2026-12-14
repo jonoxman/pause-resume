@@ -337,7 +337,7 @@ def test_browser_ai_settings_subtab_order_and_toast(tmp_path: Path) -> None:
             fill_field("Tailor Fallback Model (Optional)", "gpt-5.4")
 
             page.click("#settings-save-btn")
-            page.wait_for_selector("#toast.toast.success")
+            page.wait_for_selector("#action-notice-bar.action-notice-bar.success")
             assert page.locator("#settings-config-panels .settings-banner").count() == 0
 
             put_settings = [body for m, p, body in recorded_calls if m == "PUT" and p == "/api/settings"]
@@ -350,12 +350,12 @@ def test_browser_ai_settings_subtab_order_and_toast(tmp_path: Path) -> None:
             prompt_card = page.locator('.settings-prompt-card[data-prompt-key="fit_scoring"]')
             prompt_card.locator("textarea").fill("Custom fit prompt")
             prompt_card.locator("button", has_text="Save").click()
-            page.wait_for_selector("#toast.toast.success")
+            page.wait_for_selector("#action-notice-bar.action-notice-bar.success")
             assert page.locator("#settings-config-panels .settings-banner").count() == 0
 
             page.on("dialog", lambda d: d.accept())
             prompt_card.locator("button", has_text="Reset to Default").click()
-            page.wait_for_selector("#toast.toast.success")
+            page.wait_for_selector("#action-notice-bar.action-notice-bar.success")
             assert page.locator("#settings-config-panels .settings-banner").count() == 0
 
             assert console_errors == []
@@ -435,7 +435,7 @@ def test_browser_pipeline_and_system_subtabs(tmp_path: Path) -> None:
             toggle_field("Run AI Answer Drafting", False)
 
             page.click("#settings-save-btn")
-            page.wait_for_selector("#toast.toast.success")
+            page.wait_for_selector("#action-notice-bar.action-notice-bar.success")
             assert page.locator("#settings-config-panels .settings-banner").count() == 0
 
             # Switch to System subtab and verify Pipeline Execution & Paths without moved checkboxes
@@ -453,7 +453,7 @@ def test_browser_pipeline_and_system_subtabs(tmp_path: Path) -> None:
             fill_field("Lockfile Path", "custom/pipeline.lock")
             fill_field("Digest Directory", "custom/digests")
             page.click("#settings-save-btn")
-            page.wait_for_selector("#toast.toast.success")
+            page.wait_for_selector("#action-notice-bar.action-notice-bar.success")
 
             put_calls = [body for m, p, body in recorded_calls if m == "PUT" and p == "/api/settings"]
             assert len(put_calls) == 2

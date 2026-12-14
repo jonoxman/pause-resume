@@ -576,7 +576,7 @@ def test_quick_actions_2s_countdown_outside_cancel_switch_and_execute(tmp_path: 
             # 3) Clicking a different tile moves confirmation to that tile
             page.locator("#qa-discover").click()
             assert "is-confirming" in (page.locator("#qa-discover").get_attribute("class") or "")
-            page.locator("#qa-refilter").click()
+            page.locator("#qa-refilter .qa-head").click()
             assert "is-confirming" not in (page.locator("#qa-discover").get_attribute("class") or "")
             assert page.locator("#qa-discover-sub").inner_text().strip() == "All sources (2 boards)"
             assert "is-confirming" in (page.locator("#qa-refilter").get_attribute("class") or "")
@@ -585,7 +585,7 @@ def test_quick_actions_2s_countdown_outside_cancel_switch_and_execute(tmp_path: 
 
             # 4) Clicking the same tile within 2s executes it
             with page.expect_response("**/api/jobs/refilter"):
-                page.locator("#qa-refilter").click()
+                page.locator("#qa-refilter .qa-head").click()
             assert "is-confirming" not in (page.locator("#qa-refilter").get_attribute("class") or "")
             assert len(recorded_calls) == 1
             assert recorded_calls[0][0] == "/api/jobs/refilter"

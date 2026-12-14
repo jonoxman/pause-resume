@@ -378,7 +378,7 @@ def test_quick_actions_overhaul_and_quota_bars(tmp_path: Path) -> None:
         # Click conflicting Maintenance -> error toast
         page.locator("#qa-maintenance").click()
         assert "is-confirming" not in (page.locator("#qa-maintenance").get_attribute("class") or "")
-        assert "Cannot start maintenance" in page.locator("#toast-message").inner_text()
+        assert "Cannot start maintenance" in page.locator("#action-notice-message").inner_text()
 
         # Click running Find Jobs -> 2-click stop
         page.locator("#qa-discover").click()

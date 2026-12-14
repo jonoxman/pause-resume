@@ -431,7 +431,7 @@ def test_concurrent_loading_conflict_toast_and_two_click_stop(tmp_path: Path) ->
             # Clicking incompatible blocked tile -> error toast, no confirm
             page.locator("#qa-run-pipeline .qa-head").click()
             assert not page.locator("#qa-run-pipeline").evaluate("el => el.classList.contains('is-confirming')")
-            assert "Cannot start run-pipeline" in page.locator("#toast-message").inner_text()
+            assert "Cannot start run-pipeline" in page.locator("#action-notice-message").inner_text()
 
             # 2-click stop: outside click cancels .is-confirming-stop without calling /cancel
             page.locator("#qa-tailor .qa-head").click()

@@ -696,6 +696,7 @@
       });
 
       const commitCustom = () => {
+        if (customWrap.classList.contains("hidden")) return;
         const raw = customInput.value.trim();
         if (!raw) {
           customWrap.classList.add("hidden");

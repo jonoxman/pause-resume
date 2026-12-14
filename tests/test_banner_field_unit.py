@@ -144,12 +144,13 @@ def test_action_notice_bar_single_message_persistence_and_dismiss_e2e(tmp_path: 
         placement = page.evaluate(
             """() => {
                 const quota = document.getElementById('topbar-quota-bar');
+                const quotaSection = quota.closest('.topbar-quota-section') || quota;
                 const notice = document.getElementById('action-notice-bar');
                 const home = document.getElementById('tab-home');
                 const main = document.querySelector('main.container');
                 return {
-                    sameParent: quota.parentElement === main && notice.parentElement === main && home.parentElement === main,
-                    quotaNextIsNotice: quota.nextElementSibling === notice,
+                    sameParent: quotaSection.parentElement === main && notice.parentElement === main && home.parentElement === main,
+                    quotaNextIsNotice: quotaSection.nextElementSibling === notice,
                     noticeNextIsHome: notice.nextElementSibling === home,
                     quotaBottom: quota.getBoundingClientRect().bottom,
                     noticeTop: notice.getBoundingClientRect().top,
