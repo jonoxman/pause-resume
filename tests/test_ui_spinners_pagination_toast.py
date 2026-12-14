@@ -622,10 +622,13 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
             page.wait_for_selector("#tab-resume-bank.active")
             page.click('.rb-subtab-btn[data-rb-subtab="app-profile"]')
             page.wait_for_selector("#ap-save-btn")
+            if page.locator("#action-notice-dismiss").is_visible():
+                page.click("#action-notice-dismiss")
             assert_spinner_lifecycle(page, "#ap-save-btn", "Saving...")
             ap_notice_text = page.locator("#action-notice-message").inner_text()
             assert "Application profile saved." in ap_notice_text
             assert "DISCOVERED" not in ap_notice_text
+            page.click("#action-notice-dismiss")
 
             page.click('.rb-subtab-btn[data-rb-subtab="header"]')
             page.wait_for_selector("#rb-save-bank-btn")
