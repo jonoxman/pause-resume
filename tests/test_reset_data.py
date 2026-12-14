@@ -27,7 +27,7 @@ def _populate_mock_workspace(root: Path) -> dict[Path, str]:
         root / "templates" / "resume_bank" / "bank.yaml": "schema_version: 1\n",
         root / "tests" / "test_dummy.py": "def test_ok(): pass\n",
         root / ".githooks" / "pre-commit": "#!/bin/sh\n",
-        root / "run_daily.bat": "@echo off\n",
+        root / "run_pipeline.bat": "@echo off\n",
         root / "README.md": "# Readme\n",
     }
     user_files = {

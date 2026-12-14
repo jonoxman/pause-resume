@@ -879,7 +879,7 @@ def create_ops_router(
         kwargs: dict[str, Any] = {
             "action": action,
             "time_override": time_override,
-            "batch_path": project_root / "run_daily.bat",
+            "batch_path": project_root / "run_pipeline.bat",
         }
         if settings_path is not None:
             kwargs["settings_path"] = resolved_settings_cfg

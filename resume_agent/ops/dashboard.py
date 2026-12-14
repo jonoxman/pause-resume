@@ -259,7 +259,7 @@ def _has_valid_pdf(
 
 
 def _format_launch_command(job_id: int, enable_custom_ai: bool) -> str:
-    cmd = f"apply_batch.bat --job-id {job_id}"
+    cmd = f"05_apply.bat --job-id {job_id}"
     if enable_custom_ai:
         cmd += " --enable-custom-ai"
     return cmd
@@ -1319,7 +1319,7 @@ def create_app(
         finally:
             lock.release()
 
-        bat_path = resolved_project_root / "run_daily.bat"
+        bat_path = resolved_project_root / "run_pipeline.bat"
         argv = ["cmd.exe", "/k", "call", str(bat_path), "--trigger", "dashboard"]
         proc = popen_fn(
             argv,
@@ -1565,7 +1565,7 @@ def create_app(
         apply_cfg = _load_live_settings()
         enable_custom_ai = _should_enable_custom_ai(job, apply_cfg)
 
-        bat_path = resolved_project_root / "apply_batch.bat"
+        bat_path = resolved_project_root / "05_apply.bat"
         argv = ["cmd.exe", "/k", "call", str(bat_path), "--job-id", str(jid)]
         if enable_custom_ai:
             argv.append("--enable-custom-ai")
@@ -1691,7 +1691,7 @@ def create_app(
             },
             "notices": {
                 "dashboard": "Host/port changes take effect on next dashboard restart.",
-                "scheduler": "Run setup_scheduler.bat --install after changing scheduler settings.",
+                "scheduler": "Run scripts\\setup_scheduler.bat --install after changing scheduler settings.",
             },
         }
 

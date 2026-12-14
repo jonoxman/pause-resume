@@ -483,7 +483,7 @@ def test_dashboard_boards_toggle_and_launch_apply(tmp_path: Path):
     assert len(spawned_calls) == 1
     argv = spawned_calls[0]["argv"]
     assert argv[:3] == ["cmd.exe", "/k", "call"]
-    assert argv[3] == str((tmp_path / "apply_batch.bat").resolve())
+    assert argv[3] == str((tmp_path / "05_apply.bat").resolve())
     assert argv[4:] == ["--job-id", str(fx["job1_id"])]
     assert spawned_calls[0]["cwd"] == str(tmp_path.resolve())
     assert spawned_calls[0]["creationflags"] == getattr(subprocess, "CREATE_NEW_CONSOLE", 0)

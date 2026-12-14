@@ -10,7 +10,25 @@ if %ERRORLEVEL% NEQ 0 (
     goto :finish
 )
 
-python -m resume_agent.apply.draft_answers %*
+where agy >nul 2>nul
+if %ERRORLEVEL% NEQ 0 (
+    if exist "%LOCALAPPDATA%\agy\bin\agy.exe" (
+        set "PATH=%LOCALAPPDATA%\agy\bin;%PATH%"
+    )
+)
+
+where pdflatex >nul 2>nul
+if %ERRORLEVEL% NEQ 0 (
+    if exist "%LOCALAPPDATA%\Programs\MiKTeX\miktex\bin\x64\pdflatex.exe" (
+        set "PATH=%LOCALAPPDATA%\Programs\MiKTeX\miktex\bin\x64;%PATH%"
+    ) else if exist "%ProgramFiles%\MiKTeX\miktex\bin\x64\pdflatex.exe" (
+        set "PATH=%ProgramFiles%\MiKTeX\miktex\bin\x64;%PATH%"
+    ) else if exist "%ProgramFiles(x86)%\MiKTeX\miktex\bin\x64\pdflatex.exe" (
+        set "PATH=%ProgramFiles(x86)%\MiKTeX\miktex\bin\x64;%PATH%"
+    )
+)
+
+python -u -m resume_agent.ops.daily_pipeline %*
 set "EXIT_CODE=%ERRORLEVEL%"
 
 :finish

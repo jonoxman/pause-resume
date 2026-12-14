@@ -1,32 +1,17 @@
 @echo off
 setlocal
-pushd "%~dp0" || exit /b 1
-set "PYTHONPATH=%~dp0;%PYTHONPATH%"
+pushd "%~dp0.." || exit /b 1
+set "PYTHONPATH=%CD%;%PYTHONPATH%"
 
 where python >nul 2>nul
 if %ERRORLEVEL% NEQ 0 (
     echo [ERROR] python not found in PATH. Ensure Python 3.10+ is installed.
-    set "APPLY_EXIT=1"
+    set "EXIT_CODE=1"
     goto :finish
 )
 
-python -m resume_agent.apply.apply_jobs %*
-set "APPLY_EXIT=%ERRORLEVEL%"
-
-set "SKIP_STATUS=0"
-if %APPLY_EXIT% NEQ 0 set "SKIP_STATUS=1"
-if not exist "%~dp0data\jobs.db" set "SKIP_STATUS=1"
-for %%A in (%*) do (
-    if /i "%%~A"=="--dry-run" set "SKIP_STATUS=1"
-    if /i "%%~A"=="--help" set "SKIP_STATUS=1"
-    if /i "%%~A"=="-h" set "SKIP_STATUS=1"
-    if /i "%%~A"=="--db-path" set "SKIP_STATUS=1"
-    echo "%%~A" | findstr /i /c:"--db-path=" >nul && set "SKIP_STATUS=1"
-)
-if "%SKIP_STATUS%"=="0" (
-    echo.
-    python -m resume_agent.core.db status
-)
+python -m resume_agent.ops.setup_scheduler %*
+set "EXIT_CODE=%ERRORLEVEL%"
 
 :finish
 set "SHOULD_PAUSE=0"
@@ -47,4 +32,4 @@ for %%A in (%*) do (
 )
 if "%SHOULD_PAUSE%"=="1" pause
 popd
-endlocal & exit /b %APPLY_EXIT%
+endlocal & exit /b %EXIT_CODE%

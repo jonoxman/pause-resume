@@ -4,7 +4,7 @@
 - Never modify `user_data/resume_bank/`, `user_data/config/*.yaml`, or `.agents/`, and never read `.agents/` (enforced by `.agents/guard_hook.py`; read-only access to Antigravity `builtin/skills` is permitted).
 - Never auto-click Submit; `safety.never_auto_submit: true` and `browser.headless: false` are hard-enforced in code and live DOM checks.
 - Never automate `linkedin_easy_apply`, `linkedin_external`, or `linkedin` in Patchright (always route to manual assist); only prefill `workday`, `icims`, or `taleo` when `custom_site_assist.allow_authenticated_portals` is explicitly enabled with human sign-in in the persistent profile.
-- Never mutate `user_data/config/*.yaml` or `user_data/resume_bank/*.yaml` during automated pipeline runs; store dynamic overrides in SQLite (`company_overrides`, `ats_boards`). Only explicit user-initiated edits via `launch_dashboard.bat` (Resume Bank or Profile tab) or `setup_init.bat` write validated `user_data/resume_bank/` files, triggering the non-dismissible `profile_outdated` notification instead of auto-resetting jobs.
+- Never mutate `user_data/config/*.yaml` or `user_data/resume_bank/*.yaml` during automated pipeline runs; store dynamic overrides in SQLite (`company_overrides`, `ats_boards`). Only explicit user-initiated edits via `00_launch_dashboard.bat` (Resume Bank or Profile tab) or `setup_init.bat` write validated `user_data/resume_bank/` files, triggering the non-dismissible `profile_outdated` notification instead of auto-resetting jobs.
 - Bind the dashboard strictly to loopback (`127.0.0.1` or `localhost`) with zero external CDN dependencies and strict path jailing for PDFs and digests.
 - Enforce Windows 10/11 safety: use `pathlib.Path`, explicit `encoding="utf-8"`, SQLite WAL + `foreign_keys=ON` + `busy_timeout=5000`, space-safe quoting, and no shell injection.
 
@@ -18,7 +18,7 @@
 7. Ops, maintenance & review (`resume_agent/ops/`): run lock-protected daily batches with backups and Markdown digests, prune stale links/auto-ghost, and manage lifecycle/Answer Pool/resets/analytics on `http://127.0.0.1:8765`.
 
 ## 3. Codebase Map
-- Root user entrypoints (`*.bat`): `{setup_init,run_daily,discover_and_prep,prep_batch,run_agent,apply_batch,launch_dashboard,draft_answers,run_maintenance,setup_scheduler,reset_data}.bat` (portable `pushd "%~dp0"` Windows 10/11 wrappers with `PYTHONPATH` setup and Explorer double-click pause guard; LaTeX-invoking wrappers add MiKTeX fallback discovery).
+- Root user entrypoints (`*.bat`): `{00_launch_dashboard,01_find_jobs,02_pre_filter,03_ai_filter,04_tailor,05_apply,06_maintenance,setup_init,run_pipeline,reset_data}.bat` (portable `pushd "%~dp0"` Windows 10/11 wrappers with `PYTHONPATH` setup and Explorer double-click pause guard; LaTeX-invoking wrappers add MiKTeX fallback discovery; `scripts/setup_scheduler.bat` wraps Task Scheduler setup).
 - Root project files: `README.md`, `requirements.txt`, `.gitignore`, `.githooks/pre-commit` (invokes staged PII scanner).
 - `docs/ARCHITECTURE.md`: This codebase map and hard invariants.
 - `docs/dashboard_home.md`: Customizable Markdown content displayed on the dashboard homepage (`GET /api/home`).

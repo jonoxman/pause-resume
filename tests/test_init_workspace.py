@@ -226,16 +226,17 @@ def test_check_mode_is_strictly_read_only_and_allows_omitted_template_tex(
 
 def test_all_bat_files_have_explorer_pause_guard_and_exit_cleanly(tmp_path: Path):
     bat_names = [
+        "00_launch_dashboard.bat",
+        "01_find_jobs.bat",
+        "02_pre_filter.bat",
+        "03_ai_filter.bat",
+        "04_tailor.bat",
+        "05_apply.bat",
+        "06_maintenance.bat",
         "setup_init.bat",
-        "run_daily.bat",
-        "discover_and_prep.bat",
-        "prep_batch.bat",
-        "run_agent.bat",
-        "draft_answers.bat",
-        "apply_batch.bat",
-        "launch_dashboard.bat",
-        "run_maintenance.bat",
-        "setup_scheduler.bat",
+        "run_pipeline.bat",
+        "reset_data.bat",
+        "scripts/setup_scheduler.bat",
     ]
     required_tokens = (
         "CMDCMDLINE",
@@ -253,6 +254,21 @@ def test_all_bat_files_have_explorer_pause_guard_and_exit_cleanly(tmp_path: Path
         for token in required_tokens:
             assert token in content, f"{name} missing pause guard token: {token}"
 
+    # Verify exact root .bat set (no extraneous .bat files at repo root)
+    root_bats = sorted(p.name for p in PROJECT_ROOT.glob("*.bat"))
+    assert root_bats == [
+        "00_launch_dashboard.bat",
+        "01_find_jobs.bat",
+        "02_pre_filter.bat",
+        "03_ai_filter.bat",
+        "04_tailor.bat",
+        "05_apply.bat",
+        "06_maintenance.bat",
+        "reset_data.bat",
+        "run_pipeline.bat",
+        "setup_init.bat",
+    ]
+
     # Verify setup_init.bat --help runs via cmd /c without hanging and exposes --import-resume
     proc = subprocess.run(
         ["cmd.exe", "/c", str(PROJECT_ROOT / "setup_init.bat"), "--help"],
@@ -265,3 +281,15 @@ def test_all_bat_files_have_explorer_pause_guard_and_exit_cleanly(tmp_path: Path
     assert proc.returncode == 0
     assert "--import-resume" in proc.stdout
     assert "--check" in proc.stdout
+
+    # Verify scripts/setup_scheduler.bat --help resolves project root cleanly from scripts/
+    sched_proc = subprocess.run(
+        ["cmd.exe", "/c", str(PROJECT_ROOT / "scripts" / "setup_scheduler.bat"), "--help"],
+        cwd=str(PROJECT_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=15,
+        env={**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}"},
+    )
+    assert sched_proc.returncode == 0
+    assert "--install" in sched_proc.stdout

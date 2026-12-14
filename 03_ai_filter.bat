@@ -3,10 +3,6 @@ setlocal
 pushd "%~dp0" || exit /b 1
 set "PYTHONPATH=%~dp0;%PYTHONPATH%"
 
-echo ===================================================
-echo   Resume Tailoring Queue Preprocessor (Windows 10/11)
-echo ===================================================
-
 set "EXIT_CODE=0"
 where python >nul 2>nul
 if %ERRORLEVEL% NEQ 0 (
@@ -15,16 +11,15 @@ if %ERRORLEVEL% NEQ 0 (
     goto :finish
 )
 
-python -m resume_agent.discovery.prep_queue %*
-set "PREP_EXIT=%ERRORLEVEL%"
-if %PREP_EXIT% NEQ 0 (
-    echo [ERROR] prep_queue failed with exit code %PREP_EXIT%.
-    set "EXIT_CODE=%PREP_EXIT%"
-    goto :finish
+where agy >nul 2>nul
+if %ERRORLEVEL% NEQ 0 (
+    if exist "%LOCALAPPDATA%\agy\bin\agy.exe" (
+        set "PATH=%LOCALAPPDATA%\agy\bin;%PATH%"
+    )
 )
 
-echo.
-echo Queue ready! Run run_agent.bat to process staged jobs.
+python -u -m resume_agent.tailoring.fit_scorer %*
+set "EXIT_CODE=%ERRORLEVEL%"
 
 :finish
 set "SHOULD_PAUSE=0"

@@ -12,7 +12,7 @@ from typing import Any, Callable, Iterable, Optional, Sequence
 from resume_agent.core import config_loader
 
 from resume_agent import PROJECT_ROOT
-DEFAULT_BATCH_PATH = PROJECT_ROOT / "run_daily.bat"
+DEFAULT_BATCH_PATH = PROJECT_ROOT / "run_pipeline.bat"
 _RUN_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 

@@ -1021,14 +1021,14 @@ def test_phase5_jobs_intake_and_ops_triggers(tmp_path: Path, monkeypatch: pytest
     assert "user_data" not in str(seen_jobs_files[0][0])
     assert "Senior ML Engineer" in seen_jobs_files[0][1]
 
-    # 3. POST /api/ops/run-daily spawns cmd.exe /k call run_daily.bat --trigger dashboard
+    # 3. POST /api/ops/run-daily spawns cmd.exe /k call run_pipeline.bat --trigger dashboard
     daily_resp = client.post("/api/ops/run-daily")
     assert daily_resp.status_code == 200
     assert daily_resp.json()["spawned"] is True
     assert len(spawned_calls) == 1
     argv, kwargs = spawned_calls[0]
     assert argv[:3] == ["cmd.exe", "/k", "call"]
-    assert argv[3].endswith("run_daily.bat")
+    assert argv[3].endswith("run_pipeline.bat")
     assert argv[4:] == ["--trigger", "dashboard"]
 
     # 4. POST /api/ops/run-daily returns 409 when PipelineLock is held by a live PID

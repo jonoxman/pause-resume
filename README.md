@@ -43,9 +43,9 @@ By default, the model used is Gemini 4 Hydrogen (Low), which consumes very littl
 2. Edit `user_data/resume_bank/` and review any remaining `FILL_ME` or `PAUSE_FOR_HUMAN` values in `user_data/config/*.yaml`, then verify your setup:
    ```bat
    setup_init.bat --check
-   run_daily.bat --dry-run
-   apply_batch.bat --dry-run
-   launch_dashboard.bat --check
+   run_pipeline.bat --dry-run
+   05_apply.bat --dry-run
+   00_launch_dashboard.bat --check
    ```
 
 ---
@@ -65,20 +65,20 @@ Once `user_data/` is configured, run the full pipeline from Command Prompt insid
    ```
 2. **Preview and run the end-to-end pipeline** (backup, job discovery, prefiltering, stale-link check, 1-page resume tailoring, question harvesting and answer pre-drafting, ghost check, and daily digest):
    ```bat
-   run_daily.bat --dry-run
-   run_daily.bat
+   run_pipeline.bat --dry-run
+   run_pipeline.bat
    ```
-   *(Or run stages individually: `discover_and_prep.bat` or `prep_batch.bat`, then `run_agent.bat`, then `draft_answers.bat`, and `apply_batch.bat` for CLI apply; use `run_maintenance.bat` for cleanup/backups and `setup_scheduler.bat` for daily scheduling.)*
+   *(Or run stages individually: `01_find_jobs.bat`, `02_pre_filter.bat`, `03_ai_filter.bat`, `04_tailor.bat`, and `05_apply.bat` for CLI apply; use `06_maintenance.bat` for cleanup/backups and `scripts/setup_scheduler.bat` for daily scheduling.)*
 3. **Review outcomes and launch applications in the web dashboard** (`http://127.0.0.1:8765`):
    ```bat
-   launch_dashboard.bat
+   00_launch_dashboard.bat
    ```
 
 ### Dashboard
 
 Run the full pipeline from the local web dashboard (`http://127.0.0.1:8765`):
 
-1. Run `launch_dashboard.bat` to open the dashboard at `http://127.0.0.1:8765`.
+1. Run `00_launch_dashboard.bat` to open the dashboard at `http://127.0.0.1:8765`.
 2. Open **Profile** to enter your details and click **Save**.
 3. Open **Sources** to add career boards and **Filters** to set criteria.
 4. Click **Find Jobs** in **Quick Actions** (twice to confirm) to pull openings.
@@ -117,59 +117,59 @@ Creates missing `user_data/` files from `templates/`, activates the `.githooks` 
 
 ---
 
-### 2. Full Daily Run (`run_daily.bat`)
+### 2. Full Daily Run (`run_pipeline.bat`)
 
 Runs your daily workflow in one step: backs up data, finds jobs, filters and ranks them against your resume, closes dead job links, builds tailored 1-page resumes up to your daily cap, pulls custom application questions for newly tailored jobs and pre-writes answers, marks 30-day unanswered applications as ghosted, and writes (or appends to) today's report.
 
 - Run everything:
   ```bat
-  run_daily.bat
+  run_pipeline.bat
   ```
 - Preview without saving changes:
   ```bat
-  run_daily.bat --dry-run
+  run_pipeline.bat --dry-run
   ```
 - Common options:
-  - `run_daily.bat --max-tailor 5` (limit resumes built today)
-  - `run_daily.bat --discover-only` (find, filter, and queue jobs only)
-  - `run_daily.bat --no-tailor` (skip resume building)
-  - `run_daily.bat --no-draft` (skip question harvesting and answer writing)
-  - `run_daily.bat --ats-only` (check company boards only)
-  - `run_daily.bat --jobspy-only` (check job search sites only)
-  - `run_daily.bat --feeds-only` (check free remote JSON feeds only)
-  - `run_daily.bat --apis-only` (check optional env-var API aggregators only)
-  - `run_daily.bat --no-feeds` / `--no-apis` (skip public feeds or API aggregators)
-  - `run_daily.bat --no-harvest` (do not add new company boards)
-  - `run_daily.bat --profile <name>` (use another filter preset)
+  - `run_pipeline.bat --max-tailor 5` (limit resumes built today)
+  - `run_pipeline.bat --discover-only` (find, filter, and queue jobs only)
+  - `run_pipeline.bat --no-tailor` (skip resume building)
+  - `run_pipeline.bat --no-draft` (skip question harvesting and answer writing)
+  - `run_pipeline.bat --ats-only` (check company boards only)
+  - `run_pipeline.bat --jobspy-only` (check job search sites only)
+  - `run_pipeline.bat --feeds-only` (check free remote JSON feeds only)
+  - `run_pipeline.bat --apis-only` (check optional env-var API aggregators only)
+  - `run_pipeline.bat --no-feeds` / `--no-apis` (skip public feeds or API aggregators)
+  - `run_pipeline.bat --no-harvest` (do not add new company boards)
+  - `run_pipeline.bat --profile <name>` (use another filter preset)
 - **Dashboard**: Run **Operations -> Full Daily Pipeline** (toggle **Preview Only (Dry Run)** to simulate) and monitor streaming output and **Session Action Logs** in **Live Task Monitor**. Inspect results in **Analytics** (**Daily Pipeline Runs**, **Latest Daily Digest** with the **Past Digests** date picker) and watch topbar **Notifications** and the **AI Quota** bar.
 
 ---
 
-### 3. Find & Filter Jobs (`discover_and_prep.bat`)
+### 3. Find & Filter Jobs (`01_find_jobs.bat`)
 
 Finds jobs from company boards (Greenhouse global & EU, Lever global & EU, Ashby, SmartRecruiters, Workable, Recruitee, Rippling, Workday with paginated CXS polling, Pinpoint, Breezy HR, Personio, and Teamtailor), free structured remote JSON feeds (Himalayas, Remotive, Jobicy), optional env-var API aggregators (Adzuna, JSearch), and job search sites (with optional `proxies`, automatic LinkedIn pacing/429 circuit-breaker, and search-engine fallback), discovers new company boards, filters out sponsorship/clearance, PhD, and geo-locked remote knockouts, scores how closely each job matches `user_data/resume_bank/` (`min_resume_match_score`), streams unbuffered stage progress/ETA, and queues matching jobs for tailoring.
 
 - Run discovery and queue matches:
   ```bat
-  discover_and_prep.bat
+  01_find_jobs.bat
   ```
 - Preview counts without saving:
   ```bat
-  discover_and_prep.bat --dry-run
+  01_find_jobs.bat --dry-run
   ```
 - Common options:
-  - `discover_and_prep.bat --ats-only` (company boards only)
-  - `discover_and_prep.bat --jobspy-only` (search sites only)
-  - `discover_and_prep.bat --feeds-only` (free remote JSON feeds only)
-  - `discover_and_prep.bat --apis-only` (optional env-var API aggregators only)
-  - `discover_and_prep.bat --no-feeds` / `--no-apis` (skip public feeds or API aggregators)
-  - `discover_and_prep.bat --harvest-only` (only find new company boards)
-  - `discover_and_prep.bat --harvest-search` (also search the web for new company boards)
-  - `discover_and_prep.bat --no-harvest` (skip new board search)
-  - `discover_and_prep.bat --company <name>` (check one company)
-  - `discover_and_prep.bat --ats <provider>` (check one ATS provider)
-  - `discover_and_prep.bat --query <name>` (run one search query)
-  - `discover_and_prep.bat --profile <name>` (use another filter preset)
+  - `01_find_jobs.bat --ats-only` (company boards only)
+  - `01_find_jobs.bat --jobspy-only` (search sites only)
+  - `01_find_jobs.bat --feeds-only` (free remote JSON feeds only)
+  - `01_find_jobs.bat --apis-only` (optional env-var API aggregators only)
+  - `01_find_jobs.bat --no-feeds` / `--no-apis` (skip public feeds or API aggregators)
+  - `01_find_jobs.bat --harvest-only` (only find new company boards)
+  - `01_find_jobs.bat --harvest-search` (also search the web for new company boards)
+  - `01_find_jobs.bat --no-harvest` (skip new board search)
+  - `01_find_jobs.bat --company <name>` (check one company)
+  - `01_find_jobs.bat --ats <provider>` (check one ATS provider)
+  - `01_find_jobs.bat --query <name>` (run one search query)
+  - `01_find_jobs.bat --profile <name>` (use another filter preset)
 - **Dashboard**: Click **Find Jobs** in **Quick Actions** (twice within 5s to confirm) to discover across all enabled sources, or use **Operations -> Find Jobs (Discovery Only)** to pick a source and monitor **Live Task Monitor** / **Session Action Logs**. Click **Filter** in **Quick Actions** (or **Refilter** in **Jobs**) to apply your active **Filters** preset, and manage boards/feeds in **Sources** (click the **Active Boards** topbar KPI tile to jump to **Sources -> Boards**).
 
 ---
@@ -189,23 +189,23 @@ Loads job links (including Greenhouse, Lever, Ashby, and company career pages) o
 
 ---
 
-### 5. Tailor Resumes (`run_agent.bat`)
+### 5. Tailor Resumes (`04_tailor.bat`)
 
 Scores queued jobs in concurrent 10-job batches against `user_data/resume_bank/`, enforces hard geo-residency checks, skips low-scoring jobs, and selects priority-ordered experience/project/bullet/skill IDs in JSON using direct `stdin` prompts and configurable 3-job selection batches (`tailor_batch_size: 3`, daily cap `max_tailor_per_run: 5`), then deterministically renders `.tex` (preserving original YAML bullet order) and fits verified 1-page PDFs with live progress and rolling ETA.
 
 - Tailor all queued jobs:
   ```bat
-  run_agent.bat
+  04_tailor.bat
   ```
 - Tailor one specific job by database ID (bypasses `min_llm_fit_score` and resets status to `TAILORED`; prompts before regenerating already-submitted jobs unless `--yes` is passed):
   ```bat
-  run_agent.bat --job-id <id>
+  04_tailor.bat --job-id <id>
   ```
 - Common options:
-  - `run_agent.bat --workers 4` (override `tailor_max_workers` parallel workers, default `3`)
-  - `run_agent.bat --batch-size 3` (override `tailor_batch_size` jobs per selection call, default `3`)
-  - `run_agent.bat --job-id <id> --yes` (regenerate a specific job without interactive submitted-job prompt)
-  - `run_agent.bat --skip-fit-prepass` (skip batch fit pre-scoring and score during tailoring)
+  - `04_tailor.bat --workers 4` (override `tailor_max_workers` parallel workers, default `3`)
+  - `04_tailor.bat --batch-size 3` (override `tailor_batch_size` jobs per selection call, default `3`)
+  - `04_tailor.bat --job-id <id> --yes` (regenerate a specific job without interactive submitted-job prompt)
+  - `04_tailor.bat --skip-fit-prepass` (skip batch fit pre-scoring and score during tailoring)
 - Results are saved in `tailored_resumes/` alongside `batch_summary.csv`.
 - **Dashboard**: Click **Batch Tailor** in **Quick Actions** (2-click confirm), select rows in **Jobs** for **Bulk Actions -> Tailor Selected**, or open **Operations -> Batch Tailoring** (`Tailor 5`/`10`/`20`/`All` or **Run Custom**). For a single job, open it in **Jobs** to inspect split **Fit Assessment** (**Deterministic Fit Score** / **AI Fit Assessment**) and click **Generate** / **Regenerate** in **Tailored Resume PDF**.
 
@@ -228,7 +228,7 @@ Pulls custom application questions for tailored Greenhouse, Lever, and Ashby job
 
 ---
 
-### 7. Fill & Review Applications (`apply_batch.bat`)
+### 7. Fill & Review Applications (`05_apply.bat`)
 
 Opens a visible browser window, uploads your tailored PDF (plus a short grounded cover letter only when a form marks cover letter as required), navigates embedded ATS iframes and multi-step `Next` / `Continue` pages, fills work/education sections and known profile fields, and fills matched **Answer Pool** entries (or AI-drafted `Auto` answers when `answer_drafting.enabled` is `true`, marking `Auto` answers with `[REVIEW]` in the prompt card).
 
@@ -239,17 +239,17 @@ Safety rules:
 
 - Start applying (up to 10 jobs by default):
   ```bat
-  apply_batch.bat
+  05_apply.bat
   ```
 - Common options:
-  - `apply_batch.bat --dry-run` (list ready jobs, adapters, and PDF status)
-  - `apply_batch.bat --job-id <id>` (open one specific job)
-  - `apply_batch.bat --limit 5` (open at most 5 jobs)
-  - `apply_batch.bat --parallel-tabs 3` (prefill up to 3 browser tabs side-by-side before reviewing them one by one)
-  - `apply_batch.bat --ats all --enable-custom-ai` (also AI-fill custom company sites and SmartRecruiters)
-  - `apply_batch.bat --no-custom-ai` (disable AI form filling on custom sites)
-  - `apply_batch.bat --include-manual` (include manual-only sites)
-  - `apply_batch.bat --include-login-required` (include sites needing login)
+  - `05_apply.bat --dry-run` (list ready jobs, adapters, and PDF status)
+  - `05_apply.bat --job-id <id>` (open one specific job)
+  - `05_apply.bat --limit 5` (open at most 5 jobs)
+  - `05_apply.bat --parallel-tabs 3` (prefill up to 3 browser tabs side-by-side before reviewing them one by one)
+  - `05_apply.bat --ats all --enable-custom-ai` (also AI-fill custom company sites and SmartRecruiters)
+  - `05_apply.bat --no-custom-ai` (disable AI form filling on custom sites)
+  - `05_apply.bat --include-manual` (include manual-only sites)
+  - `05_apply.bat --include-login-required` (include sites needing login)
 
 #### Prompt Controls During Each Application
 After the form is prefilled, review the browser page, click Submit yourself if ready, then type a letter in Command Prompt:
@@ -264,24 +264,24 @@ After the form is prefilled, review the browser page, click Submit yourself if r
 
 ---
 
-### 8. Review & Track Dashboard (`launch_dashboard.bat`)
+### 8. Review & Track Dashboard (`00_launch_dashboard.bat`)
 
 Opens a local web page (`http://127.0.0.1:8765`) to add jobs, trigger runs, review resumes, launch applications, edit reusable answers, and track interviews.
 
 - Start dashboard:
   ```bat
-  launch_dashboard.bat
+  00_launch_dashboard.bat
   ```
 - Common options:
-  - `launch_dashboard.bat --no-browser` (start server without opening a tab)
-  - `launch_dashboard.bat --port 8800` (use another port)
-  - `launch_dashboard.bat --check` (verify dashboard setup without modifying data and exit)
+  - `00_launch_dashboard.bat --no-browser` (start server without opening a tab)
+  - `00_launch_dashboard.bat --port 8800` (use another port)
+  - `00_launch_dashboard.bat --check` (verify dashboard setup without modifying data and exit)
 - Press `Ctrl+C` in Command Prompt to stop the dashboard.
 
 #### Dashboard Tabs (**Pause-Resume**)
 Click **Pause-Resume** at the top-left anytime to return to the default **Homepage** (renders customizable Markdown from `docs/dashboard_home.md`). The topbar includes summary KPI shortcuts (including the clickable **Active Boards** tile and the **Notifications** alert tile), 5 **Quick Actions** tiles with 2-click (5s) confirmation (**Find Jobs**, **Filter**, **Batch Tailor**, **Batch Apply**, **Maintenance**), a live **AI Quota** bar (5-hour and weekly remaining percentages), and light/dark theme and refresh icons at the top-right.
 
-- **Jobs**: Add jobs via **+ Add Job** (with a **Filter Preset** selector), run manual **Refilter**, click **Export Spreadsheet** for CSV export, toggle **Convert pay to annual** for the **Pay** column, configure **Per Page** and page through results with **Jobs pagination**, select rows for **Bulk Actions** (**Skip Selected**, **Defer Selected**, **Tailor Selected**, **Delete Selected**), inspect capped 5-location rows (`and another X`) and collapsible **Job Posting** text, review split **Fit Assessment** (**Deterministic Fit Score** + **Recalculate Deterministic Fit**, **AI Fit Assessment** + **Recalculate AI Fit**), save **Notes & Follow-Up**, **Generate** / **Regenerate** tailored PDFs on demand, click **Apply** to launch `apply_batch.bat`, mark **Prefer** / **Block** on companies (updates only the active preset in `filters.yaml`), and track interview outcomes and follow-up dates.
+- **Jobs**: Add jobs via **+ Add Job** (with a **Filter Preset** selector), run manual **Refilter**, click **Export Spreadsheet** for CSV export, toggle **Convert pay to annual** for the **Pay** column, configure **Per Page** and page through results with **Jobs pagination**, select rows for **Bulk Actions** (**Skip Selected**, **Defer Selected**, **Tailor Selected**, **Delete Selected**), inspect capped 5-location rows (`and another X`) and collapsible **Job Posting** text, review split **Fit Assessment** (**Deterministic Fit Score** + **Recalculate Deterministic Fit**, **AI Fit Assessment** + **Recalculate AI Fit**), save **Notes & Follow-Up**, **Generate** / **Regenerate** tailored PDFs on demand, click **Apply** to launch `05_apply.bat`, mark **Prefer** / **Block** on companies (updates only the active preset in `filters.yaml`), and track interview outcomes and follow-up dates.
 - **Analytics**: View your cumulative **Pipeline Conversion Funnel** chart, **Daily Pipeline Runs** table, **Latest Daily Digest** with the **Past Digests** date picker, **Fit Score Tiers**, and **Source & ATS Breakdown**.
 - **Q&A**: Search, filter by tag (`All Tags`, `Human`, `Auto`), add (`+ Add Answer`), edit (editing an `Auto` answer automatically promotes it to `Human`), or delete reusable generic answers in the centralized **Answer Pool** (`/api/answer-pool`, with `/api/answer-vault` alias).
 - **Profile**: View, edit, import (`.tex` paste verbatim/smart), and preview your modular resume (`Header` with **Pinned Sections** and **Restore Defaults**, `Experience`, `Education`, `Publications`, `Skills`, `Projects`, `Template` with a compact rich/raw LaTeX editor) in **Base Resume Preview** (`default` 1-page selection, `Show all entries`, or **Preview** unsaved edits), plus edit `user_data/config/profile.yaml` in **App Profile** (shows `Pulled from Resume` inherited fields with optional overrides and `PAUSE_FOR_HUMAN` controls). Saving Resume Bank changes triggers a non-dismissible `profile_outdated` notification instead of auto-resetting existing jobs; saving **App Profile** does not affect tailored jobs.
@@ -292,50 +292,50 @@ Click **Pause-Resume** at the top-left anytime to return to the default **Homepa
 
 ---
 
-### 9. Clean Up & Back Up Data (`run_maintenance.bat`)
+### 9. Clean Up & Back Up Data (`06_maintenance.bat`)
 
 Checks open jobs for closed links (including Ashby board status and active-form checks), marks 30-day unanswered submissions as ghosted, prunes stored full posting text (`raw_text`) from `REJECTED_RULES` and `REJECTED_LLM` jobs to save disk space, refreshes `batch_summary.csv`, backs up your job database, and deletes expired error screenshots and old digests.
 
 - Run all cleanup tasks:
   ```bat
-  run_maintenance.bat
+  06_maintenance.bat
   ```
 - Preview without changing anything:
   ```bat
-  run_maintenance.bat --dry-run
+  06_maintenance.bat --dry-run
   ```
 - Run single tasks:
-  - `run_maintenance.bat --check-links`
-  - `run_maintenance.bat --mark-ghosted`
-  - `run_maintenance.bat --backup`
-  - `run_maintenance.bat --cleanup`
+  - `06_maintenance.bat --check-links`
+  - `06_maintenance.bat --mark-ghosted`
+  - `06_maintenance.bat --backup`
+  - `06_maintenance.bat --cleanup`
 - **Dashboard**: Click **Maintenance** in **Quick Actions** (2-click confirm), or use **Operations -> Pipeline Maintenance** (**Run All Maintenance**, **Check Broken Links**, **Mark Ghosted**, **Clean Up Old Files** with **Preview Only (Dry Run)**) and **Operations -> Database Backups & Restore** (**Backup DB**, restore, or delete snapshots).
 
 ---
 
-### 10. Schedule Daily Runs (`setup_scheduler.bat`)
+### 10. Schedule Daily Runs (`scripts/setup_scheduler.bat`)
 
-Creates or removes a daily Windows Task Scheduler job that runs `run_daily.bat` automatically (configured to run on battery and catch up automatically as soon as your PC wakes from sleep).
+Creates or removes a daily Windows Task Scheduler job that runs `run_pipeline.bat` automatically (configured to run on battery and catch up automatically as soon as your PC wakes from sleep).
 
 - Show the schedule commands (makes no changes):
   ```bat
-  setup_scheduler.bat --print-command
+  scripts/setup_scheduler.bat --print-command
   ```
 - Turn on daily automatic runs:
   ```bat
-  setup_scheduler.bat --install
+  scripts/setup_scheduler.bat --install
   ```
 - Set a custom 24-hour time when installing:
   ```bat
-  setup_scheduler.bat --install --time 07:30
+  scripts/setup_scheduler.bat --install --time 07:30
   ```
 - Check current schedule status:
   ```bat
-  setup_scheduler.bat --status
+  scripts/setup_scheduler.bat --status
   ```
 - Remove the daily schedule:
   ```bat
-  setup_scheduler.bat --uninstall
+  scripts/setup_scheduler.bat --uninstall
   ```
 - **Dashboard**: Manage the schedule in **Settings -> System -> Windows Task Scheduler** (**Check Status**, **Enable Schedule**, **Disable Schedule**).
 
