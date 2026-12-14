@@ -148,12 +148,10 @@ def test_db_migration_adds_ai_filter_passed_and_summary_eligible_counts(tmp_path
 def test_config_loader_pipeline_ai_filter_and_tailor_defaults() -> None:
     cfg = config_loader.validate_settings_data({})
     pipe = cfg["pipeline"]
+    assert cfg["llm"]["default_model"] == "gemini-4-hydrogen-low"
     assert pipe["ai_filter_max_jobs"] == 20
-    assert pipe["fit_model"] == "gemini-4-hydrogen-low"
     assert pipe["fit_timeout_sec"] == 120
     assert pipe["allow_tailor_without_ai_filter"] is False
-    assert pipe["tailor_model"] == "gemini-4-hydrogen-low"
-    assert pipe["tailor_fallback_model"] == "gemini-4-hydrogen-medium"
 
 
 def test_fit_scorer_run_ai_filter_updates_db_and_supports_dry_run(tmp_path: Path) -> None:

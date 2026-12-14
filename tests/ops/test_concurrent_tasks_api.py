@@ -226,7 +226,7 @@ def test_quick_settings_prefilter_cap_and_action_statuses(tmp_path: Path):
             "pipeline": {"prefilter_batch_size": 2, "status_many_candidates_threshold": 2},
             "apply": {"batch_limit": 7},
             "min_llm_fit_score": 8,
-            "min_resume_match_score": 0.45,
+            "min_resume_match_score": 5,
         },
     )
     assert r_qs.status_code == 200
@@ -238,7 +238,7 @@ def test_quick_settings_prefilter_cap_and_action_statuses(tmp_path: Path):
     assert qs_body["settings"]["apply"]["batch_limit"] == 7
     active_prof = qs_body["filters"]["active_profile"]
     assert qs_body["filters"]["profiles"][active_prof]["min_llm_fit_score"] == 8
-    assert qs_body["filters"]["profiles"][active_prof]["min_resume_match_score"] == pytest.approx(0.45)
+    assert qs_body["filters"]["profiles"][active_prof]["min_resume_match_score"] == 5
 
     # Insert 3 DISCOVERED jobs and verify refilter max_jobs cap + action_statuses
     for i in range(3):

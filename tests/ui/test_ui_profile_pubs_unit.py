@@ -118,8 +118,7 @@ def test_publications_card_ui_editors_plain_inputs_no_bullets_and_crud(tmp_path:
             assert any(expected_ph in ph for ph in structure["richPlaceholders"]), (
                 f"Missing rich LatexEditor for {expected_ph}: {structure['richPlaceholders']}"
             )
-        assert len(structure["plainInputs"]) == 3
-        assert any("Publication ID" in ph for ph in structure["plainInputs"])
+        assert len(structure["plainInputs"]) == 2
         assert any("https://" in ph for ph in structure["plainInputs"])
         assert any("tags" in ph.lower() for ph in structure["plainInputs"])
 
@@ -140,7 +139,6 @@ def test_publications_card_ui_editors_plain_inputs_no_bullets_and_crud(tmp_path:
                     surface.textContent = val;
                     surface.dispatchEvent(new Event('input', { bubbles: true }));
                 };
-                setPlain('Publication ID', 'pub_neurips_2025');
                 setPlain('https://', 'https://arxiv.org/abs/2501.00001');
                 setPlain('tags', 'ml, systems');
                 card.querySelector('input[type="checkbox"]').click();
@@ -176,7 +174,7 @@ def test_publications_card_ui_editors_plain_inputs_no_bullets_and_crud(tmp_path:
         page.route("**/api/resume-bank/all", handle_save_pubs)
         page.evaluate("() => { window.__pubSavedEvents = 0; window.addEventListener('pr:profile-saved', () => { window.__pubSavedEvents += 1; }); }")
         with page.expect_response("**/api/resume-bank/all") as save_resp:
-            page.click("#rb-save-pub-btn")
+            page.click("#rb-save-all-btn")
         assert save_resp.value.status == 200
         page.wait_for_timeout(300)
         page.unroute("**/api/resume-bank/all", handle_save_pubs)
@@ -186,7 +184,7 @@ def test_publications_card_ui_editors_plain_inputs_no_bullets_and_crud(tmp_path:
         saved_list = captured_pubs[0]["publications"]
         assert len(saved_list) == 1
         pub = saved_list[0]
-        assert pub["id"] == "pub_neurips_2025"
+        assert bool(pub["id"])
         assert pub["url"] == "https://arxiv.org/abs/2501.00001"
         assert pub["tags"] == ["ml", "systems"]
         assert pub["pinned"] is True
@@ -232,9 +230,9 @@ def test_max_pubs_selection_limits_desktop_one_line_and_mobile_wrap(tmp_path: Pa
             assert metrics["hasMaxPubs"] is True
             assert metrics["maxPubsMin"] == "0"
             assert not metrics["scrollOverflow"], f"Overflowed horizontally at {width}px"
-            assert len(metrics["items"]) == 7
+            assert len(metrics["items"]) == 6
             tops = {item["top"] for item in metrics["items"]}
-            assert len(tops) == 1, f"All 7 Selection Limits must sit on 1 row at {width}px: {metrics['items']}"
+            assert len(tops) == 1, f"All 6 Selection Limits must sit on 1 row at {width}px: {metrics['items']}"
             assert any(item["id"] == "rb-limit-pubs" for item in metrics["items"])
             for item in metrics["items"]:
                 assert item["labelHeight"] <= 24, f"Label wrapped at {width}px: {item}"
@@ -326,7 +324,7 @@ def test_pinned_sections_defaults_persistence_and_normalize_helper(tmp_path: Pat
         page.route("**/api/resume-bank/all", handle_save_bank)
         page.evaluate("() => { window.__bankSavedEvents = 0; window.addEventListener('pr:profile-saved', () => { window.__bankSavedEvents += 1; }); }")
         with page.expect_response("**/api/resume-bank/all") as save_resp:
-            page.click("#rb-save-bank-btn")
+            page.click("#rb-save-all-btn")
         assert save_resp.value.status == 200
         page.wait_for_timeout(300)
         page.unroute("**/api/resume-bank/all", handle_save_bank)
@@ -362,7 +360,7 @@ def test_restore_defaults_api_cancel_and_fallback_preserve_personal_info(tmp_pat
             }"""
         )
         with page.expect_response("**/api/resume-bank/all") as save_name_resp:
-            page.click("#rb-save-bank-btn")
+            page.click("#rb-save-all-btn")
         assert save_name_resp.value.status == 200
         page.wait_for_timeout(150)
 

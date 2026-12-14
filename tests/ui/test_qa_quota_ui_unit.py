@@ -130,7 +130,7 @@ def test_static_dividers_zero_cdn_and_eight_tile_dom_order(tmp_path: Path) -> No
             page.route("**/*", handle_route)
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
-            # Exact 8 tiles in order + 7 interleaved .qa-arrow connectors
+            # Exact 7 tiles in order + 6 interleaved .qa-arrow connectors
             dom_info = page.evaluate(
                 """() => {
                     const strip = document.getElementById('quick-actions-strip');
@@ -145,57 +145,53 @@ def test_static_dividers_zero_cdn_and_eight_tile_dom_order(tmp_path: Path) -> No
                 }"""
             )
             expected_tiles = [
-                ("qa-initialize", "Initialize"),
                 ("qa-discover", "Find Jobs"),
-                ("qa-refilter", "Pre-Filter"),
-                ("qa-ai-filter", "Filter"),
+                ("qa-refilter", "Keyword Filter"),
+                ("qa-ai-filter", "AI Filter"),
                 ("qa-tailor", "Tailor"),
                 ("qa-batch-apply", "Apply"),
                 ("qa-maintenance", "Maintenance"),
                 ("qa-run-pipeline", "Run Whole Pipeline"),
             ]
-            assert len(dom_info) == 15
+            assert len(dom_info) == 13
             for idx, (tid, title) in enumerate(expected_tiles):
                 tile_item = dom_info[idx * 2]
                 assert tile_item["id"] == tid
                 assert tile_item["title"] == title
-                if idx < 7:
+                if idx < 6:
                     arrow_item = dom_info[idx * 2 + 1]
                     assert "qa-arrow" in arrow_item["cls"]
 
             heights = [item["height"] for item in dom_info if item["height"] is not None]
             assert max(heights) - min(heights) <= 2
 
-            # AI sparkle icon strictly on Filter, Tailor, Apply
+            # AI sparkle icon strictly on AI Filter, Tailor, Apply
             for tid in ("#qa-ai-filter", "#qa-tailor", "#qa-batch-apply"):
                 assert page.locator(f"{tid} svg.qa-ai-icon").count() == 1
-            for tid in ("#qa-initialize", "#qa-discover", "#qa-refilter", "#qa-maintenance", "#qa-run-pipeline"):
+            for tid in ("#qa-discover", "#qa-refilter", "#qa-maintenance", "#qa-run-pipeline"):
                 assert page.locator(f"{tid} .qa-ai-icon").count() == 0
 
-            # Persistent divider lines above QA, between QA & Quota, and below Quota
+            # Persistent divider lines on topbar & QA section
             dividers = page.evaluate(
                 """() => {
                     const qa = document.querySelector('.quick-actions-section');
-                    const qt = document.querySelector('.topbar-quota-section');
+                    const tb = document.querySelector('.topbar');
                     const qaCs = getComputedStyle(qa);
-                    const qtCs = getComputedStyle(qt);
+                    const tbCs = getComputedStyle(tb);
                     return {
-                        qaTopW: parseFloat(qaCs.borderTopWidth),
-                        qaTopS: qaCs.borderTopStyle,
                         qaBotW: parseFloat(qaCs.borderBottomWidth),
                         qaBotS: qaCs.borderBottomStyle,
-                        qtBotW: parseFloat(qtCs.borderBottomWidth),
-                        qtBotS: qtCs.borderBottomStyle,
+                        tbBotW: parseFloat(tbCs.borderBottomWidth),
+                        tbBotS: tbCs.borderBottomStyle,
                     };
                 }"""
             )
-            assert dividers["qaTopW"] >= 1 and dividers["qaTopS"] != "none"
             assert dividers["qaBotW"] >= 1 and dividers["qaBotS"] != "none"
-            assert dividers["qtBotW"] >= 1 and dividers["qtBotS"] != "none"
+            assert dividers["tbBotW"] >= 1 and dividers["tbBotS"] != "none"
 
             # #qa-run-pipeline hover highlights all 7 other tiles with .qa-group-hover
             page.locator("#qa-run-pipeline").hover()
-            assert page.locator(".quick-action-tile.qa-group-hover").count() == 7
+            assert page.locator(".quick-action-tile.qa-group-hover").count() == 6
             assert not page.locator("#qa-run-pipeline").evaluate("el => el.classList.contains('qa-group-hover')")
             page.locator("header").hover()
             assert page.locator(".quick-action-tile.qa-group-hover").count() == 0
@@ -275,11 +271,11 @@ def test_inline_controls_stop_propagation_custom_input_and_maint_popover(tmp_pat
             page.route("**/*", handle_route)
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
-            # Initialize & Run Whole Pipeline have NO inline controls
-            assert page.locator("#qa-initialize .qa-controls").count() == 0
+            # Run Whole Pipeline has NO inline controls
             assert page.locator("#qa-run-pipeline .qa-controls").count() == 0
 
             # 1) Discover max-new & runtime (presets + custom + back button)
+            page.locator("#qa-discover .qa-settings-btn").click()
             page.select_option("#qa-ctl-discover-max-new", "")
             page.wait_for_timeout(150)
             assert any(p.get("pipeline", {}).get("discover_max_new_jobs") is None for p in recorded_patches)
@@ -293,18 +289,20 @@ def test_inline_controls_stop_propagation_custom_input_and_maint_popover(tmp_pat
             assert any(p.get("pipeline", {}).get("discover_max_runtime_sec") == 45 for p in recorded_patches)
             assert "45s" in page.locator('#qa-ctl-discover-runtime option[value="45"]').inner_text()
 
-            # 2) Pre-Filter & Filter profile sync + min scores
+            # 2) Keyword Filter & AI Filter profile sync + min scores
+            page.locator("#qa-refilter .qa-settings-btn").click()
             page.select_option("#qa-ctl-prefilter-profile", "ml")
             page.wait_for_function("() => document.getElementById('qa-ctl-aifilter-profile')?.value === 'ml'")
             assert any(p.get("filters", {}).get("active_profile") == "ml" for p in recorded_patches)
 
             page.select_option("#qa-ctl-prefilter-score", "__custom__")
             pf_score = page.locator("#qa-slot-prefilter-score .qa-custom-input")
-            pf_score.fill("0.55")
+            pf_score.fill("6")
             pf_score.press("Enter")
-            page.wait_for_function("() => document.getElementById('qa-ctl-prefilter-score')?.value === '0.55'")
-            assert any(p.get("filters", {}).get("min_resume_match_score") == 0.55 for p in recorded_patches)
+            page.wait_for_function("() => document.getElementById('qa-ctl-prefilter-score')?.value === '6'")
+            assert any(p.get("filters", {}).get("min_resume_match_score") == 6 for p in recorded_patches)
 
+            page.locator("#qa-ai-filter .qa-settings-btn").click()
             page.select_option("#qa-ctl-aifilter-batch", "0")
             page.wait_for_timeout(150)
             assert any(p.get("pipeline", {}).get("ai_filter_max_jobs") == 0 for p in recorded_patches)
@@ -317,6 +315,7 @@ def test_inline_controls_stop_propagation_custom_input_and_maint_popover(tmp_pat
             assert any(p.get("filters", {}).get("min_llm_fit_score") == 9 for p in recorded_patches)
 
             # 3) Tailor batch: Escape & Back button cancel without patching, then commit custom value 8
+            page.locator("#qa-tailor .qa-settings-btn").click()
             patch_count_before = len(recorded_patches)
             page.select_option("#qa-ctl-tailor-batch", "__custom__")
             t_input = page.locator("#qa-slot-tailor-batch .qa-custom-input")
@@ -337,6 +336,7 @@ def test_inline_controls_stop_propagation_custom_input_and_maint_popover(tmp_pat
             assert any(p.get("pipeline", {}).get("tailor_batch_size") == 8 for p in recorded_patches)
 
             # 4) Apply batch & AI Draft toggle
+            page.locator("#qa-batch-apply .qa-settings-btn").click()
             page.select_option("#qa-ctl-apply-batch", "10")
             page.select_option("#qa-ctl-apply-draft", "false")
             page.wait_for_timeout(150)
@@ -344,7 +344,7 @@ def test_inline_controls_stop_propagation_custom_input_and_maint_popover(tmp_pat
             assert any(p.get("answer_drafting", {}).get("enabled") is False for p in recorded_patches)
 
             # 5) Maintenance multi-select popover + outside click close
-            page.locator("#qa-ctl-maint-btn").click()
+            page.locator("#qa-maintenance .qa-settings-btn").click()
             pop = page.locator("#qa-ctl-maint-popover")
             assert pop.is_visible()
             pop.locator('input[value="backup"]').uncheck()
@@ -422,7 +422,7 @@ def test_concurrent_loading_conflict_toast_and_two_click_stop(tmp_path: Path) ->
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
             # Multiple non-conflicting tiles show .is-loading simultaneously
-            for tid in ("#qa-initialize", "#qa-discover", "#qa-ai-filter", "#qa-tailor", "#qa-batch-apply"):
+            for tid in ("#qa-discover", "#qa-ai-filter", "#qa-tailor", "#qa-batch-apply"):
                 assert page.locator(tid).evaluate("el => el.classList.contains('is-loading')")
             assert not page.locator("#qa-refilter").evaluate("el => el.classList.contains('is-blocked')")
             assert page.locator("#qa-maintenance").evaluate("el => el.classList.contains('is-blocked')")
@@ -451,14 +451,14 @@ def test_concurrent_loading_conflict_toast_and_two_click_stop(tmp_path: Path) ->
             # Maintenance running blocks initialize..tailor & run-pipeline, but NOT batch-apply
             task_poll_state["active_tasks"] = {"maintenance": {"running": True, "action": "maintenance"}}
             page.wait_for_function("() => document.getElementById('qa-maintenance')?.classList.contains('is-loading')")
-            for blocked in ("#qa-initialize", "#qa-discover", "#qa-refilter", "#qa-ai-filter", "#qa-tailor", "#qa-run-pipeline"):
+            for blocked in ("#qa-discover", "#qa-refilter", "#qa-ai-filter", "#qa-tailor", "#qa-run-pipeline"):
                 assert page.locator(blocked).evaluate("el => el.classList.contains('is-blocked')")
             assert not page.locator("#qa-batch-apply").evaluate("el => el.classList.contains('is-blocked')")
 
-            # Run Whole Pipeline running blocks all 7 other tiles
+            # Run Whole Pipeline running blocks all 6 other tiles
             task_poll_state["active_tasks"] = {"run-pipeline": {"running": True, "action": "run-pipeline"}}
             page.wait_for_function("() => document.getElementById('qa-run-pipeline')?.classList.contains('is-loading')")
-            for other in ("#qa-initialize", "#qa-discover", "#qa-refilter", "#qa-ai-filter", "#qa-tailor", "#qa-batch-apply", "#qa-maintenance"):
+            for other in ("#qa-discover", "#qa-refilter", "#qa-ai-filter", "#qa-tailor", "#qa-batch-apply", "#qa-maintenance"):
                 assert page.locator(other).evaluate("el => el.classList.contains('is-blocked')")
 
             assert not page_errors
@@ -525,7 +525,7 @@ def test_action_status_colors_and_red_tile_shake_prereq_highlight(tmp_path: Path
             page.route("**/*", handle_route)
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
-            assert page.locator("#qa-initialize").evaluate("el => el.classList.contains('qa-status-green')")
+            assert page.locator("#qa-maintenance").evaluate("el => el.classList.contains('qa-status-green')")
             assert page.locator("#qa-discover").evaluate("el => el.classList.contains('qa-status-yellow')")
             assert page.locator("#qa-tailor").evaluate("el => el.classList.contains('qa-status-red')")
             assert page.locator("#qa-tailor").get_attribute("title") == "0 eligible jobs"
@@ -641,7 +641,7 @@ def test_two_line_quota_bars_thresholds_clamping_and_missing_fields(tmp_path: Pa
                 assert row["pctTransform"] == expected_transform
                 assert row["inBounds"]
 
-            assert pills.nth(4).locator(".quota-muted").inner_text().strip() == "N/A"
+            assert pills.nth(4).locator(".quota-muted").first.inner_text().strip() == "N/A"
 
             # Empty groups state (refreshed via #refresh-btn)
             quota_payload.update({"available": True, "groups": [], "message": "No configured model families"})

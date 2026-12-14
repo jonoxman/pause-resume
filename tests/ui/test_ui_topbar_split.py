@@ -26,13 +26,13 @@ def test_notifications_include_explicit_hint_per_key(tmp_path: Path) -> None:
     assert overflow["hint"] == "Fix profile fields to clear"
 
     outdated = notifications.raise_profile_outdated_notification(db_path)
-    assert outdated["hint"] == "Run Pre-Filter to clear"
+    assert outdated["hint"] == "Run Keyword Filter to clear"
 
     (prompts_dir / "fit_scoring.txt").write_text("Custom prompt", encoding="utf-8")
     active = notifications.get_active_notifications(db_path, prompts_dir=prompts_dir)
     by_key = {item["key"]: item for item in active}
     assert by_key["resume_layout_overflow"]["hint"] == "Fix profile fields to clear"
-    assert by_key["profile_outdated"]["hint"] == "Run Pre-Filter to clear"
+    assert by_key["profile_outdated"]["hint"] == "Run Keyword Filter to clear"
     assert by_key["custom_ai_instructions"]["hint"] == "Click to view"
 
 
@@ -233,39 +233,22 @@ def test_topbar_notification_hints_kpi_links_and_quick_actions_split(tmp_path: P
             ]
             page.locator("#refresh-btn").click()
             page.wait_for_function(
-                "() => document.getElementById('tile-notifications-meta')?.textContent?.trim() === 'Run Pre-Filter to clear'"
+                "() => document.getElementById('tile-notifications-meta')?.textContent?.trim() === 'Run Keyword Filter to clear'"
             )
 
-            # 2) AI Filtered KPI tile + clickable status links
-            assert page.locator("#kpi-ai-filtered").inner_text().strip() == "4"
-            assert page.locator("[data-kpi-status]").count() == 5
-            page.locator("#tile-ai-filtered").click()
-            page.wait_for_function(
-                "() => document.getElementById('tab-jobs')?.classList.contains('active')"
-            )
-            assert page.locator("#filter-status").input_value() == "AI_FILTER_PASSED"
-            assert any("status=AI_FILTER_PASSED" in q for q in jobs_queries)
+            # 2) KPI strip removed in UX overhaul
+            assert page.locator("[data-kpi-status]").count() == 0
 
-            # Keyboard activation on Prefilter Passed KPI tile
-            prefilter_tile = page.locator('[data-kpi-status="PREFILTER_PASSED"]')
-            prefilter_tile.focus()
-            prefilter_tile.press("Enter")
-            page.wait_for_function(
-                "() => document.getElementById('filter-status')?.value === 'PREFILTER_PASSED'"
-            )
-
-            # 3) 8 Quick Actions tiles, AI icons ONLY on Filter / Tailor / Apply, eligible counts
-            assert page.locator("#quick-actions-strip .quick-action-tile").count() == 8
-            assert page.locator("#qa-initialize .qa-title").inner_text().strip() == "Initialize"
+            # 3) 7 Quick Actions tiles, AI icons ONLY on AI Filter / Tailor / Apply, eligible counts
+            assert page.locator("#quick-actions-strip .quick-action-tile").count() == 7
             assert page.locator("#qa-discover .qa-title").inner_text().strip() == "Find Jobs"
-            assert page.locator("#qa-refilter .qa-title").inner_text().strip() == "Pre-Filter"
-            assert page.locator("#qa-ai-filter .qa-title").inner_text().strip() == "Filter"
+            assert page.locator("#qa-refilter .qa-title").inner_text().strip() == "Keyword Filter"
+            assert page.locator("#qa-ai-filter .qa-title").inner_text().strip() == "AI Filter"
             assert page.locator("#qa-tailor .qa-title").inner_text().strip() == "Tailor"
             assert page.locator("#qa-batch-apply .qa-title").inner_text().strip() == "Apply"
             assert page.locator("#qa-maintenance .qa-title").inner_text().strip() == "Maintenance"
             assert page.locator("#qa-run-pipeline .qa-title").inner_text().strip() == "Run Whole Pipeline"
 
-            assert page.locator("#qa-initialize .qa-ai-icon").count() == 0
             assert page.locator("#qa-discover .qa-ai-icon").count() == 0
             assert page.locator("#qa-refilter .qa-ai-icon").count() == 0
             assert page.locator("#qa-ai-filter .qa-ai-icon").count() == 1

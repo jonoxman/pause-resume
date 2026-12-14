@@ -363,7 +363,7 @@ def test_ui_field_highlights_appear_with_tooltips_and_clear_on_save(tmp_path: Pa
 
         # Save from Publications -> unified Save All clears all highlights automatically
         with page.expect_response(lambda r: r.url.endswith("/api/resume-bank/all") and r.request.method == "PUT") as resp_info:
-            page.click("#rb-save-pub-btn")
+            page.click("#rb-save-all-btn")
         assert resp_info.value.status == 200
         page.wait_for_timeout(150)
 
@@ -518,7 +518,7 @@ def test_ui_cross_subtab_caching_and_unified_save_all(tmp_path: Path) -> None:
 
         page.on("request", on_request)
         with page.expect_response(lambda r: r.url.endswith("/api/resume-bank/all") and r.request.method == "PUT") as resp_info:
-            page.click("#rb-save-template-btn")
+            page.click("#rb-save-all-btn")
         assert resp_info.value.status == 200
         page.wait_for_timeout(200)
         page.remove_listener("request", on_request)

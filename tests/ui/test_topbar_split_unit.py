@@ -27,7 +27,7 @@ def test_notifications_per_key_hints_and_api_response(tmp_path: Path) -> None:
     outdated = notifications.raise_profile_outdated_notification(db_path)
 
     assert overflow["hint"] == "Fix profile fields to clear"
-    assert outdated["hint"] == "Run Pre-Filter to clear"
+    assert outdated["hint"] == "Run Keyword Filter to clear"
 
     # Also enable custom_ai_instructions via data/prompts override
     prompts_dir = tmp_path / "data" / "prompts"
@@ -37,7 +37,7 @@ def test_notifications_per_key_hints_and_api_response(tmp_path: Path) -> None:
     active = notifications.get_active_notifications(db_path, prompts_dir=prompts_dir)
     by_key = {item["key"]: item for item in active}
     assert by_key["resume_layout_overflow"]["hint"] == "Fix profile fields to clear"
-    assert by_key["profile_outdated"]["hint"] == "Run Pre-Filter to clear"
+    assert by_key["profile_outdated"]["hint"] == "Run Keyword Filter to clear"
     assert by_key["custom_ai_instructions"]["hint"] == "Click to view"
 
     # Fallback hints for unknown keys
@@ -50,7 +50,7 @@ def test_notifications_per_key_hints_and_api_response(tmp_path: Path) -> None:
     assert resp.status_code == 200
     api_by_key = {item["key"]: item for item in resp.json()["notifications"]}
     assert api_by_key["resume_layout_overflow"]["hint"] == "Fix profile fields to clear"
-    assert api_by_key["profile_outdated"]["hint"] == "Run Pre-Filter to clear"
+    assert api_by_key["profile_outdated"]["hint"] == "Run Keyword Filter to clear"
     assert api_by_key["custom_ai_instructions"]["hint"] == "Click to view"
 
 
@@ -218,10 +218,10 @@ def test_ui_kpi_strip_all_five_status_tiles_navigate_filter_and_reset_page(tmp_p
             page.route("http://127.0.0.1:8765/**", handle_route)
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
 
-            # #tile-ai-filtered renders AI_FILTER_PASSED count
-            assert page.locator("#tile-ai-filtered #kpi-ai-filtered").inner_text().strip() == "6"
+            # KPI strip removed in UX overhaul
+            assert page.locator("[data-kpi-status]").count() == 0
 
-            # Advance to page 2 on Jobs tab so we can prove KPI click resets page to 1
+            # Jobs tab status filter & pagination reset on filter change
             page.locator('.tab-btn[data-tab="jobs"]').click()
             page.wait_for_function("() => document.getElementById('tab-jobs')?.classList.contains('active')")
             next_btn = page.locator("#jobs-pagination button:has-text('Next')")
@@ -230,36 +230,15 @@ def test_ui_kpi_strip_all_five_status_tiles_navigate_filter_and_reset_page(tmp_p
                 "() => document.querySelector('#jobs-pagination .jobs-pagination-info')?.textContent?.includes('Showing 51')"
             )
 
-            expected_statuses = [
-                "TAILORED",
-                "READY_FOR_REVIEW",
-                "SUBMITTED",
-                "PREFILTER_PASSED",
-                "AI_FILTER_PASSED",
-            ]
-            assert page.locator("[data-kpi-status]").count() == 5
-
-            for status in expected_statuses:
-                # Switch away to Analytics tab first so navigation to Jobs is verified each time
-                page.locator('.tab-btn[data-tab="analytics"]').click()
-                page.wait_for_function("() => document.getElementById('tab-analytics')?.classList.contains('active')")
-
-                before_count = len(jobs_queries)
-                page.locator(f'[data-kpi-status="{status}"]').click()
-                page.wait_for_function(
-                    f"() => document.getElementById('tab-jobs')?.classList.contains('active') && document.getElementById('filter-status')?.value === '{status}'"
-                )
-                assert len(jobs_queries) > before_count
-                last_q = jobs_queries[-1]
-                assert last_q.get("status") == [status]
-                assert last_q.get("offset") == ["0"]
-
-            # Missing AI_FILTER_PASSED defaults to 0
-            summary_payload["status_counts"].pop("AI_FILTER_PASSED", None)
-            page.locator("#refresh-btn").click()
+            before_count = len(jobs_queries)
+            page.select_option("#filter-status", "AI_FILTER_PASSED")
             page.wait_for_function(
-                "() => document.getElementById('kpi-ai-filtered')?.textContent?.trim() === '0'"
+                "() => document.getElementById('filter-status')?.value === 'AI_FILTER_PASSED'"
             )
+            assert len(jobs_queries) > before_count
+            last_q = jobs_queries[-1]
+            assert last_q.get("status") == ["AI_FILTER_PASSED"]
+            assert last_q.get("offset") == ["0"]
             assert not errors
         finally:
             browser.close()

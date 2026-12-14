@@ -594,19 +594,8 @@ def test_sources_manual_jobs_and_bulk_boards_markup_and_js_hooks(tmp_path: Path)
     assert parser.by_id("manual-jobs-textarea")["tag"] == "textarea"
     assert parser.by_id("bulk-boards-textarea")["tag"] == "textarea"
 
-    # JS checks
-    count_fn = _extract_js_block(sources_js, "function countNonEmptyLinks(text)")
-    assert '!line.startsWith("#")' in count_fn
-
-    load_fn = _extract_js_block(sources_js, "async function loadManualJobs()")
-    assert 'apiFetch("/api/sources/manual-jobs")' in load_fn
-
-    editor_fn = _extract_js_block(sources_js, "function bindManualJobsEditor()")
-    assert 'apiFetch("/api/sources/manual-jobs"' in editor_fn
-    assert 'method: "PUT"' in editor_fn
-    assert 'apiFetch("/api/sources/manual-jobs/import"' in editor_fn
-    assert 'method: "POST"' in editor_fn
-    assert "pr().loadJobs?." in editor_fn
+    # JS checks (Manual Job Links section removed from Sources in UX overhaul)
+    assert "function removeManualJobLinksSection()" in sources_js
 
     bulk_fn = _extract_js_block(sources_js, "function bindBulkBoardsImport()")
     assert 'apiFetch("/api/sources/boards/bulk"' in bulk_fn
@@ -1012,29 +1001,17 @@ def test_jobs_and_sources_enhancements_browser_flow(tmp_path: Path) -> None:
             assert qs.get("search") == ["Platform"]
             assert qs.get("ats_type") == ["lever"]
 
-            # Sources tab: Manual Job Links editor & Bulk Import Boards
-            page.click('.tab-btn[data-tab="boards"]')
+            # Sources tab: Bulk Import Boards (Manual Job Links section removed)
+            boards_btn = page.locator('.tab-btn[data-tab="boards"]')
+            if not boards_btn.is_visible():
+                more_btn = page.locator(".topbar .overflow-more-btn")
+                if more_btn.is_visible():
+                    more_btn.click()
+                    page.wait_for_timeout(40)
+            boards_btn.click()
             page.wait_for_selector("#tab-boards.active")
             page.wait_for_timeout(120)
-            assert "1 link" in page.locator("#manual-jobs-count").inner_text()
-
-            page.click("#manual-jobs-clear-btn")
-            assert page.locator("#manual-jobs-textarea").input_value() == ""
-            assert "0 links" in page.locator("#manual-jobs-count").inner_text()
-            assert "Click Save Links" in page.locator("#manual-jobs-status").inner_text()
-
-            page.fill(
-                "#manual-jobs-textarea",
-                "https://boards.greenhouse.io/acme/jobs/1\n# ignore comment\nhttps://jobs.lever.co/beta/2",
-            )
-            assert "2 links" in page.locator("#manual-jobs-count").inner_text()
-            page.click("#manual-jobs-save-btn")
-            page.wait_for_timeout(120)
-            assert any(c[0] == "PUT" and c[1] == "/api/sources/manual-jobs" for c in api_calls)
-
-            page.click("#manual-jobs-import-btn")
-            page.wait_for_timeout(120)
-            assert "Imported: 2, Skipped: 1" in page.locator("#manual-jobs-status").inner_text()
+            assert page.locator("#sources-manual-jobs-card").count() == 0
 
             # Bulk Import empty guard
             page.click("#bulk-boards-import-btn")

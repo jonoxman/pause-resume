@@ -242,12 +242,10 @@ def test_get_dashboard_summary_eligible_counts_all_statuses(tmp_path: Path) -> N
 def test_config_loader_pipeline_defaults_and_validation() -> None:
     cfg = config_loader.validate_settings_data({})
     pipe = cfg["pipeline"]
+    assert cfg["llm"]["default_model"] == "gemini-4-hydrogen-low"
     assert pipe["ai_filter_max_jobs"] == 20
-    assert pipe["fit_model"] == "gemini-4-hydrogen-low"
     assert pipe["fit_timeout_sec"] == 120
     assert pipe["allow_tailor_without_ai_filter"] is False
-    assert pipe["tailor_model"] == "gemini-4-hydrogen-low"
-    assert pipe["tailor_fallback_model"] == "gemini-4-hydrogen-medium"
 
     # ai_filter_max_jobs=0 means all
     cfg_all = config_loader.validate_settings_data({"pipeline": {"ai_filter_max_jobs": 0}})
@@ -256,13 +254,13 @@ def test_config_loader_pipeline_defaults_and_validation() -> None:
     invalid_cases = [
         {"pipeline": {"ai_filter_max_jobs": -1}},
         {"pipeline": {"ai_filter_max_jobs": True}},
-        {"pipeline": {"fit_model": ""}},
+        {"llm": {"default_model": ""}},
         {"pipeline": {"fit_timeout_sec": 0}},
         {"pipeline": {"fit_timeout_sec": -10}},
         {"pipeline": {"fit_timeout_sec": True}},
         {"pipeline": {"allow_tailor_without_ai_filter": "yes"}},
-        {"pipeline": {"tailor_model": "   "}},
-        {"pipeline": {"tailor_fallback_model": 123}},
+        {"llm": {"default_model": "   "}},
+        {"llm": {"default_model": 123}},
     ]
     for bad in invalid_cases:
         with pytest.raises(config_loader.ConfigValidationError):
@@ -274,16 +272,15 @@ def test_settings_isolation_tailor_vs_ai_filter(tmp_path: Path) -> None:
     ws["settings_path"].write_text(
         "\n".join(
             [
+                "llm:",
+                "  default_model: unified-model",
                 "pipeline:",
                 "  ai_filter_max_jobs: 3",
-                "  fit_model: fit-only-model",
                 "  fit_timeout_sec: 77",
                 "  fit_batch_size: 4",
                 "  fit_max_workers: 1",
                 "  allow_tailor_without_ai_filter: false",
                 "  max_tailor_per_run: 1",
-                "  tailor_model: tailor-only-model",
-                "  tailor_fallback_model: tailor-fb-model",
                 "  tailor_timeout_sec: 555",
             ]
         ),
@@ -335,7 +332,7 @@ def test_settings_isolation_tailor_vs_ai_filter(tmp_path: Path) -> None:
         )
 
     assert res["selected_count"] == 3  # used ai_filter_max_jobs=3, NOT max_tailor_per_run=1
-    assert fit_llm_inits == [("fit-only-model", 77.0)]
+    assert fit_llm_inits == [("unified-model", 77.0)]
 
     # Now verify run_agent uses tailor_model, tailor_fallback_model, tailor_timeout_sec (NOT fit_*)
     tailor_llm_inits: list[tuple[str, float]] = []
@@ -384,9 +381,8 @@ def test_settings_isolation_tailor_vs_ai_filter(tmp_path: Path) -> None:
         )
 
     assert rc == 0
-    assert ("tailor-only-model", 555.0) in tailor_llm_inits
-    assert ("tailor-fb-model", 555.0) in tailor_llm_inits
-    assert all(m != "fit-only-model" and t != 77.0 for m, t in tailor_llm_inits)
+    assert ("unified-model", 555.0) in tailor_llm_inits
+    assert all(t != 77.0 for _m, t in tailor_llm_inits)
 
 
 # ---------------------------------------------------------------------------
@@ -740,7 +736,7 @@ def test_ops_run_agent_include_unfiltered_and_settings_fallback(tmp_path: Path) 
 
     # Omitted with allow_tailor_without_ai_filter: true in settings -> falls back to True
     ws["settings_path"].write_text(
-        "pipeline:\n  allow_tailor_without_ai_filter: true\n  tailor_model: t-mod\n  tailor_fallback_model: t-fb\n",
+        "llm:\n  default_model: t-mod\npipeline:\n  allow_tailor_without_ai_filter: true\n",
         encoding="utf-8",
     )
     r_omitted = client.post("/api/ops/run-agent", json={"max_jobs": "all", "dry_run": False})
@@ -750,7 +746,7 @@ def test_ops_run_agent_include_unfiltered_and_settings_fallback(tmp_path: Path) 
     cmd = recorded_cmds[-1]
     assert "--skip-fit-prepass" in cmd
     assert "--tailor-model" in cmd
-    assert "--tailor-fallback-model" in cmd
+    assert "--tailor-fallback-model" not in cmd
     assert "--fit-model" not in cmd
 
 

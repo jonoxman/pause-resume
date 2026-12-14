@@ -2075,6 +2075,7 @@ tbody tr.selected {
 /* Form Responses (Vault) Subtabs & Profile UX Overhaul */
 .vault-toolbar {
   justify-content: space-between;
+  flex-wrap: wrap;
 }
 
 .vault-toolbar-title {
@@ -2085,7 +2086,9 @@ tbody tr.selected {
 }
 
 .vault-subtabs {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .vault-subpanel {
