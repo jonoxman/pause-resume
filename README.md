@@ -1,15 +1,12 @@
 # Resume Tailoring & HITL Apply Agent
 
-Automated job discovery, resume-grounded BM25 prefiltering, standalone AI fit filtering, JSON-ID modular resume bank tailoring with deterministic LaTeX rendering, grounded answer drafting, and human-in-the-loop (HITL) application prefill for Windows 10/11.
+Automated job discovery, filtering (deterministic and AI-powered), resume tailoring, and application autofill for Windows 10/11.
 
 ## Why Use This?
 
-Most LLM resume tools rewrite your bullets from scratch, producing generic AI phrasing, hallucinated metrics, and broken layouts. This pipeline treats resume tailoring as a **selection and layout problem**, not a text-generation problem.
+There are many AI resume tools available for use. However, they generally seem to use AI to generate the resume end-to-end full stop. This is risky due to the possibility of AI hallucination: if the AI invents a skill or adds a detail project you don't know about and you're asked about it in an interview, you've missed out on the job just as surely as if the resume never passed screening. Additionally, if it is not happening already it will be the case soon that employers will screen for LLM-generated text in their applications, if only to reduce the huge number of slop aplications they receive. We approach the task in a more reserved way: rather than generating the resume with AI directly, you write all of the content in your resume, and the AI is only allowed to pick and choose in a structured way what goes on the final resume. This takes more investment on the user's part, but leads to a superior resume.
 
-* **Zero AI Slop (100% Human Prose):** Instead of maintaining one static resume, you build a modular bank of roles, projects, publications, tiered skills, and multiple angle-specific bullets per entry through a local web UI (or by importing an existing `.tex` file). The LLM never edits your words. It only returns IDs selecting the best subset for each role.
-* **Deterministic LaTeX Fitting:** Python renders the chosen entries into a fixed template (the default single-column layout or your own custom `.tex`) and compiles with `pdflatex`. If a resume overflows or leaves excess whitespace, the fitter deterministically trims or promotes backup bullets and core skills to hit your configured page limit (1 page by default, or optional 2-5 pages).
-* **Decoupled Multi-Stage Filtering Funnel:** Discovery pulls from direct company ATS feeds, remote boards, and aggregators with bounded caps and a 14-day ingested-jobs cache, then runs fast deterministic pre-filtering (titles, keywords, location, experience, BM25) before spending tokens on standalone AI fit scoring. Only high-scoring matches proceed to resume assembly.
-* **Local Job Board (Human-in-the-Loop):** Every matched listing lands in a local dashboard with its fit scores, direct posting link, and tailored PDF ready on hand. You review and submit on your own terms instead of blindly spamming applications.
+Additionally, and perhaps most attractively, this pipeline covers the job search end-to-end: based on the profile you create, the software will automatically find recently posted jobs from all major sources, filter them down to the ones that fit your profile well, tailor your resume to each role automatically, and automatically fill in the application forms. It also tracks your stats, so you can easily make those beautiful graphs of the thousands of jobs applied to vs. number of interviews and offers you received. My belief is that your stats should perform better with this tool than doing the applications by hand, if not by proportion of converting applications to offers, then at least by the sheer volume of applications you are able to send.
 
 ## Quota Usage
 This project hooks into your own Google Antigravity CLI to use its agentic AI - it is designed to be used with a monthly Gemini plan. Therefore, running the agentic portions of the project will consume some of your Gemini quota. It is hard to quantify exactly how many tokens are used, and how this impacts your quota. If you rely on Gemini in Antigravity for other work, you should keep in mind that running this tool could interfere with your usage limits.
@@ -28,20 +25,21 @@ By default, the model used is Gemini 4 Hydrogen (Low), which consumes very littl
 - `data/`, `queue/`, `sandbox/`, `tailored_resumes/`: gitignored runtime directories.
 
 ## Prerequisites (Windows 10 / Windows 11)
-1. Python 3.10+ (`pip install -r requirements.txt`)
-2. MiKTeX (`pdflatex`, discovered via `PATH` or `%LOCALAPPDATA%` / `%ProgramFiles%` fallbacks)
-3. Antigravity CLI (`agy`) on `PATH` (or `%LOCALAPPDATA%\agy\bin`)
-4. Patchright browser binaries (`patchright install chromium`, optionally Google Chrome or Microsoft Edge)
+1. [Python 3.10+](https://www.python.org/downloads/): After installation, run `pip install -r requirements.txt`
+2. [MiKTeX](https://miktex.org/download): You need `pdflatex` to be on your `PATH` environment variable.  
+3. [Antigravity CLI](https://antigravity.google/):  You need `agy` to be on your `PATH` environment variable.
+4. Patchright browser binaries: Patchright should have installed through pip already. To complete the install, run `python -m patchright install chromium`.
 
 ## First-Time Setup
 1. Run `setup_init.bat` to create `user_data/`, `user_data/resume_bank/`, and `user_data/config/`, copy missing files from `templates/`, enable `.githooks`, and sync your name, contact info, links, education, and skills from `user_data/resume_bank/` into `profile.yaml` and `filters.yaml`:
    ```bat
    setup_init.bat
    ```
-   Or import an existing single-column `.tex` resume (including `%`-commented project pools) verbatim:
+   Or import an existing single-column `.tex` resume verbatim:
    ```bat
    setup_init.bat --import-resume path\to\your_resume.tex
    ```
+   Note that with the second option, commented-out sections of the resume will also be read. Unless your resume already aligns with the default template visible in the dashboard under Profile > Template, it is strongly recommended to use Smart Import mode for your .tex template, or to just build the resume manually. 
 2. Edit `user_data/resume_bank/` and review any remaining `FILL_ME` or `PAUSE_FOR_HUMAN` values in `user_data/config/*.yaml`, then verify your setup:
    ```bat
    setup_init.bat --check
@@ -53,28 +51,6 @@ By default, the model used is Gemini 4 Hydrogen (Low), which consumes very littl
 ---
 
 ## Quick Start
-
-Choose either the **CLI** workflow or the **Dashboard** workflow below.
-
-### CLI
-
-Once `user_data/` is configured, run the full pipeline from Command Prompt inside the project folder and open the interactive web GUI:
-
-1. **Initialize and verify your workspace** (skip if already verified; run `reset_data.bat --dry-run` and `reset_data.bat` first if clearing prior test/runtime data):
-   ```bat
-   setup_init.bat
-   setup_init.bat --check
-   ```
-2. **Preview and run the end-to-end pipeline** (backup, job discovery, deterministic pre-filtering, AI fit filtering, stale-link check, resume tailoring, question harvesting and answer pre-drafting, ghost check, and daily digest):
-   ```bat
-   run_pipeline.bat --dry-run
-   run_pipeline.bat
-   ```
-   *(Or run stages individually: `01_find_jobs.bat`, `02_pre_filter.bat`, `03_ai_filter.bat`, `04_tailor.bat`, and `05_apply.bat` for CLI apply; use `06_maintenance.bat` for cleanup/backups and `scripts/setup_scheduler.bat` for daily scheduling.)*
-3. **Review outcomes and launch applications in the web dashboard** (`http://127.0.0.1:8765`):
-   ```bat
-   00_launch_dashboard.bat
-   ```
 
 ### Dashboard
 
