@@ -967,12 +967,29 @@ def test_dashboard_home_markdown_and_maintenance_prunes_rejected(
     assert r_home.status_code == 200
     assert r_home.json() == {"content": "# Home\n\n- [ ] Check jobs\n"}
 
-    # Repo placeholder docs/dashboard_home.md exists and has no em-dashes
+    # Repo placeholder docs/dashboard_home.md exists and has no em-dashes or stale labels
     repo_home = Path(__file__).resolve().parents[2] / "docs" / "dashboard_home.md"
     assert repo_home.is_file()
     repo_home_text = repo_home.read_text(encoding="utf-8")
     assert repo_home_text.strip() != ""
     assert "\u2014" not in repo_home_text
+    assert "quick actions" not in repo_home_text.lower()
+    assert "llm" not in repo_home_text.lower()
+    for marker in (
+        "slim 2-row header",
+        "action buttons bar",
+        "Settings",
+        "Profile",
+        "Form Responses",
+        "Application Profile",
+        "Answer Pool",
+        "Sources",
+        "Filters",
+        "Jobs",
+        "Analytics",
+        "Operations",
+    ):
+        assert marker in repo_home_text, f"docs/dashboard_home.md missing workflow marker: {marker}"
 
     # Seed rejected jobs alongside active jobs
     rej_rules_id, _ = db.upsert_job(
