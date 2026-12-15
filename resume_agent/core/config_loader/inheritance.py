@@ -76,18 +76,21 @@ def _merge_profile_with_resume_bank(profile: dict[str, Any], parsed: dict[str, A
     if parsed_edu:
         existing_edu = merged.get("education") or []
         first_existing = existing_edu[0] if existing_edu and isinstance(existing_edu[0], dict) else {}
-        edu_is_placeholder = not existing_edu or _is_profile_placeholder(first_existing.get("institution"))
+        edu_keys = ("institution", "degree", "field", "graduation_date", "location")
+        edu_is_placeholder = not existing_edu or (
+            len(existing_edu) == 1
+            and all(_is_profile_placeholder(first_existing.get(k)) for k in edu_keys)
+        )
         if edu_is_placeholder:
             normalized_edu: list[dict[str, str]] = []
             for entry in parsed_edu:
                 normalized_edu.append(
                     {
-                        "institution": entry.get("institution") or str(first_existing.get("institution") or "Unknown"),
-                        "degree": entry.get("degree") or str(first_existing.get("degree") or "Degree"),
-                        "field": entry.get("field") or str(first_existing.get("field") or ""),
-                        "graduation_date": entry.get("graduation_date")
-                        or str(first_existing.get("graduation_date") or ""),
-                        "location": entry.get("location") or str(first_existing.get("location") or ""),
+                        "institution": str(entry.get("institution") or ""),
+                        "degree": str(entry.get("degree") or ""),
+                        "field": str(entry.get("field") or ""),
+                        "graduation_date": str(entry.get("graduation_date") or ""),
+                        "location": str(entry.get("location") or ""),
                     }
                 )
             merged["education"] = normalized_edu

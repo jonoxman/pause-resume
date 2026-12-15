@@ -292,8 +292,8 @@ def test_action_notice_bar_single_message_persistence_and_dismiss_e2e(tmp_path: 
         # 6. Real UI action on Application Profile routes through #action-notice-bar
         page.click('button.tab-btn[data-tab="vault"]')
         page.wait_for_selector("#tab-vault.active")
-        page.click('.rb-subtab-btn[data-vault-subtab="app-profile"]')
         page.wait_for_selector("#vault-panel-app-profile.active")
+        page.wait_for_selector("#ap-save-btn")
         page.click("#ap-save-btn")
         page.wait_for_function(
             "() => (document.getElementById('action-notice-message')?.textContent || '').includes('Application profile saved')"

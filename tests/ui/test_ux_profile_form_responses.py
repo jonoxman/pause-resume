@@ -56,28 +56,34 @@ def _with_seeded_dashboard(tmp_path: Path, profile_overrides: dict | None, fn) -
         server.should_exit = True
 
 
-def test_ux_1_13_form_responses_subtabs_and_never_auto_fill_preservation(tmp_path: Path) -> None:
+def test_ux_1_13_form_responses_two_column_split_and_never_auto_fill_preservation(tmp_path: Path) -> None:
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     assert 'data-tab="vault">Form Responses</button>' in html
-    assert 'data-vault-subtab="answer-pool"' in html
-    assert 'data-vault-subtab="app-profile"' in html
     assert 'data-rb-subtab="app-profile"' not in html
     assert 'id="rb-panel-app-profile"' not in html
 
     seeded_topics = ["salary_expectations", "ssn_last4", "custom_protected_topic"]
 
     def check(page, fx):
-        page.click('button.tab-btn[data-tab="vault"]')
-        page.wait_for_selector("#vault-panel-answer-pool.active")
-
-        assert page.locator('button[data-vault-subtab="answer-pool"]').is_visible()
-        assert page.locator('button[data-vault-subtab="app-profile"]').is_visible()
-        assert page.locator('button[data-rb-subtab="app-profile"]').count() == 0
-
         with page.expect_response("**/api/profile"):
-            page.click('button[data-vault-subtab="app-profile"]')
+            page.click('button.tab-btn[data-tab="vault"]')
+        page.wait_for_selector("#tab-vault.active")
+        page.wait_for_selector("#vault-split-layout")
+        page.wait_for_selector("#vault-panel-answer-pool.active")
         page.wait_for_selector("#vault-panel-app-profile.active")
         page.wait_for_selector("#ap-save-btn")
+
+        # Subtab toggle buttons replaced by side-by-side 2-column layout
+        assert page.locator('button[data-vault-subtab="answer-pool"]').count() == 0
+        assert page.locator('button[data-vault-subtab="app-profile"]').count() == 0
+        assert page.locator('button[data-rb-subtab="app-profile"]').count() == 0
+        assert page.locator("#form-responses-split-styles").count() == 1
+
+        left_box = page.locator("#vault-col-answer-pool").bounding_box()
+        right_box = page.locator("#vault-col-app-profile").bounding_box()
+        assert left_box is not None and right_box is not None
+        assert left_box["x"] < right_box["x"]
+        assert abs(left_box["y"] - right_box["y"]) < 5
 
         panel_text = page.locator("#vault-panel-app-profile").inner_text()
         assert "Never Auto-Fill Topics" not in panel_text
@@ -100,9 +106,8 @@ def test_ux_1_13_form_responses_subtabs_and_never_auto_fill_preservation(tmp_pat
 
 def test_ux_1_12_application_profile_human_labels_and_yaml_persistence(tmp_path: Path) -> None:
     def check(page, fx):
-        page.click('button.tab-btn[data-tab="vault"]')
         with page.expect_response("**/api/profile"):
-            page.click('button[data-vault-subtab="app-profile"]')
+            page.click('button.tab-btn[data-tab="vault"]')
         page.wait_for_selector("#vault-panel-app-profile.active")
         page.wait_for_selector("#ap-willing-to-relocate")
 
@@ -345,3 +350,167 @@ def test_ux_2_12_advanced_layout_collapsed_and_preserves_defaults(tmp_path: Path
         assert page.locator("#rb-skills-max-tier3").is_visible()
 
     _with_dashboard_page(tmp_path, check)
+
+
+def test_form_responses_two_column_collapse_and_responsive_default(tmp_path: Path) -> None:
+    def check(page, fx):
+        with page.expect_response("**/api/profile"):
+            page.click('button.tab-btn[data-tab="vault"]')
+        page.wait_for_selector("#vault-split-layout")
+        page.wait_for_selector("#vault-panel-answer-pool.active")
+        page.wait_for_selector("#vault-panel-app-profile.active")
+
+        split_box = page.locator("#vault-split-layout").bounding_box()
+        assert split_box is not None
+
+        # Collapse left column (Answer Pool) -> thin strip on left, right fills width
+        page.click("#vault-collapse-answer-pool-btn")
+        assert page.locator("#vault-col-answer-pool.is-collapsed").count() == 1
+        assert page.locator("#vault-col-app-profile.is-collapsed").count() == 0
+        left_strip = page.locator("#vault-col-answer-pool").bounding_box()
+        right_full = page.locator("#vault-col-app-profile").bounding_box()
+        assert left_strip is not None and right_full is not None
+        assert left_strip["width"] <= 48
+        assert left_strip["x"] < right_full["x"]
+        assert right_full["width"] > split_box["width"] * 0.85
+
+        # Restore left column
+        page.click("#vault-restore-answer-pool-btn")
+        assert page.locator("#vault-col-answer-pool.is-collapsed").count() == 0
+        assert page.locator("#vault-col-app-profile.is-collapsed").count() == 0
+
+        # Collapse right column (Application Profile) -> thin strip on right, left fills width
+        page.click("#vault-collapse-app-profile-btn")
+        assert page.locator("#vault-col-app-profile.is-collapsed").count() == 1
+        assert page.locator("#vault-col-answer-pool.is-collapsed").count() == 0
+        left_full = page.locator("#vault-col-answer-pool").bounding_box()
+        right_strip = page.locator("#vault-col-app-profile").bounding_box()
+        assert left_full is not None and right_strip is not None
+        assert right_strip["width"] <= 48
+        assert left_full["x"] < right_strip["x"]
+        assert left_full["width"] > split_box["width"] * 0.85
+
+        # Restore right column
+        page.click("#vault-restore-app-profile-btn")
+        assert page.locator("#vault-col-app-profile.is-collapsed").count() == 0
+
+        # Narrow viewport auto-collapses Application Profile by default
+        page.set_viewport_size({"width": 800, "height": 900})
+        page.wait_for_function(
+            "() => document.querySelector('#vault-col-app-profile')?.classList.contains('is-collapsed')"
+        )
+        assert page.locator("#vault-col-answer-pool.is-collapsed").count() == 0
+
+        # Restoring Application Profile on narrow viewport swaps to collapse Answer Pool
+        page.click("#vault-restore-app-profile-btn")
+        assert page.locator("#vault-col-app-profile.is-collapsed").count() == 0
+        assert page.locator("#vault-col-answer-pool.is-collapsed").count() == 1
+
+    _with_seeded_dashboard(tmp_path, None, check)
+
+
+def test_application_profile_live_badges_missing_placeholders_education_and_reset(tmp_path: Path) -> None:
+    def check(page, fx):
+        with page.expect_response("**/api/profile"):
+            page.click('button.tab-btn[data-tab="vault"]')
+        page.wait_for_selector("#vault-panel-app-profile.active")
+        page.wait_for_selector("#ap-override-full_name")
+
+        # 1. No duplicate inherited preview elements
+        assert page.locator(".ap-inherited-preview").count() == 0
+
+        # 2. Resume-pulled fields prefilled directly with Pulled from Resume badge
+        baseline_name = page.input_value("#ap-override-full_name")
+        assert baseline_name == "Jane Doe"
+        assert page.locator("#ap-badge-full_name").inner_text().strip() == "Pulled from Resume"
+
+        # 3. Missing resume field shows Not Set in Resume, empty input, and faded placeholder
+        assert page.input_value("#ap-override-portfolio_url") == ""
+        assert page.locator("#ap-badge-portfolio_url").inner_text().strip() == "Not Set in Resume"
+        assert (page.get_attribute("#ap-override-portfolio_url", "placeholder") or "").strip() != ""
+
+        # Live transition on missing field: typing -> Manually Entered; clearing -> Not Set in Resume
+        page.fill("#ap-override-portfolio_url", "mysite.dev")
+        assert page.locator("#ap-badge-portfolio_url").inner_text().strip() == "Manually Entered"
+        page.fill("#ap-override-portfolio_url", "")
+        assert page.locator("#ap-badge-portfolio_url").inner_text().strip() == "Not Set in Resume"
+
+        # 4. Live transition on resume-pulled field: edit -> Manually Entered; re-enter exact -> Pulled from Resume
+        page.fill("#ap-override-full_name", "Jane Override")
+        assert page.locator("#ap-badge-full_name").inner_text().strip() == "Manually Entered"
+        page.fill("#ap-override-full_name", baseline_name)
+        assert page.locator("#ap-badge-full_name").inner_text().strip() == "Pulled from Resume"
+
+        # Set a real manual override + edit Education + add an Education entry and Save
+        page.fill("#ap-override-full_name", "Jane Manual")
+        assert page.locator("#ap-edu-0-institution").input_value().strip() != ""
+        edu_badge_0 = page.locator('.ap-edu-badge[data-edu-idx="0"][data-edu-field="degree"]')
+        assert edu_badge_0.inner_text().strip() == "Pulled from Resume"
+        page.fill("#ap-edu-0-degree", "Ph.D. Override")
+        assert edu_badge_0.inner_text().strip() == "Manually Entered"
+
+        page.click("#ap-add-edu-btn")
+        page.wait_for_selector('.ap-edu-card[data-edu-idx="2"]')
+        page.fill("#ap-edu-2-institution", "Second University")
+        page.fill("#ap-edu-2-degree", "M.Eng.")
+
+        with page.expect_response(
+            lambda r: r.url.endswith("/api/profile") and r.request.method == "PUT"
+        ) as save_resp:
+            page.click("#ap-save-btn")
+        assert save_resp.value.status == 200, save_resp.value.text()
+        page.wait_for_function("() => !document.querySelector('#ap-save-btn')?.disabled")
+
+        saved_yaml = yaml.safe_load(fx["profile_cfg_path"].read_text(encoding="utf-8"))
+        assert saved_yaml["personal"]["full_name"] == "Jane Manual"
+        assert saved_yaml["education"][0]["degree"] == "Ph.D. Override"
+        assert saved_yaml["education"][2]["institution"] == "Second University"
+
+        # 5. Reset to Resume Defaults: first test cancel via window.confirm fallback, then confirm via window.uiConfirm
+        dialog_messages: list[str] = []
+
+        def handle_dismiss(dialog):
+            dialog_messages.append(dialog.message)
+            dialog.dismiss()
+
+        page.once("dialog", handle_dismiss)
+        page.click("#ap-reset-defaults-btn")
+        assert len(dialog_messages) == 1
+        assert page.input_value("#ap-override-full_name") == "Jane Manual"
+
+        # Inject window.uiConfirm in the page's main world (Patchright evaluate uses an isolated world)
+        page.evaluate(
+            """() => {
+                const s = document.createElement('script');
+                s.textContent = 'window.__uiConfirmCalls = []; window.uiConfirm = async (msg, opts) => { window.__uiConfirmCalls.push({ msg, opts }); return true; };';
+                document.head.appendChild(s);
+                const out = document.createElement('div');
+                out.id = 'test-uiconfirm-probe';
+                document.body.appendChild(out);
+            }"""
+        )
+        with page.expect_response(
+            lambda r: r.url.endswith("/api/profile/reset-defaults") and r.request.method == "POST"
+        ) as reset_resp:
+            page.click("#ap-reset-defaults-btn")
+        assert reset_resp.value.status == 200, reset_resp.value.text()
+        page.wait_for_function("() => !document.querySelector('#ap-reset-defaults-btn')?.disabled")
+
+        confirm_count = page.evaluate(
+            """() => {
+                const s = document.createElement('script');
+                s.textContent = 'document.getElementById("test-uiconfirm-probe").dataset.count = String((window.__uiConfirmCalls || []).length);';
+                document.head.appendChild(s);
+                return Number(document.getElementById('test-uiconfirm-probe').dataset.count || '0');
+            }"""
+        )
+        assert confirm_count == 1
+        assert page.input_value("#ap-override-full_name") == baseline_name
+        assert page.locator("#ap-badge-full_name").inner_text().strip() == "Pulled from Resume"
+        assert page.locator('.ap-edu-card[data-edu-idx="2"]').count() == 0
+
+        reset_yaml = yaml.safe_load(fx["profile_cfg_path"].read_text(encoding="utf-8"))
+        assert reset_yaml["personal"]["full_name"] == ""
+        assert reset_yaml["education"] == []
+
+    _with_seeded_dashboard(tmp_path, None, check)

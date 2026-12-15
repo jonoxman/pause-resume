@@ -178,6 +178,58 @@ def test_profile_runtime_resume_bank_inheritance_and_overrides(tmp_path: Path):
     assert len(loaded["education"]) == 2
 
 
+def test_profile_education_partial_validation_and_manual_override(tmp_path: Path):
+    import shutil
+    import yaml
+
+    bank_dir = tmp_path / "resume_bank"
+    shutil.copytree(PROJECT_ROOT / "templates" / "resume_bank", bank_dir)
+    tpl_data = yaml.safe_load(
+        (PROJECT_ROOT / "templates" / "config" / "profile.example.yaml").read_text(encoding="utf-8")
+    )
+    tpl_data["personal"]["country"] = "Canada"
+    tpl_data["personal"]["postal_code"] = "M5V 2T6"
+    # Manual override with empty optional/degree field must validate and persist without clobbering
+    tpl_data["education"] = [
+        {
+            "institution": "Custom Tech Institute",
+            "degree": "",
+            "field": "Systems",
+            "graduation_date": "2026",
+            "location": "",
+        }
+    ]
+    profile_path = tmp_path / "profile.yaml"
+    profile_path.write_text(yaml.safe_dump(tpl_data, sort_keys=False), encoding="utf-8")
+
+    loaded = config_loader.load_profile(profile_path, resume_bank_dir=bank_dir)
+    assert loaded["education"] == tpl_data["education"]
+
+    # Non-string degree in education still raises ConfigValidationError
+    bad = copy.deepcopy(tpl_data)
+    bad["education"] = [{"institution": "MIT", "degree": 123}]
+    with pytest.raises(ConfigValidationError, match="education\\[0\\]\\.degree"):
+        config_loader.validate_profile_data(bad)
+
+    # Empty education inherits from resume_bank without inventing "Unknown" / "Degree"
+    merged_missing = config_loader._merge_profile_with_resume_bank(
+        config_loader.validate_profile_data(
+            {**tpl_data, "education": []},
+            str(profile_path),
+        ),
+        {"personal": {}, "links": {}, "education": [{"institution": "Waterloo", "degree": ""}]},
+    )
+    assert merged_missing["education"] == [
+        {
+            "institution": "Waterloo",
+            "degree": "",
+            "field": "",
+            "graduation_date": "",
+            "location": "",
+        }
+    ]
+
+
 def test_multipage_resume_settings_validation_and_helper():
     defaults = config_loader.validate_settings_data({})
     assert defaults["pipeline"]["allow_multi_page_resume"] is False

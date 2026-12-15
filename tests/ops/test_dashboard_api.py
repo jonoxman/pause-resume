@@ -739,17 +739,43 @@ def test_dashboard_profile_endpoints(tmp_path: Path):
     assert r_get.status_code == 200
     body = r_get.json()
     assert body["inherited"]["personal"]["full_name"] == "Jordan Lee"
+    assert body["resume_baseline"]["personal"]["full_name"] == "Jordan Lee"
     assert body["effective"]["personal"]["full_name"] == "Jordan Lee"
 
-    # PUT strips legacy preferences and does NOT reset jobs
+    # PUT strips legacy preferences, persists education override, and does NOT reset jobs
     payload = copy.deepcopy(body["profile"])
+    payload["personal"]["full_name"] = "Jordan Override"
+    payload["links"]["github"] = "https://github.com/jordan-override"
+    payload["education"] = [
+        {
+            "institution": "Override University",
+            "degree": "M.S.",
+            "field": "AI",
+            "graduation_date": "2025",
+            "location": "Toronto, ON",
+        }
+    ]
     payload["work_authorization"]["authorized_us"] = True
     payload["preferences"] = {"legacy_key": True}
     r_put = client.put("/api/profile", json=payload)
     assert r_put.status_code == 200
-    assert r_put.json()["profile"]["work_authorization"]["authorized_us"] is True
-    assert "preferences" not in r_put.json()["profile"]
+    put_body = r_put.json()
+    assert put_body["profile"]["work_authorization"]["authorized_us"] is True
+    assert put_body["effective"]["personal"]["full_name"] == "Jordan Override"
+    assert put_body["effective"]["education"][0]["institution"] == "Override University"
+    assert put_body["resume_baseline"]["personal"]["full_name"] == "Jordan Lee"
+    assert "preferences" not in put_body["profile"]
     assert db.get_job(fx["job1_id"], db_path=fx["db_path"])["status"] == "TAILORED"
+
+    # POST /api/profile/reset-defaults clears manual overrides and re-pulls from resume
+    r_reset = client.post("/api/profile/reset-defaults")
+    assert r_reset.status_code == 200
+    reset_body = r_reset.json()
+    assert reset_body["profile"]["personal"]["full_name"] == ""
+    assert reset_body["profile"]["links"]["github"] == ""
+    assert reset_body["profile"]["education"] == []
+    assert reset_body["profile"]["personal"]["country"] == body["profile"]["personal"]["country"]
+    assert reset_body["effective"]["personal"]["full_name"] == "Jordan Lee"
 
     # Invalid payload -> 422
     assert client.put("/api/profile", json={"email": 12345}).status_code == 422

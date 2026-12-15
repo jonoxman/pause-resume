@@ -620,7 +620,7 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
             # 2. Form Responses (Vault) Application Profile Save + Profile Resume Bank Save + no DISCOVERED copy
             page.click('.tab-btn[data-tab="vault"]')
             page.wait_for_selector("#tab-vault.active")
-            page.click('.rb-subtab-btn[data-vault-subtab="app-profile"]')
+            page.wait_for_selector("#vault-panel-app-profile.active")
             page.wait_for_selector("#ap-save-btn")
             if page.locator("#action-notice-dismiss").is_visible():
                 page.click("#action-notice-dismiss")
@@ -643,7 +643,7 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
             # 3. Form Responses (Vault) Answer Pool tab spinner
             page.click('.tab-btn[data-tab="vault"]')
             page.wait_for_selector("#tab-vault.active")
-            page.click('.rb-subtab-btn[data-vault-subtab="answer-pool"]')
+            page.wait_for_selector("#vault-panel-answer-pool.active")
             page.wait_for_selector("#vault-list .action-buttons .btn-secondary")
             assert_spinner_lifecycle(page, "#vault-list .action-buttons .btn-secondary", "Saving...")
 
