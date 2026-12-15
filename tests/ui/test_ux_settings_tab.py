@@ -445,7 +445,7 @@ def test_browser_ux_settings_ai_browser_system_workflow_and_never_auto_fill(tmp_
             page.click('#settings-subtabs-bar [data-subtab="ai-prompts"]')
             page.wait_for_selector('#settings-subtabs-bar [data-subtab="ai-prompts"].active')
 
-            llm_card = page.locator("#tab-ops section.card", has=page.locator("h2", has_text="LLM Configuration"))
+            llm_card = page.locator("#tab-ops section.card", has=page.locator("h2", has_text="AI Configuration"))
             llm_labels = llm_card.locator(".setting-row label").all_inner_texts()
             assert llm_labels == ["Model Slug", "CLI Command"]
 

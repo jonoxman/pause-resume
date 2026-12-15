@@ -330,6 +330,9 @@ def test_browser_ux_ops_and_analytics_overhaul(tmp_path: Path) -> None:
                 assert friendly in funnel_text, f"Expected friendly label {friendly!r} in funnel SVG"
             for raw_code in ("DISCOVERED", "PREFILTER_PASSED", "AI_FILTER_PASSED"):
                 assert raw_code not in funnel_text, f"Raw status {raw_code!r} should not appear in funnel SVG"
+            assert "%" not in funnel_text
+            for count_str in ("12", "9", "6", "5", "4", "1"):
+                assert count_str in funnel_text
 
             assert page.locator("#tab-analytics #analytics-fit-tiers-card").is_visible()
             assert page.locator("#tab-analytics #analytics-digest-card").is_visible()
@@ -382,6 +385,8 @@ def test_browser_ux_ops_and_analytics_overhaul(tmp_path: Path) -> None:
             assert page.locator("#reset-job-history-btn").inner_text().strip() == "Clear Job History, Keep My Profile"
             assert page.locator("#reset-everything-btn").inner_text().strip() == "Reset Everything to Blank"
 
+            assert page.locator("#ops-backups-delete-all-btn").is_disabled() is True
+
             page.click("#reset-job-history-btn")
             page.wait_for_function(
                 "() => window.PauseResumeCommon.getNoticeQueue().some((n) => n.message.includes('Job history cleared'))"
@@ -397,5 +402,98 @@ def test_browser_ux_ops_and_analytics_overhaul(tmp_path: Path) -> None:
             assert ("POST", "/api/ops/init-workspace", {}) in recorded_calls
             assert ("POST", "/api/ops/reset/job-history", {"confirm": True}) in recorded_calls
             assert ("POST", "/api/ops/reset/user-data", {"confirm": True}) in recorded_calls
+        finally:
+            browser.close()
+
+
+def test_ops_delete_all_backups_ui_confirm_and_empty_state(tmp_path: Path) -> None:
+    from patchright.sync_api import sync_playwright
+
+    client = _make_client(tmp_path)
+    backups_state = [
+        {"filename": "jobs_20261210_010000.db", "size_bytes": 2048, "modified_at": "2026-12-10T01:00:00Z"},
+        {"filename": "jobs_20261210_020000.db", "size_bytes": 4096, "modified_at": "2026-12-10T02:00:00Z"},
+    ]
+    recorded_calls: list[tuple[str, str]] = []
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+
+            def handle_route(route: Any) -> None:
+                req = route.request
+                parsed = urlsplit(req.url)
+                recorded_calls.append((req.method.upper(), parsed.path))
+                if parsed.path == "/api/ops/backups" and req.method.upper() == "GET":
+                    route.fulfill(
+                        status=200,
+                        headers={"content-type": "application/json"},
+                        body=json.dumps({"backups": backups_state}),
+                    )
+                    return
+                if parsed.path == "/api/ops/backups" and req.method.upper() == "DELETE":
+                    count = len(backups_state)
+                    deleted = [b["filename"] for b in backups_state]
+                    backups_state.clear()
+                    route.fulfill(
+                        status=200,
+                        headers={"content-type": "application/json"},
+                        body=json.dumps({"ok": True, "deleted": deleted, "deleted_count": count}),
+                    )
+                    return
+                path_qs = f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
+                resp = client.request(
+                    req.method,
+                    path_qs,
+                    content=req.post_data_buffer,
+                    headers={"content-type": req.headers.get("content-type", "application/json")},
+                )
+                body = resp.content
+                if parsed.path == "/static/common.js":
+                    mock_snippet = (
+                        "\n;(function(){"
+                        "const calls=[];"
+                        "window.uiConfirm = async (msg, opts) => {"
+                        "  calls.push({msg, opts});"
+                        "  document.documentElement.dataset.confirmCalls = JSON.stringify(calls);"
+                        "  return document.documentElement.dataset.confirmReturn === 'true';"
+                        "};"
+                        "})();\n"
+                    ).encode("utf-8")
+                    body = body + mock_snippet
+                route.fulfill(status=resp.status_code, headers=dict(resp.headers), body=body)
+
+            page.route("http://127.0.0.1:8765/**", handle_route)
+            page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
+            page.evaluate("() => { document.documentElement.dataset.confirmReturn = 'false'; }")
+            page.click('.tab-btn[data-tab="operations"]')
+            page.wait_for_selector("#tab-operations.active")
+            page.wait_for_selector("#ops-backups-tbody tr td.mono")
+
+            del_all_btn = page.locator("#ops-backups-delete-all-btn")
+            assert del_all_btn.inner_text().strip() == "Delete All"
+            assert del_all_btn.is_disabled() is False
+
+            # Cancelling uiConfirm keeps all backups and does not call DELETE
+            del_all_btn.click()
+            page.wait_for_timeout(100)
+            calls = json.loads(page.evaluate("() => document.documentElement.dataset.confirmCalls || '[]'"))
+            assert len(calls) == 1
+            assert ("DELETE", "/api/ops/backups") not in recorded_calls
+            assert del_all_btn.is_disabled() is False
+
+            # Accepting uiConfirm deletes all backups and disables button
+            page.evaluate("() => { document.documentElement.dataset.confirmReturn = 'true'; }")
+            del_all_btn.click()
+            page.wait_for_function(
+                "() => (document.getElementById('ops-backups-tbody')?.innerText || '').includes('No database backups found')"
+            )
+            page.wait_for_function(
+                "() => { const b = document.getElementById('ops-backups-delete-all-btn'); return b && b.disabled === true && !b.classList.contains('is-loading'); }"
+            )
+            assert ("DELETE", "/api/ops/backups") in recorded_calls
+            assert "No database backups found" in page.locator("#ops-backups-tbody").inner_text()
+            assert "Deleted 2 backup(s)." in page.locator("#backup-status-msg").inner_text()
         finally:
             browser.close()

@@ -443,6 +443,45 @@ def create_ops_admin_router(ctx: DashboardContext) -> APIRouter:
             ]
         }
 
+    @router.delete("/api/ops/backups")
+    def delete_all_backups_endpoint() -> dict[str, Any]:
+        target_backup_dir = ctx.get_backup_dir()
+        if not target_backup_dir.is_dir():
+            return {"ok": True, "deleted": [], "deleted_count": 0}
+
+        backup_root = target_backup_dir.resolve()
+        active_db_resolved = ctx.db_path.resolve()
+        deleted: list[str] = []
+
+        for candidate in sorted(target_backup_dir.glob("*.db"), key=lambda p: p.name):
+            try:
+                if candidate.parent.resolve() != backup_root:
+                    continue
+                if candidate.name in (".", "..") or Path(candidate.name).name != candidate.name:
+                    continue
+                if not candidate.name.lower().endswith(".db"):
+                    continue
+                resolved = candidate.resolve()
+                if not resolved.is_relative_to(backup_root) or resolved == backup_root:
+                    continue
+                if resolved == active_db_resolved:
+                    continue
+                if not resolved.is_file():
+                    continue
+                candidate.unlink()
+                deleted.append(candidate.name)
+            except OSError as exc:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Failed to delete backup '{candidate.name}': {exc}",
+                ) from exc
+
+        return {
+            "ok": True,
+            "deleted": deleted,
+            "deleted_count": len(deleted),
+        }
+
     @router.post("/api/ops/backups/restore")
     def restore_backup_endpoint(body: RestoreBackupRequest) -> dict[str, Any]:
         raw_name = (body.filename or "").strip()

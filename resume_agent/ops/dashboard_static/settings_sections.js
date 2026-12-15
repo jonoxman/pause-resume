@@ -322,7 +322,7 @@
     // 3. Filter (AI)
     const aiFilterCard = createFieldGroup(
       "Filter (AI)",
-      "LLM fit-scoring pass that evaluates PREFILTER_PASSED jobs before tailoring."
+      "AI fit-scoring pass that evaluates PREFILTER_PASSED jobs before tailoring."
     );
     addTextField(
       aiFilterCard.stack,

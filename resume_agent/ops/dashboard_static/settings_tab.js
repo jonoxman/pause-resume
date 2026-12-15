@@ -495,7 +495,11 @@
         pr().setButtonLoading(resetBtn, true, "Resetting...");
       }
       resetBtn.addEventListener("click", async () => {
-        if (!window.confirm(`Reset '${item.label || key}' back to the built-in default?`)) {
+        const confirmMsg = `Reset '${item.label || key}' back to the built-in default?`;
+        const confirmed = await (window.uiConfirm
+          ? window.uiConfirm(confirmMsg, { title: "Reset AI Instruction", confirmText: "Reset", danger: true })
+          : Promise.resolve(window.confirm(confirmMsg)));
+        if (!confirmed) {
           return;
         }
         item.resetting = true;

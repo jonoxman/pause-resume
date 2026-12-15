@@ -155,11 +155,7 @@
       metrics.setAttribute("y", String(y + 21));
       metrics.setAttribute("font-size", "12");
       metrics.setAttribute("fill", "var(--text)");
-      const convText =
-        idx === 0
-          ? `${count} (100% of funnel)`
-          : `${count} (${st.conversion_from_prev_pct ?? 0}% prev | ${st.conversion_from_top_pct ?? 0}% top)`;
-      metrics.textContent = convText;
+      metrics.textContent = String(count);
       svg.appendChild(metrics);
     });
 

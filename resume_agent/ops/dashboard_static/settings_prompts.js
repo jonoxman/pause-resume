@@ -70,7 +70,7 @@
   function renderAiSettingsConfig(container, s) {
     const llm = (s.llm = s.llm || {});
     const llmCard = createFieldGroup(
-      "LLM Configuration",
+      "AI Configuration",
       "AI model slug and CLI command used across all pipeline stages."
     );
     addTextField(llmCard.stack, "Model Slug", llm.default_model, (v) => {

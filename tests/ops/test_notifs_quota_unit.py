@@ -605,3 +605,47 @@ def test_delete_backup_valid_traversal_and_missing(tmp_path: Path) -> None:
     assert ok_resp.status_code == 200
     assert ok_resp.json() == {"ok": True, "deleted": valid_db.name}
     assert not valid_db.exists()
+
+
+def test_delete_all_backups_jailed_and_empty_state(tmp_path: Path) -> None:
+    client, paths = _make_isolated_app_client(tmp_path)
+    backup_dir = paths["backup_dir"]
+    outside_db = tmp_path / "data" / "jobs.db"
+    assert outside_db.is_file()
+
+    # Empty state when backup directory has no snapshots yet
+    empty_resp = client.delete("/api/ops/backups")
+    assert empty_resp.status_code == 200
+    assert empty_resp.json() == {"ok": True, "deleted": [], "deleted_count": 0}
+
+    # Create multiple .db snapshots plus non-.db file and .db directory
+    b1 = backup_dir / "jobs_20261210_010000.db"
+    b2 = backup_dir / "jobs_20261210_020000.db"
+    for b in (b1, b2):
+        conn = sqlite3.connect(str(b))
+        conn.execute("CREATE TABLE t (id INT)")
+        conn.close()
+
+    keep_txt = backup_dir / "notes.txt"
+    keep_txt.write_text("keep me", encoding="utf-8")
+    keep_dir = backup_dir / "folder.db"
+    keep_dir.mkdir()
+    nested_dir = backup_dir / "nested"
+    nested_dir.mkdir()
+    nested_db = nested_dir / "inside.db"
+    nested_db.write_bytes(b"sqlite")
+
+    resp = client.delete("/api/ops/backups")
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["ok"] is True
+    assert payload["deleted_count"] == 2
+    assert sorted(payload["deleted"]) == ["jobs_20261210_010000.db", "jobs_20261210_020000.db"]
+
+    assert not b1.exists()
+    assert not b2.exists()
+    assert outside_db.is_file()
+    assert keep_txt.is_file()
+    assert keep_dir.is_dir()
+    assert nested_db.is_file()
+    assert client.get("/api/ops/backups").json() == {"backups": []}

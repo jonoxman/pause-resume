@@ -286,9 +286,10 @@
         if (!action || !jobIds.length) return;
 
         if (action === "delete") {
-          const ok = window.confirm(
-            `Delete ${jobIds.length} selected job(s)? This permanently removes them from the database.`
-          );
+          const confirmMsg = `Delete ${jobIds.length} selected job(s)? This permanently removes them from the database.`;
+          const ok = await (window.uiConfirm
+            ? window.uiConfirm(confirmMsg, { title: "Delete Selected Jobs", confirmText: "Delete", danger: true })
+            : Promise.resolve(window.confirm(confirmMsg)));
           if (!ok) return;
         }
 
