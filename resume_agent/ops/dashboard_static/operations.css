@@ -340,6 +340,15 @@
   display: none;
 }
 
+#ops-backups-card .card-header .action-buttons {
+  flex-wrap: wrap;
+}
+
+#ops-backups-delete-all-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* Setup Health Check */
 .ops-health-list {
   display: flex;

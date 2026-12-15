@@ -4,6 +4,24 @@
   const C = window.PauseResumeCommon;
   const { el, apiFetch, showToast, safeHttpUrl, withButtonSpinner, emit, formatStatusLabel, STATUS_LABELS } = C;
 
+  const FILTER_STATUS_ORDER = [
+    "DISCOVERED",
+    "PREFILTER_PASSED",
+    "AI_FILTER_PASSED",
+    "TAILORED",
+    "READY_FOR_REVIEW",
+    "SUBMITTED",
+    "SCREENING",
+    "INTERVIEWING",
+    "OFFER",
+    "REJECTED_RULES",
+    "REJECTED_LLM",
+    "REJECTED",
+    "GHOSTED",
+    "CLOSED_OR_SKIPPED",
+    "FAILED",
+  ];
+
   const LIFECYCLE_STATUS_ORDER = [
     "TAILORED",
     "READY_FOR_REVIEW",
@@ -639,11 +657,45 @@
   function applyStatusFilterLabels() {
     const filterStatus = el("filter-status");
     if (!filterStatus) return;
-    Array.from(filterStatus.options).forEach((opt) => {
+    const prevValue = filterStatus.value;
+    const existingOpts = Array.from(filterStatus.options);
+    const allOpt = existingOpts.find((opt) => opt.value === "") || null;
+    const byValue = new Map();
+    for (const opt of existingOpts) {
       if (opt.value) {
         opt.textContent = formatStatusLabel(opt.value);
+        byValue.set(opt.value, opt);
       }
-    });
+    }
+
+    const ordered = [];
+    if (allOpt) ordered.push(allOpt);
+    const tailAnchor = new Set(["CLOSED_OR_SKIPPED", "FAILED"]);
+    for (const statusCode of FILTER_STATUS_ORDER) {
+      if (tailAnchor.has(statusCode)) continue;
+      const opt = byValue.get(statusCode);
+      if (opt) {
+        ordered.push(opt);
+        byValue.delete(statusCode);
+      }
+    }
+    const closedOpt = byValue.get("CLOSED_OR_SKIPPED");
+    if (closedOpt) byValue.delete("CLOSED_OR_SKIPPED");
+    const failedOpt = byValue.get("FAILED");
+    if (failedOpt) byValue.delete("FAILED");
+    for (const opt of byValue.values()) {
+      ordered.push(opt);
+    }
+    if (closedOpt) ordered.push(closedOpt);
+    if (failedOpt) ordered.push(failedOpt);
+
+    filterStatus.innerHTML = "";
+    for (const opt of ordered) {
+      filterStatus.appendChild(opt);
+    }
+    if (prevValue && Array.from(filterStatus.options).some((o) => o.value === prevValue)) {
+      filterStatus.value = prevValue;
+    }
   }
 
   function reshapeJobDetailSections() {
@@ -862,11 +914,13 @@
           "REJECTED",
           "GHOSTED",
         ]);
+        const confirmMsg =
+          "This job is already marked as " + formatStatusLabel(job.status) + ". Regenerate anyway and reset status to " + formatStatusLabel("TAILORED") + "?";
         let confirmSubmitted = false;
         if (job.applied_at || submittedStatuses.has(job.status)) {
-          const ok = window.confirm(
-            "This job is already marked as " + formatStatusLabel(job.status) + ". Regenerate anyway and reset status to " + formatStatusLabel("TAILORED") + "?"
-          );
+          const ok = await (window.uiConfirm
+            ? window.uiConfirm(confirmMsg, { title: "Regenerate Tailored Resume", confirmText: "Regenerate", danger: true })
+            : Promise.resolve(window.confirm(confirmMsg)));
           if (!ok) return;
           confirmSubmitted = true;
         }
@@ -880,9 +934,9 @@
               });
             } catch (err) {
               if (err && err.status === 409 && !confirmSubmitted) {
-                const ok = window.confirm(
-                  "This job is already marked as " + formatStatusLabel(job.status) + ". Regenerate anyway and reset status to " + formatStatusLabel("TAILORED") + "?"
-                );
+                const ok = await (window.uiConfirm
+                  ? window.uiConfirm(confirmMsg, { title: "Regenerate Tailored Resume", confirmText: "Regenerate", danger: true })
+                  : Promise.resolve(window.confirm(confirmMsg)));
                 if (!ok) return;
                 await apiFetch(`/api/jobs/${job.id}/tailor`, {
                   method: "POST",

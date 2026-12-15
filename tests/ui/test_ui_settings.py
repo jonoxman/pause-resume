@@ -367,7 +367,8 @@ def test_danger_zone_reset_buttons_confirm_endpoints_and_refresh_wiring(tmp_path
     # Confirmation guard, confirm: true body, status updates, and state refreshes
     fn_body = _extract_js_block(js, "async function runDangerZoneReset(opts, triggerBtn)")
 
-    assert "if (!window.confirm(opts.confirmText)) return;" in fn_body
+    assert "window.uiConfirm" in fn_body
+    assert "window.confirm(opts.confirmText)" in fn_body
     assert "b.disabled = true;" in fn_body
     assert "b.disabled = false;" in fn_body
     assert "showToast(opts.pendingText" in fn_body
@@ -519,3 +520,31 @@ def test_settings_reorg_pipeline_ai_settings_and_system_paths(tmp_path: Path) ->
         "llm.custom_site_assist_model",
     ):
         assert removed_key not in ai_fn
+
+
+def test_owned_js_files_use_ai_copy_and_uiconfirm(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    # Verify user-facing LLM -> AI copy in owned JS modules
+    sections_js = client.get("/static/settings_sections.js").text
+    assert "LLM fit-scoring" not in sections_js
+    assert "AI fit-scoring pass that evaluates PREFILTER_PASSED jobs before tailoring." in sections_js
+
+    prompts_js = client.get("/static/settings_prompts.js").text
+    assert '"LLM Configuration"' not in prompts_js
+    assert '"AI Configuration"' in prompts_js
+
+    # Verify all native confirm callers in owned JS files route through window.uiConfirm
+    for static_path in (
+        "/static/operations_tab.js",
+        "/static/jobs_tab.js",
+        "/static/jobs_enhancements.js",
+        "/static/settings_tab.js",
+        "/static/profile_publications.js",
+    ):
+        src = client.get(static_path).text
+        assert "window.uiConfirm" in src, f"{static_path} should call window.uiConfirm"
+        for line in src.splitlines():
+            if "window.confirm(" in line:
+                assert "Promise.resolve(window.confirm(" in line, (
+                    f"Bare window.confirm without uiConfirm wrapper in {static_path}: {line}"
+                )

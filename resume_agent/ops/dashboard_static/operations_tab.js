@@ -411,8 +411,15 @@
     }
   }
 
+  function syncDeleteAllBackupsButton() {
+    const deleteAllBtn = el("ops-backups-delete-all-btn");
+    if (!deleteAllBtn) return;
+    deleteAllBtn.disabled = !Array.isArray(state.backups) || state.backups.length === 0;
+  }
+
   function renderBackupsTable(backups) {
     const tbody = el("ops-backups-tbody");
+    syncDeleteAllBackupsButton();
     if (!tbody) return;
     tbody.innerHTML = "";
 
@@ -478,6 +485,8 @@
       state.backups = backups;
       renderBackupsTable(backups);
     } catch (err) {
+      state.backups = [];
+      syncDeleteAllBackupsButton();
       if (tbody) {
         tbody.innerHTML = "";
         const tr = document.createElement("tr");
@@ -493,9 +502,10 @@
 
   async function restoreBackup(filename, btn) {
     if (!filename) return;
-    const confirmed = window.confirm(
-      `Restore database from "${filename}"?\n\nA safety backup of the current database will be created first before replacing data/jobs.db.`
-    );
+    const msg = `Restore database from "${filename}"?\n\nA safety backup of the current database will be created first before replacing data/jobs.db.`;
+    const confirmed = await (window.uiConfirm
+      ? window.uiConfirm(msg, { title: "Restore Backup", confirmText: "Restore", danger: true })
+      : Promise.resolve(window.confirm(msg)));
     if (!confirmed) return;
 
     await withButtonSpinner(btn, async () => {
@@ -526,9 +536,10 @@
 
   async function deleteBackup(filename, btn) {
     if (!filename) return;
-    const confirmed = window.confirm(
-      `Delete backup "${filename}"?\n\nThis permanently removes the backup file from data/backups/.`
-    );
+    const msg = `Delete backup "${filename}"?\n\nThis permanently removes the backup file from data/backups/.`;
+    const confirmed = await (window.uiConfirm
+      ? window.uiConfirm(msg, { title: "Delete Backup", confirmText: "Delete", danger: true })
+      : Promise.resolve(window.confirm(msg)));
     if (!confirmed) return;
 
     await withButtonSpinner(btn, async () => {
@@ -546,6 +557,40 @@
         await loadTaskHistory();
       }
     });
+  }
+
+  async function deleteAllBackups(btn) {
+    if (!Array.isArray(state.backups) || !state.backups.length) {
+      syncDeleteAllBackupsButton();
+      return;
+    }
+    const count = state.backups.length;
+    const confirmMsg = `Delete all ${count} database backup(s)?\n\nThis permanently removes all backup files from data/backups/.`;
+    const confirmed = await (window.uiConfirm
+      ? window.uiConfirm(confirmMsg, { title: "Delete All Backups", confirmText: "Delete All", danger: true })
+      : Promise.resolve(window.confirm(confirmMsg)));
+    if (!confirmed) return;
+
+    await withButtonSpinner(btn, async () => {
+      try {
+        const res = await apiFetch("/api/ops/backups", {
+          method: "DELETE",
+        });
+        const deletedCount = Number(res?.deleted_count ?? count);
+        const msg =
+          deletedCount > 0
+            ? `Deleted ${deletedCount} backup(s).`
+            : "No database backups to delete.";
+        const statusEl = el("backup-status-msg");
+        if (statusEl) statusEl.textContent = msg;
+        showToast(msg, "success");
+        await Promise.allSettled([loadBackups(), loadTaskHistory()]);
+      } catch (err) {
+        showToast(`Delete all backups failed: ${err.message}`, "error");
+        await loadTaskHistory();
+      }
+    });
+    syncDeleteAllBackupsButton();
   }
 
   function buildRunLogsCard() {
@@ -803,6 +848,17 @@
       }
     }
 
+    const backupsActions = el("ops-backups-card")?.querySelector(".card-header .action-buttons");
+    if (backupsActions && !el("ops-backups-delete-all-btn")) {
+      const deleteAllBtn = document.createElement("button");
+      deleteAllBtn.type = "button";
+      deleteAllBtn.id = "ops-backups-delete-all-btn";
+      deleteAllBtn.className = "btn btn-danger btn-sm";
+      deleteAllBtn.textContent = "Delete All";
+      deleteAllBtn.disabled = !Array.isArray(state.backups) || state.backups.length === 0;
+      backupsActions.appendChild(deleteAllBtn);
+    }
+
     // UX-2.13: Add dedicated Run Logs section
     buildRunLogsCard();
   }
@@ -831,7 +887,10 @@
     const dangerResetIds = ["reset-job-history-btn", "reset-everything-btn"];
 
     async function runDangerZoneReset(opts, triggerBtn) {
-      if (!window.confirm(opts.confirmText)) return;
+      const confirmed = await (window.uiConfirm
+        ? window.uiConfirm(opts.confirmText, { title: opts.label, confirmText: "Confirm", danger: true })
+        : Promise.resolve(window.confirm(opts.confirmText)));
+      if (!confirmed) return;
       const buttons = dangerResetIds.map((id) => el(id)).filter(Boolean);
       buttons.forEach((b) => {
         b.disabled = true;
@@ -1008,6 +1067,11 @@
       refreshBackupsBtn.addEventListener("click", () =>
         withButtonSpinner(refreshBackupsBtn, () => loadBackups())
       );
+    }
+
+    const deleteAllBackupsBtn = el("ops-backups-delete-all-btn");
+    if (deleteAllBackupsBtn) {
+      deleteAllBackupsBtn.addEventListener("click", () => deleteAllBackups(deleteAllBackupsBtn));
     }
 
     const refreshRunLogsBtn = el("ops-run-logs-refresh-btn");

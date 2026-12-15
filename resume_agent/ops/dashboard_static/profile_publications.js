@@ -314,9 +314,11 @@
       restoreBtn.addEventListener("click", async () => {
         const rb = getResumeBank();
         if (!rb || !rb.bank) return;
-        const confirmed = window.confirm(
-          "Restore non-personal defaults (Pinned Sections and Selection Limits)? Personal info and resume entries will not be touched."
-        );
+        const confirmMsg =
+          "Restore non-personal defaults (Pinned Sections and Selection Limits)? Personal info and resume entries will not be touched.";
+        const confirmed = await (window.uiConfirm
+          ? window.uiConfirm(confirmMsg, { title: "Restore Defaults", confirmText: "Restore", danger: false })
+          : Promise.resolve(window.confirm(confirmMsg)));
         if (!confirmed) return;
 
         await runWithSpinner(restoreBtn, async () => {

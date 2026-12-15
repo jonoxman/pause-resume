@@ -243,13 +243,48 @@ def test_ux_jobs_tab_browser_flow(tmp_path: Path) -> None:
             page.wait_for_selector("#tab-jobs.active")
             page.wait_for_selector("#jobs-tbody tr")
 
-            # 1. Verify #filter-status options use friendly labels for all 15 statuses
+            # 1. Verify #filter-status options use friendly labels in exact progression order
             filter_options = page.evaluate(
                 """() => Array.from(document.querySelectorAll('#filter-status option'))
-                    .filter(o => o.value)
                     .map(o => [o.value, o.textContent])"""
             )
-            assert dict(filter_options) == EXPECTED_STATUS_LABELS
+            assert filter_options == [
+                ["", "All Statuses"],
+                ["DISCOVERED", "New"],
+                ["PREFILTER_PASSED", "Passed Rules"],
+                ["AI_FILTER_PASSED", "AI Approved"],
+                ["TAILORED", "Resume Ready"],
+                ["READY_FOR_REVIEW", "Ready to Review"],
+                ["SUBMITTED", "Applied"],
+                ["SCREENING", "Screening"],
+                ["INTERVIEWING", "Interviewing"],
+                ["OFFER", "Offer"],
+                ["REJECTED_RULES", "Filtered Out"],
+                ["REJECTED_LLM", "Low AI Fit"],
+                ["REJECTED", "Rejected"],
+                ["GHOSTED", "No Response"],
+                ["CLOSED_OR_SKIPPED", "Skipped"],
+                ["FAILED", "Failed"],
+            ]
+            assert dict(opt for opt in filter_options if opt[0]) == EXPECTED_STATUS_LABELS
+
+            lifecycle_values = page.evaluate(
+                """() => Array.from(document.querySelectorAll('#lifecycle-status option'))
+                    .filter(o => !o.dataset.currentStatus)
+                    .map(o => o.value)"""
+            )
+            assert lifecycle_values == [
+                "TAILORED",
+                "READY_FOR_REVIEW",
+                "SUBMITTED",
+                "SCREENING",
+                "INTERVIEWING",
+                "OFFER",
+                "REJECTED",
+                "GHOSTED",
+                "CLOSED_OR_SKIPPED",
+                "FAILED",
+            ]
 
             # 2. Verify no ALL-CAPS status strings in Jobs table badges or #filter-status options
             tbody_badges = page.locator("#jobs-tbody .badge").all_inner_texts()

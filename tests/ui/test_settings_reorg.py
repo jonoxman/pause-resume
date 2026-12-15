@@ -324,12 +324,12 @@ def test_browser_ai_settings_subtab_order_and_toast(tmp_path: Path) -> None:
             page.locator("summary.settings-advanced-prompts-summary").click()
             page.wait_for_selector('.settings-prompt-card[data-prompt-key="fit_scoring"]')
 
-            # Verify ordering: LLM Configuration -> Answer Drafting -> Advanced: AI Instructions (warning -> prompts)
+            # Verify ordering: AI Configuration -> Answer Drafting -> Advanced: AI Instructions (warning -> prompts)
             order_ok = page.evaluate(
                 """() => {
                     const body = document.querySelector('#settings-config-panels .settings-config-body');
                     const children = Array.from(body.children);
-                    const llmIdx = children.findIndex(el => el.querySelector('h2')?.textContent === 'LLM Configuration');
+                    const llmIdx = children.findIndex(el => el.querySelector('h2')?.textContent === 'AI Configuration');
                     const draftIdx = children.findIndex(el => el.querySelector('h2')?.textContent === 'Answer Drafting');
                     const detailsIdx = children.findIndex(el => el.classList.contains('settings-advanced-prompts-details'));
                     const detailsBody = detailsIdx !== -1 ? children[detailsIdx].querySelector('.rb-panel-body') : null;
