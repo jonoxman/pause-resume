@@ -81,11 +81,7 @@ def validate_profile_data(data: Any, source_label: str = "profile.yaml") -> dict
         raise ConfigValidationError(f"{source_label}.education: expected list, got {type(edu_list).__name__}.")
     for idx, entry in enumerate(edu_list):
         entry_dict = _require_dict(entry, f"{source_label}.education[{idx}]")
-        for key in ("institution", "degree"):
-            if key not in entry_dict:
-                raise ConfigValidationError(f"{source_label}.education[{idx}]: missing required key '{key}'.")
-            _require_str(entry_dict[key], f"{source_label}.education[{idx}].{key}")
-        for key in ("field", "graduation_date", "location"):
+        for key in ("institution", "degree", "field", "graduation_date", "location"):
             if key not in entry_dict or entry_dict[key] is None:
                 entry_dict[key] = ""
             else:

@@ -99,6 +99,7 @@ def create_config_router(ctx: DashboardContext) -> APIRouter:
         return {
             "profile": raw,
             "inherited": inherited,
+            "resume_baseline": inherited,
             "effective": effective,
         }
 
@@ -119,6 +120,43 @@ def create_config_router(ctx: DashboardContext) -> APIRouter:
             yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
         )
         notify_info = ctx.notify_profile_outdated("Profile updated via dashboard")
+        return {**get_profile_endpoint(), **notify_info}
+
+    @router.post("/api/profile/reset-defaults")
+    def reset_profile_defaults_endpoint() -> dict[str, Any]:
+        if ctx.resolved_profile.is_file():
+            current_raw = config_loader.load_raw_profile(ctx.resolved_profile)
+        else:
+            tpl_profile = PROJECT_ROOT / "templates" / "config" / "profile.example.yaml"
+            current_raw = (
+                config_loader.load_raw_profile(tpl_profile)
+                if tpl_profile.is_file()
+                else config_loader.validate_profile_data({}, str(ctx.resolved_profile))
+            )
+
+        reset_payload = dict(current_raw)
+        personal = dict(current_raw.get("personal") or {})
+        for key in ("full_name", "email", "phone", "city", "province_state"):
+            personal[key] = ""
+        reset_payload["personal"] = personal
+
+        links = dict(current_raw.get("links") or {})
+        for key in ("github", "linkedin", "portfolio_url"):
+            links[key] = ""
+        reset_payload["links"] = links
+
+        reset_payload["education"] = []
+
+        validated = config_loader.validate_profile_data(
+            reset_payload,
+            str(ctx.resolved_profile),
+        )
+        ctx.resolved_profile.parent.mkdir(parents=True, exist_ok=True)
+        resume_bank._atomic_write_text(
+            ctx.resolved_profile,
+            yaml.safe_dump(validated, sort_keys=False, allow_unicode=True),
+        )
+        notify_info = ctx.notify_profile_outdated("Profile reset to resume defaults")
         return {**get_profile_endpoint(), **notify_info}
 
     @router.get("/api/filters")

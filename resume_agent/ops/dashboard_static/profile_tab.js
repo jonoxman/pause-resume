@@ -12,12 +12,36 @@
   ];
   const EEO_PRESETS = ["Decline to answer", PAUSE_TOKEN];
 
+  const RESUME_PERSONAL_FIELDS = [
+    { key: "full_name", label: "Full Name", placeholder: "e.g. Jane Doe" },
+    { key: "email", label: "Email", placeholder: "e.g. jane.doe@example.com" },
+    { key: "phone", label: "Phone", placeholder: "e.g. (555) 123-4567" },
+    { key: "city", label: "City", placeholder: "e.g. Toronto" },
+    { key: "province_state", label: "Province / State", placeholder: "e.g. ON or CA" },
+  ];
+
+  const RESUME_LINK_FIELDS = [
+    { key: "github", label: "GitHub", placeholder: "e.g. github.com/username" },
+    { key: "linkedin", label: "LinkedIn", placeholder: "e.g. linkedin.com/in/username" },
+    { key: "portfolio_url", label: "Portfolio URL", placeholder: "e.g. yoursite.com" },
+  ];
+
+  const EDU_FIELDS = [
+    { key: "institution", label: "Institution / School", placeholder: "e.g. University of Toronto", wide: true },
+    { key: "degree", label: "Degree", placeholder: "e.g. B.S." },
+    { key: "field", label: "Field of Study", placeholder: "e.g. Computer Science" },
+    { key: "graduation_date", label: "Graduation Date", placeholder: "e.g. May 2025" },
+    { key: "location", label: "Location", placeholder: "e.g. Toronto, ON" },
+  ];
+
   let state = {
     profile: defaultProfile(),
     inherited: { personal: {}, links: {}, education: [], skills: [] },
     effective: {},
+    educationDraft: [],
     loading: false,
     saving: false,
+    resetting: false,
   };
 
   function defaultProfile() {
@@ -95,13 +119,26 @@
       .replace(/'/g, "&#39;");
   }
 
+  function normalizeEduEntry(entry) {
+    const src = entry && typeof entry === "object" ? entry : {};
+    return {
+      institution: String(src.institution ?? src.school ?? ""),
+      degree: String(src.degree ?? ""),
+      field: String(src.field ?? ""),
+      graduation_date: String(src.graduation_date ?? src.dates ?? ""),
+      location: String(src.location ?? ""),
+    };
+  }
+
   function normalizeProfile(raw) {
     const base = defaultProfile();
     const src = raw && typeof raw === "object" ? raw : {};
     return {
       personal: { ...base.personal, ...(src.personal || {}) },
       links: { ...base.links, ...(src.links || {}) },
-      education: Array.isArray(src.education) ? src.education.slice() : [],
+      education: Array.isArray(src.education)
+        ? src.education.map(normalizeEduEntry)
+        : [],
       work_authorization: {
         ...base.work_authorization,
         ...(src.work_authorization || {}),
@@ -129,6 +166,89 @@
     };
   }
 
+  function initEducationDraft() {
+    const effEdu = Array.isArray(state.effective?.education)
+      ? state.effective.education
+      : [];
+    const rawEdu = Array.isArray(state.profile?.education)
+      ? state.profile.education
+      : [];
+    const inhEdu = Array.isArray(state.inherited?.education)
+      ? state.inherited.education
+      : [];
+    const source = effEdu.length ? effEdu : rawEdu.length ? rawEdu : inhEdu;
+    state.educationDraft = source.map(normalizeEduEntry);
+  }
+
+  function applyProfilePayload(data) {
+    state.profile = normalizeProfile(data?.profile);
+    state.inherited = data?.inherited ||
+      data?.resume_baseline || {
+        personal: {},
+        links: {},
+        education: [],
+        skills: [],
+      };
+    state.effective = data?.effective || {};
+    initEducationDraft();
+  }
+
+  function isTemplateSentinel(val) {
+    return String(val || "").trim().toUpperCase() === "FILL_ME";
+  }
+
+  function getPrefilledResumeFieldValue(section, key) {
+    const effSec = state.effective?.[section];
+    if (effSec && Object.prototype.hasOwnProperty.call(effSec, key) && effSec[key] != null) {
+      const val = String(effSec[key]);
+      const inhVal = String(state.inherited?.[section]?.[key] || "").trim();
+      return isTemplateSentinel(val) && !inhVal ? "" : val;
+    }
+    const rawVal = state.profile?.[section]?.[key];
+    const inhVal = state.inherited?.[section]?.[key];
+    const chosen =
+      rawVal !== undefined && rawVal !== null && String(rawVal) !== ""
+        ? String(rawVal)
+        : inhVal !== undefined && inhVal !== null
+        ? String(inhVal)
+        : "";
+    return isTemplateSentinel(chosen) && !String(inhVal || "").trim() ? "" : chosen;
+  }
+
+  function computeFieldBadge(currentVal, baselineVal) {
+    const cur = String(currentVal == null ? "" : currentVal);
+    const base = String(baselineVal == null ? "" : baselineVal).trim();
+    if (base !== "") {
+      if (cur === base) {
+        return { text: "Pulled from Resume", cls: "ap-badge-resume" };
+      }
+      return { text: "Manually Entered", cls: "ap-badge-manual" };
+    }
+    if (cur.trim() !== "") {
+      return { text: "Manually Entered", cls: "ap-badge-manual" };
+    }
+    return { text: "Not Set in Resume", cls: "ap-badge-missing" };
+  }
+
+  function updateBadgeEl(badgeEl, currentVal, baselineVal) {
+    if (!badgeEl) return;
+    const badge = computeFieldBadge(currentVal, baselineVal);
+    badgeEl.textContent = badge.text;
+    badgeEl.classList.remove("ap-badge-resume", "ap-badge-manual", "ap-badge-missing");
+    badgeEl.classList.add("badge", badge.cls);
+  }
+
+  function educationMatchesBaseline(eduList, inhEdu) {
+    const normInh = Array.isArray(inhEdu) ? inhEdu.map(normalizeEduEntry) : [];
+    if (eduList.length !== normInh.length) return false;
+    return eduList.every((item, idx) => {
+      const base = normInh[idx];
+      return EDU_FIELDS.every(
+        ({ key }) => String(item[key] || "").trim() === String(base[key] || "").trim()
+      );
+    });
+  }
+
   async function loadProfile() {
     const { el, apiFetch } = getShell();
     const panel = el("vault-panel-app-profile");
@@ -136,14 +256,7 @@
     state.loading = true;
     try {
       const data = await apiFetch("/api/profile");
-      state.profile = normalizeProfile(data.profile);
-      state.inherited = data.inherited || {
-        personal: {},
-        links: {},
-        education: [],
-        skills: [],
-      };
-      state.effective = data.effective || {};
+      applyProfilePayload(data);
       render();
     } catch (err) {
       const { showToast } = getShell();
@@ -155,10 +268,10 @@
 
   async function saveProfile() {
     const { apiFetch, showToast } = getShell();
-    if (state.saving) return;
+    if (state.saving || state.resetting) return;
     syncFromDom();
     state.saving = true;
-    renderSaveButton();
+    renderActionButtons();
     try {
       const latest = await apiFetch("/api/profile").catch(() => null);
       if (latest && latest.profile && Array.isArray(latest.profile.never_auto_fill)) {
@@ -168,9 +281,7 @@
         method: "PUT",
         body: JSON.stringify(state.profile),
       });
-      state.profile = normalizeProfile(data.profile);
-      state.inherited = data.inherited || state.inherited;
-      state.effective = data.effective || state.effective;
+      applyProfilePayload(data);
       showToast("Application profile saved.", "success");
       render();
     } catch (err) {
@@ -179,19 +290,67 @@
       showToast(`Save failed: ${msg}`, "error");
     } finally {
       state.saving = false;
-      renderSaveButton();
+      renderActionButtons();
     }
   }
 
-  function renderSaveButton() {
+  async function resetToResumeDefaults() {
+    const { apiFetch, showToast } = getShell();
+    if (state.saving || state.resetting) return;
+
+    const msg =
+      "Reset resume-linked fields (Personal, Links, and Education) to your Resume Bank defaults? Saved manual overrides for those fields will be cleared.";
+    const confirmed = await (window.uiConfirm
+      ? window.uiConfirm(msg, {
+          title: "Reset to Resume Defaults",
+          confirmText: "Reset",
+          danger: true,
+        })
+      : Promise.resolve(window.confirm(msg)));
+    if (!confirmed) return;
+
+    state.resetting = true;
+    renderActionButtons();
+    try {
+      const data = await apiFetch("/api/profile/reset-defaults", {
+        method: "POST",
+      });
+      applyProfilePayload(data);
+      showToast("Application profile reset to Resume Bank defaults.", "success");
+      render();
+    } catch (err) {
+      const detail =
+        err?.data?.detail || err?.message || "Failed to reset application profile.";
+      showToast(`Reset failed: ${detail}`, "error");
+    } finally {
+      state.resetting = false;
+      renderActionButtons();
+    }
+  }
+
+  function renderActionButtons() {
     const { el, setButtonLoading } = getShell();
-    const btn = el("ap-save-btn");
-    if (!btn) return;
-    if (typeof setButtonLoading === "function") {
-      setButtonLoading(btn, Boolean(state.saving), state.saving ? "Saving..." : undefined);
-    } else {
-      btn.disabled = state.saving;
-      btn.textContent = state.saving ? "Saving..." : "Save";
+    const saveBtn = el("ap-save-btn");
+    if (saveBtn) {
+      if (typeof setButtonLoading === "function") {
+        setButtonLoading(saveBtn, Boolean(state.saving), state.saving ? "Saving..." : undefined);
+      } else {
+        saveBtn.disabled = state.saving;
+        saveBtn.textContent = state.saving ? "Saving..." : "Save";
+      }
+    }
+    const resetBtn = el("ap-reset-defaults-btn");
+    if (resetBtn) {
+      if (typeof setButtonLoading === "function") {
+        setButtonLoading(
+          resetBtn,
+          Boolean(state.resetting),
+          state.resetting ? "Resetting..." : undefined
+        );
+      } else {
+        resetBtn.disabled = state.resetting;
+        resetBtn.textContent = state.resetting ? "Resetting..." : "Reset to Resume Defaults";
+      }
     }
   }
 
@@ -202,19 +361,48 @@
       return node ? node.value.trim() : "";
     };
 
+    const inhP = state.inherited.personal || {};
     const p = state.profile.personal;
-    p.full_name = val("ap-override-full_name");
-    p.email = val("ap-override-email");
-    p.phone = val("ap-override-phone");
-    p.city = val("ap-override-city");
-    p.province_state = val("ap-override-province_state");
+    state.effective.personal = state.effective.personal || {};
+    RESUME_PERSONAL_FIELDS.forEach(({ key }) => {
+      const entered = val(`ap-override-${key}`);
+      const baseline = String(inhP[key] || "").trim();
+      p[key] = baseline !== "" && entered === baseline ? "" : entered;
+      state.effective.personal[key] = entered;
+    });
     p.country = val("ap-personal-country");
     p.postal_code = val("ap-personal-postal_code");
+    state.effective.personal.country = p.country;
+    state.effective.personal.postal_code = p.postal_code;
 
+    const inhL = state.inherited.links || {};
     const l = state.profile.links;
-    l.github = val("ap-override-github");
-    l.linkedin = val("ap-override-linkedin");
-    l.portfolio_url = val("ap-override-portfolio_url");
+    state.effective.links = state.effective.links || {};
+    RESUME_LINK_FIELDS.forEach(({ key }) => {
+      const entered = val(`ap-override-${key}`);
+      const baseline = String(inhL[key] || "").trim();
+      l[key] = baseline !== "" && entered === baseline ? "" : entered;
+      state.effective.links[key] = entered;
+    });
+
+    const eduCards = document.querySelectorAll("#ap-education-list .ap-edu-card");
+    if (eduCards.length > 0 || el("ap-education-list")) {
+      const eduFromDom = Array.from(eduCards).map((card) => {
+        const entry = {};
+        EDU_FIELDS.forEach(({ key }) => {
+          const inp = card.querySelector(`.ap-edu-input[data-edu-field="${key}"]`);
+          entry[key] = inp ? inp.value.trim() : "";
+        });
+        return entry;
+      });
+      state.educationDraft = eduFromDom;
+      const inhEdu = Array.isArray(state.inherited.education)
+        ? state.inherited.education
+        : [];
+      state.profile.education = educationMatchesBaseline(eduFromDom, inhEdu)
+        ? []
+        : eduFromDom;
+    }
 
     const relocateEl = el("ap-willing-to-relocate");
     if (relocateEl) {
@@ -233,23 +421,77 @@
     });
   }
 
-  function renderInheritedField(key, label, inheritedVal, overrideVal, placeholder) {
-    const preview = inheritedVal ? escHtml(inheritedVal) : "<em>Not set in Resume</em>";
+  function renderResumeField(section, key, label, placeholder) {
+    const baselineVal = String(state.inherited?.[section]?.[key] || "");
+    const displayVal = getPrefilledResumeFieldValue(section, key);
+    const badge = computeFieldBadge(displayVal, baselineVal);
     return `
-      <div class="filter-group ap-inherited-row">
+      <div class="filter-group ap-resume-field-row">
         <div class="ap-field-header">
           <label for="ap-override-${escHtml(key)}">${escHtml(label)}</label>
-          <span class="badge ap-inherited-badge">Pulled from Resume</span>
+          <span id="ap-badge-${escHtml(key)}" class="badge ${badge.cls}">${escHtml(badge.text)}</span>
         </div>
-        <div class="ap-inherited-preview">${preview}</div>
         <input
           type="text"
           id="ap-override-${escHtml(key)}"
-          value="${escHtml(overrideVal || "")}"
-          placeholder="${escHtml(placeholder || "Optional override (leave blank to use Resume)")}"
+          class="ap-resume-input"
+          data-ap-section="${escHtml(section)}"
+          data-ap-key="${escHtml(key)}"
+          value="${escHtml(displayVal)}"
+          placeholder="${escHtml(placeholder || "")}"
         >
       </div>
     `;
+  }
+
+  function renderEducationCards() {
+    const inhEdu = Array.isArray(state.inherited.education)
+      ? state.inherited.education
+      : [];
+    const draft = Array.isArray(state.educationDraft) ? state.educationDraft : [];
+
+    if (!draft.length) {
+      return `<div class="muted" id="ap-edu-empty">No education entries in Resume Bank yet. Click "+ Add Education" to add one manually.</div>`;
+    }
+
+    return draft
+      .map((entry, idx) => {
+        const inhEntry = inhEdu[idx] ? normalizeEduEntry(inhEdu[idx]) : {};
+        return `
+          <div class="rb-entry-card ap-edu-card" data-edu-idx="${idx}">
+            <div class="section-row">
+              <strong>Education #${idx + 1}</strong>
+              <button type="button" class="btn btn-secondary btn-sm ap-remove-edu-btn" data-idx="${idx}">Remove</button>
+            </div>
+            <div class="ap-edu-grid">
+              ${EDU_FIELDS.map(({ key, label, placeholder, wide }) => {
+                const baseVal = String(inhEntry[key] || "");
+                const curVal = String(entry[key] || "");
+                const badge = computeFieldBadge(curVal, baseVal);
+                const inputId = `ap-edu-${idx}-${key}`;
+                return `
+                  <div class="filter-group ${wide ? "ap-edu-field-wide" : ""}">
+                    <div class="ap-field-header">
+                      <label for="${inputId}">${escHtml(label)}</label>
+                      <span class="badge ${badge.cls} ap-edu-badge" data-edu-idx="${idx}" data-edu-field="${escHtml(key)}">${escHtml(badge.text)}</span>
+                    </div>
+                    <input
+                      type="text"
+                      id="${inputId}"
+                      class="ap-edu-input"
+                      data-edu-idx="${idx}"
+                      data-edu-field="${escHtml(key)}"
+                      value="${escHtml(curVal)}"
+                      placeholder="${escHtml(placeholder)}"
+                    >
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          </div>
+        `;
+      })
+      .join("");
   }
 
   function render() {
@@ -258,12 +500,6 @@
     if (!panel) return;
 
     const p = state.profile.personal;
-    const inhP = state.inherited.personal || {};
-    const l = state.profile.links;
-    const inhL = state.inherited.links || {};
-    const inhEdu = Array.isArray(state.inherited.education)
-      ? state.inherited.education
-      : [];
     const wa = state.profile.work_authorization;
     const isAuthPause =
       wa.authorized_countries === PAUSE_TOKEN ||
@@ -290,43 +526,33 @@
       <div class="card-header rb-sticky-header">
         <h2>Application Profile</h2>
         <div class="action-buttons">
+          <button type="button" id="ap-reset-defaults-btn" class="btn btn-secondary btn-sm">Reset to Resume Defaults</button>
           <button type="button" id="ap-save-btn" class="btn btn-primary btn-sm">Save</button>
         </div>
       </div>
       <div class="rb-panel-body">
         <div class="rb-subsection">
           <div class="section-row">
-            <h3>Inherited from Resume (Optional Overrides)</h3>
-            <span class="badge ap-inherited-badge">Pulled from Resume</span>
+            <h3>Personal &amp; Links</h3>
           </div>
-          <p class="muted">Fields below are automatically pulled from your Resume Bank. Leave override inputs blank to keep using your Resume values.</p>
+          <p class="muted">Prefilled directly from your Resume Bank. Edit any field to enter a manual override, or reset to Resume Bank defaults anytime.</p>
           <div class="rb-entry-card">
-            ${renderInheritedField("full_name", "Full Name", inhP.full_name, p.full_name)}
-            ${renderInheritedField("email", "Email", inhP.email, p.email)}
-            ${renderInheritedField("phone", "Phone", inhP.phone, p.phone)}
-            ${renderInheritedField("city", "City", inhP.city, p.city)}
-            ${renderInheritedField("province_state", "Province / State", inhP.province_state, p.province_state)}
-            ${renderInheritedField("github", "GitHub", inhL.github, l.github)}
-            ${renderInheritedField("linkedin", "LinkedIn", inhL.linkedin, l.linkedin)}
-            ${renderInheritedField("portfolio_url", "Portfolio URL", inhL.portfolio_url, l.portfolio_url)}
+            ${RESUME_PERSONAL_FIELDS.map(({ key, label, placeholder }) =>
+              renderResumeField("personal", key, label, placeholder)
+            ).join("")}
+            ${RESUME_LINK_FIELDS.map(({ key, label, placeholder }) =>
+              renderResumeField("links", key, label, placeholder)
+            ).join("")}
           </div>
-          <div class="rb-entry-card">
-            <div class="ap-field-header">
-              <strong>Education</strong>
-              <span class="badge ap-inherited-badge">Pulled from Resume</span>
-            </div>
-            ${
-              inhEdu.length
-                ? `<ul class="ap-edu-list">${inhEdu
-                    .map(
-                      (e) =>
-                        `<li>${escHtml(e.school || e.institution || "")} ${
-                          e.degree ? `— ${escHtml(e.degree)}` : ""
-                        } ${e.graduation_date || e.dates ? `(${escHtml(e.graduation_date || e.dates)})` : ""}</li>`
-                    )
-                    .join("")}</ul>`
-                : `<div class="muted">No education entries in Resume Bank yet.</div>`
-            }
+        </div>
+
+        <div class="rb-subsection">
+          <div class="section-row">
+            <h3>Education</h3>
+            <button type="button" id="ap-add-edu-btn" class="btn btn-secondary btn-sm">+ Add Education</button>
+          </div>
+          <div id="ap-education-list" class="rb-stack">
+            ${renderEducationCards()}
           </div>
         </div>
 
@@ -503,13 +729,61 @@
     `;
 
     bindEvents(panel);
-    renderSaveButton();
+    renderActionButtons();
   }
 
   function bindEvents(panel) {
     const { el } = getShell();
     const saveBtn = el("ap-save-btn");
     if (saveBtn) saveBtn.addEventListener("click", saveProfile);
+
+    const resetBtn = el("ap-reset-defaults-btn");
+    if (resetBtn) resetBtn.addEventListener("click", resetToResumeDefaults);
+
+    panel.querySelectorAll(".ap-resume-input").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const section = inp.dataset.apSection;
+        const key = inp.dataset.apKey;
+        const baseline = String(state.inherited?.[section]?.[key] || "");
+        updateBadgeEl(el(`ap-badge-${key}`), inp.value, baseline);
+      });
+    });
+
+    const addEduBtn = el("ap-add-edu-btn");
+    if (addEduBtn) {
+      addEduBtn.addEventListener("click", () => {
+        syncFromDom();
+        state.educationDraft.push(normalizeEduEntry({}));
+        render();
+      });
+    }
+
+    panel.querySelectorAll(".ap-remove-edu-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        syncFromDom();
+        const idx = Number(btn.dataset.idx);
+        state.educationDraft.splice(idx, 1);
+        render();
+      });
+    });
+
+    panel.querySelectorAll(".ap-edu-input").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const idx = Number(inp.dataset.eduIdx);
+        const field = inp.dataset.eduField;
+        if (state.educationDraft[idx]) {
+          state.educationDraft[idx][field] = inp.value;
+        }
+        const inhEdu = Array.isArray(state.inherited.education)
+          ? state.inherited.education
+          : [];
+        const baseEntry = inhEdu[idx] ? normalizeEduEntry(inhEdu[idx]) : {};
+        const badgeEl = panel.querySelector(
+          `.ap-edu-badge[data-edu-idx="${idx}"][data-edu-field="${field}"]`
+        );
+        updateBadgeEl(badgeEl, inp.value, baseEntry[field] || "");
+      });
+    });
 
     panel.querySelectorAll(".ap-pause-field-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -698,7 +972,7 @@
   window.addEventListener("pause-resume:tab", (e) => {
     const { el } = getShell();
     const panel = el("vault-panel-app-profile");
-    if (e?.detail?.tab === "vault" && panel?.classList.contains("active")) {
+    if (e?.detail?.tab === "vault" && panel) {
       loadProfile();
     }
   });
