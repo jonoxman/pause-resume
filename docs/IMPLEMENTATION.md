@@ -1,12 +1,38 @@
-# Orchestrator Planning Instructions
-Execute each of the below steps interactively with the user - after Step 1 is complete, read the user's next prompt before confirming that Step 2 should be executed. All responses should be as terse as possible. Never provide detailed explanations in your responses unless explicitly asked to by the user. 
-## 1. Planning Step
-First, read README.md and docs/ARCHITECTURE.md to orient yourself if this wasn't already done. Then, draft a complete implementation plan for the spec the user provided. The implementation will be done agentically with the help of worker agents. Divide up the work required for the spec into discrete tickets, formulated such that no two agents ever work on the same feature. Each agent should work on its own branch. Each agent that implements a specific feature should have a corresponding unit test agent that writes and validates unit tests for its feature. Present in your response to the user the following:
-1. Plan for ticket distribution among worker agents
-2. (If applicable) a very short summary of the proposed architecture for complex features that the user did not give a concrete technical specification for. This part of the response should not use any technical language - only use simple words, keep the length of the section no longer than 5 lines, and make it very clear for the user to understand how each feature will work from an end-user perspective.
-3. Clarifying questions for the user in case the spec is not clear. These, too, should be restricted to one line at most per question.
+# Orchestrator Instructions
 
-Do not prompt the user to answer the questions. At the end of the prompt, finish with the following text: "If the spec is approved, use /swarm to start implementation."
+Execute Steps 1 and 2 interactively. Stop after Step 1 and wait for the user's approval before running Step 2. Keep all responses to the user as terse as possible, with zero extra explanation unless explicitly asked.
+
+## Global Rules (Apply to All Steps)
+- **Worker model lock:** Spawn ONLY **Gemini 4 Hydrogen** worker agents. Never use any other model for workers.
+- **Thin orchestrator:** Do not write code yourself, and do not read implementation or test source files yourself. Orient only from `README.md`, `docs/ARCHITECTURE.md`, and the user's input file; delegate all code inspection, editing, conflict resolution, and debugging to Gemini 4 Hydrogen workers.
+- **Repo invariants:** Every worker must obey `docs/ARCHITECTURE.md` Section 1 (never read or modify `.agents/`, never modify or stage `user_data/`, never commit personal data, never push to remote).
+
+## 1. Planning Step
+Read `README.md`, `docs/ARCHITECTURE.md`, and the user's input spec file. Draft a complete implementation plan partitioned into discrete tickets:
+- **File-disjoint slicing:** Group requirements by non-overlapping file ownership (typically 2-6 cohesive vertical slices; use 1 worker if the task is small or concentrated in shared files). Never assign two parallel workers to edit the same file.
+- **Built-in testing per ticket:** Each feature worker owns both the implementation and targeted unit tests (happy paths + edge cases) on its own branch, plus one final post-merge integration/docs verification worker. Do not spawn separate 1:1 unit-test workers per feature.
+
+Present ONLY the following in your response:
+1. Plan for ticket distribution among worker agents (branch name, owned files/area, and scope per ticket).
+2. (If applicable) A very short summary of the proposed architecture for complex features without a concrete technical spec. Use plain, non-technical words only, max 5 lines, explaining how each feature works from an end-user perspective.
+3. Clarifying questions if anything in the spec is ambiguous (max 1 line per question; omit if none).
+
+Do not prompt the user to answer the questions. End your response with this exact line:
+If the spec is approved, use /swarm to start implementation.
 
 ## 2. Execution Step
-Once the user has approved the spec and answered clarifying questions, go ahead with the implementation. You will use a swarm of Gemini 4 Hydrogen worker agents - do not write any code yourself. When all agents have finished, verify that unit tests all pass (if they don't, get the agents to correct the issues). When this has been done and everything passes, merge all branches into a single new branch, which should be left for the user's review and final approval. Output in your response brief but complete QA testing instructions for the user - these should be arranged step by step, use no technical language (should be understandable from the end user's point of view), short, and simple - at most one line per step. 
+Once the user approves the spec and answers any clarifying questions:
+1. **Spawn in waves:** Dispatch all independent Gemini 4 Hydrogen feature workers in one batch (each on its own branch from the current base). Give each worker clear instructions:
+   - Read only the files relevant to its ticket.
+   - Implement the ticket and write/update targeted unit tests covering both normal behavior and edge cases. Append to existing module test files rather than creating new versioned files (such as `test_*_v5_unit.py`). When changes break old tests, delete obsolete or duplicate assertions (especially in `tests/ui/`) instead of patching redundant copies.
+   - Run ONLY targeted tests with compact output (`pytest <relevant_test_files> -q --tb=short --maxfail=10`; never `-v` and never the full suite).
+   - Cap self-debug loops to at most 2 fix attempts per failure; if still failing, stop and report the exact blocker.
+   - Commit cleanly on its branch and return a terse handoff (max 5 lines: branch, changed files, test command + pass/fail count; no raw diffs or full logs).
+2. **Wait coarsely:** Use `swarm_wait` for the wave to finish rather than repeatedly polling `read_board` in tight loops.
+3. **Merge & single final verification pass:** Create a single new review branch (e.g., `feat/<topic>`), merge all worker branches into it, and spawn ONE Gemini 4 Hydrogen integration/verification worker on that branch to:
+   - Resolve any merge conflicts or cross-slice regressions and audit the merged diff against every requirement in the user's spec.
+   - Add any missing cross-slice tests in existing module test files, and lazily remove obsolete or duplicate broken assertions rather than patching redundant copies.
+   - Update `docs/ARCHITECTURE.md` (strictly under 120 lines, zero em-dashes) and `README.md` if files, flags, config keys, tables, or user workflows changed.
+   - Run the full verification checks with compact output: `pytest -q --tb=short --maxfail=10` (never `-v`), `python -m resume_agent.core.pii_scanner --tracked`, and confirm no files under `.agents/` or `user_data/` were modified or staged.
+   - Commit fixes/docs on the review branch and return a max-5-line summary.
+4. **Handoff for user review:** Leave the merged review branch checked out locally (do not merge to `master` or push). Output ONLY brief, complete QA testing instructions for the user: step by step, plain non-technical end-user language, short and simple, at most 1 line per step.
