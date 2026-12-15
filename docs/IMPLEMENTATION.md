@@ -36,3 +36,12 @@ Once the user approves the spec and answers any clarifying questions:
    - Run the full verification checks with compact output: `pytest -q --tb=short --maxfail=10` (never `-v`), `python -m resume_agent.core.pii_scanner --tracked`, and confirm no files under `.agents/` or `user_data/` were modified or staged.
    - Commit fixes/docs on the review branch and return a max-5-line summary.
 4. **Handoff for user review:** Leave the merged review branch checked out locally (do not merge to `master` or push). Output ONLY brief, complete QA testing instructions for the user: step by step, plain non-technical end-user language, short and simple, at most 1 line per step.
+
+## Checkpoint & Quota-Timeout Recovery
+- **State file:** Immediately after Step 1 approval, create gitignored `.swarm/state.md` recording: spec path, base branch, target review branch, 1-line summaries of all user clarifications, and a ticket table (`ID | Branch | Owned Files | Status [PENDING/IN_PROGRESS/DONE/MERGED] | Last Commit | Test Result`). Only the Orchestrator writes `.swarm/state.md`; update it as each worker starts (`IN_PROGRESS`), finishes (`DONE` + SHA), or merges (`MERGED`).
+- **Worker milestone commits:** Every Gemini 4 Hydrogen worker must commit incrementally on its branch (`wip(<id>): core implementation`, then `wip(<id>): targeted tests passing`) rather than holding all edits uncommitted until the end.
+- **Resuming in a fresh session:** When the user asks to resume from `.swarm/state.md`:
+  1. Read ONLY `docs/IMPLEMENTATION.md`, `.swarm/state.md`, `docs/ARCHITECTURE.md`, and the referenced spec file. Do not re-run Step 1 planning or re-ask answered clarifications.
+  2. Skip all `DONE` and `MERGED` tickets without reading their code or diffs.
+  3. For each `IN_PROGRESS` ticket, spawn one Gemini 4 Hydrogen worker on its existing branch to inspect `git log --oneline <base>..HEAD` and `git status --short`, continue from any committed milestones (or cleanly reset broken uncommitted fragments if zero commits exist), finish the ticket, and return a max-5-line handoff.
+  4. Dispatch all `PENDING` tickets in waves of at most 3 parallel workers, then run the single post-merge integration/verification worker once all tickets are `DONE`.
