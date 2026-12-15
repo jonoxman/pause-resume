@@ -650,3 +650,112 @@ def test_delete_all_backups_jailed_and_empty_state(tmp_path: Path) -> None:
     assert keep_dir.is_dir()
     assert nested_db.is_file()
     assert client.get("/api/ops/backups").json() == {"backups": []}
+
+
+def test_failed_jobs_notification_singleton_dismiss_reappear_and_autoclear(
+    tmp_path: Path,
+) -> None:
+    client, paths = _make_isolated_app_client(tmp_path)
+    db_path = paths["db_path"]
+
+    # Initially zero FAILED jobs -> no notification
+    assert client.get("/api/notifications").json()["notifications"] == []
+
+    # Create jobs across normal statuses
+    j1, _ = db.upsert_job(
+        raw_text="Backend Engineer at Alpha",
+        canonical_url="https://boards.greenhouse.io/alpha/jobs/1",
+        company="Alpha",
+        role="Backend Engineer",
+        status="PREFILTER_PASSED",
+        db_path=db_path,
+    )
+    j2, _ = db.upsert_job(
+        raw_text="Platform Engineer at Beta",
+        canonical_url="https://boards.greenhouse.io/beta/jobs/2",
+        company="Beta",
+        role="Platform Engineer",
+        status="TAILORED",
+        db_path=db_path,
+    )
+    j3, _ = db.upsert_job(
+        raw_text="Data Engineer at Gamma",
+        canonical_url="https://boards.greenhouse.io/gamma/jobs/3",
+        company="Gamma",
+        role="Data Engineer",
+        status="READY_FOR_REVIEW",
+        db_path=db_path,
+    )
+
+    # Automated/pipeline path assigns FAILED -> creates singleton notification
+    db.update_job_status(j1, "FAILED", note="compile error", db_path=db_path)
+    items = client.get("/api/notifications").json()["notifications"]
+    assert len(items) == 1
+    assert items[0]["key"] == notifications.FAILED_JOBS_KEY
+    assert items[0]["title"] == "1 Failed Job"
+    assert items[0]["urgency"] == "red"
+    assert items[0]["dismissible"] is True
+    assert items[0]["target_tab"] == "jobs"
+    assert items[0]["target_filter_status"] == "FAILED"
+    assert items[0]["hint"] == "Click to view failed jobs"
+
+    # Additional failures via tailoring + apply paths remain a single notification
+    db.update_tailoring_result(j2, status="FAILED", fit_reason="overflow", db_path=db_path)
+    db.record_apply_outcome(j3, "FAILED", attempt_error="form timeout", db_path=db_path)
+    items = client.get("/api/notifications").json()["notifications"]
+    assert len(items) == 1
+    assert items[0]["key"] == notifications.FAILED_JOBS_KEY
+    assert items[0]["title"] == "3 Failed Jobs"
+
+    # Dismissing hides the notification and passive polls do NOT resurrect it
+    dismiss_resp = client.post("/api/notifications/failed_jobs/dismiss")
+    assert dismiss_resp.status_code == 200
+    assert client.get("/api/notifications").json()["notifications"] == []
+
+    # Updating notes/stage on an already-FAILED job without setting status does NOT resurrect it
+    db.update_job_lifecycle(j1, outcome_notes="investigating", db_path=db_path)
+    assert client.get("/api/notifications").json()["notifications"] == []
+
+    # Later assigning FAILED to another job (via upsert or manual lifecycle) makes it appear again
+    j4, _ = db.upsert_job(
+        raw_text="Systems Engineer at Delta",
+        canonical_url="https://boards.greenhouse.io/delta/jobs/4",
+        company="Delta",
+        role="Systems Engineer",
+        status="FAILED",
+        db_path=db_path,
+    )
+    items = client.get("/api/notifications").json()["notifications"]
+    assert len(items) == 1
+    assert items[0]["title"] == "4 Failed Jobs"
+
+    # Fixing/deleting some FAILED jobs keeps alert active while >= 1 remain
+    db.update_job_lifecycle(j1, status="SUBMITTED", db_path=db_path)
+    db.bulk_update_job_status([j2], "READY_FOR_REVIEW", db_path=db_path)
+    db.bulk_delete_jobs([j3], db_path=db_path)
+    items = client.get("/api/notifications").json()["notifications"]
+    assert len(items) == 1
+    assert items[0]["title"] == "1 Failed Job"
+
+    # Fixing the final FAILED job auto-clears the notification
+    db.update_job_lifecycle(j4, status="CLOSED_OR_SKIPPED", db_path=db_path)
+    assert client.get("/api/notifications").json()["notifications"] == []
+
+    # Edge case: dismiss while active, then clear last FAILED job via bulk/reset -> next FAILED reappears
+    db.bulk_update_job_status([j2], "FAILED", db_path=db_path)
+    assert len(client.get("/api/notifications").json()["notifications"]) == 1
+    assert client.post("/api/notifications/failed_jobs/dismiss").status_code == 200
+    assert client.get("/api/notifications").json()["notifications"] == []
+    db.reset_unsubmitted_jobs_for_reprocessing(
+        db_path=db_path,
+        queue_dir=tmp_path / "queue",
+        tailored_dir=tmp_path / "tailored_resumes",
+        project_root=tmp_path,
+        csv_path=tmp_path / "tailored_resumes" / "batch_summary.csv",
+    )
+    assert client.get("/api/notifications").json()["notifications"] == []
+    resp_manual = client.post(f"/api/jobs/{j2}/lifecycle", json={"status": "FAILED"})
+    assert resp_manual.status_code == 200
+    items_final = client.get("/api/notifications").json()["notifications"]
+    assert len(items_final) == 1
+    assert items_final[0]["key"] == notifications.FAILED_JOBS_KEY

@@ -14,6 +14,7 @@ PROFILE_OUTDATED_KEY = "profile_outdated"
 CUSTOM_AI_INSTRUCTIONS_KEY = "custom_ai_instructions"
 RESUME_LAYOUT_OVERFLOW_KEY = "resume_layout_overflow"
 QUOTA_EXHAUSTED_KEY = "quota_exhausted"
+FAILED_JOBS_KEY = "failed_jobs"
 _CUSTOM_PROMPT_RENOTIFY_DAYS = 30
 _ALLOWLISTED_PROMPT_KEYS = (
     "fit_scoring",
@@ -44,6 +45,7 @@ _NOTIFICATION_HINTS = {
     PROFILE_OUTDATED_KEY: "Run Keyword Filter to clear",
     CUSTOM_AI_INSTRUCTIONS_KEY: "Click to view",
     QUOTA_EXHAUSTED_KEY: "Wait for quota reset to clear",
+    FAILED_JOBS_KEY: "Click to view failed jobs",
 }
 
 
@@ -60,7 +62,7 @@ def _ensure_table(conn: sqlite3.Connection) -> None:
 def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     key = str(row["key"])
     dismissible = bool(row["dismissible"])
-    return {
+    item: dict[str, Any] = {
         "key": key,
         "urgency": str(row["urgency"]),
         "title": str(row["title"]),
@@ -74,6 +76,9 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "created_at": str(row["created_at"]),
         "updated_at": str(row["updated_at"]),
     }
+    if key == FAILED_JOBS_KEY:
+        item["target_filter_status"] = "FAILED"
+    return item
 
 
 def _parse_iso_utc(raw: Optional[str]) -> Optional[datetime]:
@@ -359,12 +364,118 @@ def sync_quota_exhausted_notification(
     return True
 
 
+def sync_failed_jobs_on_conn(
+    conn: sqlite3.Connection,
+    *,
+    now_iso: Optional[str] = None,
+    reactivate: bool = False,
+) -> bool:
+    """
+    Synchronizes the singleton 'failed_jobs' notification on an active DB connection.
+    - Auto-clears once zero FAILED jobs remain.
+    - Respects manual dismissal until a job is later assigned FAILED (reactivate=True).
+    Returns True if the notification is active after syncing.
+    """
+    ts = now_iso or db.utc_now_iso()
+    prev_factory = conn.row_factory
+    conn.row_factory = sqlite3.Row
+    try:
+        _ensure_table(conn)
+        jobs_tbl = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'jobs'"
+        ).fetchone()
+        if jobs_tbl is None:
+            failed_count = 0
+        else:
+            count_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM jobs WHERE UPPER(status) = 'FAILED'"
+            ).fetchone()
+            failed_count = int(count_row["cnt"]) if count_row is not None else 0
+
+        existing = conn.execute(
+            "SELECT * FROM notifications WHERE key = ?",
+            (FAILED_JOBS_KEY,),
+        ).fetchone()
+
+        if failed_count <= 0:
+            if existing is not None and (
+                int(existing["active"]) != 0 or existing["dismissed_at"] is not None
+            ):
+                conn.execute(
+                    """
+                    UPDATE notifications
+                       SET active = 0,
+                           dismissed_at = NULL,
+                           updated_at = ?
+                     WHERE key = ?
+                    """,
+                    (ts, FAILED_JOBS_KEY),
+                )
+            return False
+
+        if (
+            not reactivate
+            and existing is not None
+            and int(existing["active"]) == 0
+            and existing["dismissed_at"] is not None
+        ):
+            return False
+
+        title = "1 Failed Job" if failed_count == 1 else f"{failed_count} Failed Jobs"
+        noun = "job has" if failed_count == 1 else "jobs have"
+        message = f"{failed_count} {noun} Failed status. Click to view in Jobs."
+
+        if (
+            not reactivate
+            and existing is not None
+            and int(existing["active"]) == 1
+            and existing["dismissed_at"] is None
+            and str(existing["title"]) == title
+            and str(existing["message"]) == message
+            and str(existing["target_tab"]) == "jobs"
+            and int(existing["dismissible"]) == 1
+        ):
+            return True
+
+        _upsert_notification(
+            conn,
+            key=FAILED_JOBS_KEY,
+            urgency="red",
+            title=title,
+            message=message,
+            target_tab="jobs",
+            target_subtab=None,
+            dismissible=1,
+            active=1,
+            dismissed_at=None,
+            now_iso=ts,
+        )
+        return True
+    finally:
+        conn.row_factory = prev_factory
+
+
+def sync_failed_jobs_notification(
+    db_path: Path | str = db.DEFAULT_DB_PATH,
+    *,
+    reactivate: bool = False,
+) -> bool:
+    """Synchronizes the singleton 'failed_jobs' notification against current FAILED jobs."""
+    now_iso = db.utc_now_iso()
+
+    def _op(conn: sqlite3.Connection) -> bool:
+        return sync_failed_jobs_on_conn(conn, now_iso=now_iso, reactivate=reactivate)
+
+    return db._run_write_transaction(db_path, _op)
+
+
 def get_active_notifications(
     db_path: Path | str = db.DEFAULT_DB_PATH,
     prompts_dir: Optional[Path | str] = None,
 ) -> list[dict[str, Any]]:
     """Syncs dynamic notifications and returns active rows ordered by urgency then updated_at DESC."""
     sync_custom_ai_instructions_notification(db_path, prompts_dir=prompts_dir)
+    sync_failed_jobs_notification(db_path, reactivate=False)
     conn = db.get_connection(db_path)
     try:
         _ensure_table(conn)

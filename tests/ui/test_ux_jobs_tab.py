@@ -389,3 +389,137 @@ def test_ux_jobs_tab_browser_flow(tmp_path: Path) -> None:
             assert page.locator("#jobs-intake-input").input_value() == ""
         finally:
             browser.close()
+
+
+def test_ux_jobs_default_all_statuses_and_failed_jobs_notification_flow(tmp_path: Path) -> None:
+    sync_api = pytest.importorskip("patchright.sync_api")
+
+    client, db_path = _make_client(tmp_path)
+    j1, _ = db.upsert_job(
+        company="Alpha",
+        role="Backend Engineer",
+        canonical_url="https://boards.greenhouse.io/alpha/jobs/1",
+        ats_type="greenhouse",
+        location="Remote",
+        raw_text="Python systems.",
+        status="PREFILTER_PASSED",
+        db_path=db_path,
+    )
+    j2, _ = db.upsert_job(
+        company="Beta",
+        role="Platform Engineer",
+        canonical_url="https://jobs.lever.co/beta/2",
+        ats_type="lever",
+        location="Remote",
+        raw_text="Go infrastructure.",
+        status="TAILORED",
+        db_path=db_path,
+    )
+
+    with sync_api.sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            errors: list[str] = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+
+            def handle_route(route: Any) -> None:
+                req = route.request
+                parsed = urlparse(req.url)
+                if parsed.path == "/api/home" and req.method == "GET":
+                    route.fulfill(
+                        status=200,
+                        headers={"content-type": "application/json"},
+                        body=json.dumps({"content": "# Home"}),
+                    )
+                    return
+                if parsed.path in ("/api/ops/quota", "/api/ops/quota/refresh"):
+                    route.fulfill(
+                        status=200,
+                        headers={"content-type": "application/json"},
+                        body=json.dumps({"ok": True, "groups": []}),
+                    )
+                    return
+                if parsed.path == "/api/ops/tasks/current":
+                    route.fulfill(
+                        status=200,
+                        headers={"content-type": "application/json"},
+                        body=json.dumps({"running": False}),
+                    )
+                    return
+                path_qs = f"{parsed.query}"
+                target = f"{parsed.path}?{path_qs}" if path_qs else parsed.path
+                resp = client.request(
+                    req.method,
+                    target,
+                    content=req.post_data_buffer or b"",
+                    headers={"content-type": req.headers.get("content-type", "application/json")},
+                )
+                route.fulfill(status=resp.status_code, headers=dict(resp.headers), body=resp.content)
+
+            page.route("http://127.0.0.1:8765/**", handle_route)
+            page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
+
+            # Requirement 1: Defaults to All Statuses ("") initially and before user selects a filter
+            assert page.evaluate("() => document.getElementById('filter-status')?.value") == ""
+            page.click('.tab-btn[data-tab="jobs"]')
+            page.wait_for_selector("#tab-jobs.active")
+            page.wait_for_selector("#jobs-tbody tr")
+            assert page.evaluate("() => document.getElementById('filter-status')?.value") == ""
+            assert page.locator("#jobs-tbody .job-row-checkbox").count() == 2
+
+            # Manually mark job 1 as FAILED in Jobs tab -> singleton notification appears
+            page.locator(f'#jobs-tbody tr:has(.job-row-checkbox[data-job-id="{j1}"])').click()
+            page.wait_for_selector("#detail-content:not(.hidden)")
+            page.select_option("#lifecycle-status", "FAILED")
+            page.wait_for_function(
+                "() => document.getElementById('tile-notifications')?.classList.contains('notify-red')"
+            )
+            assert page.locator("#tile-notifications-title").inner_text().strip() == "1 Failed Job"
+            assert page.locator("#tile-notifications-badge").is_hidden()
+            assert page.locator("#tile-notifications-dismiss").is_visible()
+
+            # Switch away to Home tab, then click the failed_jobs notification item -> navigates to Jobs filtered by FAILED
+            page.locator("#brand-home-btn").click()
+            page.wait_for_selector("#tab-home.active")
+            page.locator("#tile-notifications").click()
+            page.wait_for_selector("#notif-popover:not(.hidden)")
+            page.locator("#notif-popover .notif-popover-item-clickable").first.click()
+
+            page.wait_for_selector("#tab-jobs.active")
+            page.wait_for_function(
+                "() => document.getElementById('filter-status')?.value === 'FAILED' && document.querySelectorAll('#jobs-tbody .job-row-checkbox').length === 1"
+            )
+            assert page.locator(f'#jobs-tbody .job-row-checkbox[data-job-id="{j1}"]').count() == 1
+
+            # Dismiss notification -> topbar tile clears
+            page.locator("#tile-notifications-dismiss").click()
+            page.wait_for_function(
+                "() => document.getElementById('tile-notifications')?.classList.contains('notify-clear')"
+            )
+
+            # Clear status filter back to All Statuses, then manually mark job 2 FAILED -> notification reappears (singleton)
+            page.click("#clear-filters-btn")
+            page.wait_for_function(
+                "() => document.getElementById('filter-status')?.value === '' && document.querySelectorAll('#jobs-tbody .job-row-checkbox').length === 2"
+            )
+            page.locator(f'#jobs-tbody tr:has(.job-row-checkbox[data-job-id="{j2}"])').click()
+            page.select_option("#lifecycle-status", "FAILED")
+            page.wait_for_function(
+                "() => document.getElementById('tile-notifications')?.classList.contains('notify-red') && document.getElementById('tile-notifications-title')?.textContent.trim() === '2 Failed Jobs'"
+            )
+            assert page.locator("#tile-notifications-badge").is_hidden()
+
+            # Resolve both FAILED jobs -> notification auto-clears
+            page.select_option("#lifecycle-status", "SUBMITTED")
+            page.wait_for_function(
+                "() => document.getElementById('tile-notifications-title')?.textContent.trim() === '1 Failed Job'"
+            )
+            page.locator(f'#jobs-tbody tr:has(.job-row-checkbox[data-job-id="{j1}"])').click()
+            page.select_option("#lifecycle-status", "SUBMITTED")
+            page.wait_for_function(
+                "() => document.getElementById('tile-notifications')?.classList.contains('notify-clear')"
+            )
+            assert not errors
+        finally:
+            browser.close()

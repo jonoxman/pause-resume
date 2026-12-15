@@ -45,6 +45,7 @@
     filtersMeta: null,
     preferredCompanies: [],
     blockedCompanies: [],
+    statusFilterTouched: false,
   };
 
   function getShell() {
@@ -695,7 +696,32 @@
     }
     if (prevValue && Array.from(filterStatus.options).some((o) => o.value === prevValue)) {
       filterStatus.value = prevValue;
+    } else if (allOpt) {
+      allOpt.selected = true;
+      filterStatus.value = "";
     }
+  }
+
+  function setStatusFilter(status, opts) {
+    const selectEl = el("filter-status");
+    const target = status ? String(status).trim() : "";
+    jobsState.statusFilterTouched = Boolean(target);
+    if (selectEl) {
+      if (target) {
+        const hasOption = Array.from(selectEl.options).some((opt) => opt.value === target);
+        if (!hasOption) {
+          const opt = document.createElement("option");
+          opt.value = target;
+          opt.textContent = formatStatusLabel(target);
+          selectEl.appendChild(opt);
+        }
+      }
+      selectEl.value = target;
+    }
+    if (!opts || opts.reload !== false) {
+      return loadJobs({ resetPage: true });
+    }
+    return Promise.resolve();
   }
 
   function reshapeJobDetailSections() {
@@ -802,19 +828,27 @@
 
   function bindJobsEvents() {
     const shell = getShell();
+    const initialStatusEl = el("filter-status");
+    if (initialStatusEl && !jobsState.statusFilterTouched) {
+      initialStatusEl.value = "";
+    }
     applyStatusFilterLabels();
     reshapeJobDetailSections();
 
     document.querySelectorAll(".kpi-card[data-filter-status]").forEach((card) => {
       card.addEventListener("click", () => {
         shell.activateTab("jobs");
-        el("filter-status").value = card.dataset.filterStatus || "";
-        loadJobs({ resetPage: true }).catch((e) => showToast(e.message, "error"));
+        setStatusFilter(card.dataset.filterStatus || "", { reload: true }).catch((e) =>
+          showToast(e.message, "error"),
+        );
       });
     });
 
     ["filter-status", "filter-ats", "filter-min-fit", "filter-login", "filter-sort"].forEach((id) => {
       el(id).addEventListener("change", () => {
+        if (id === "filter-status") {
+          jobsState.statusFilterTouched = Boolean(el("filter-status").value.trim());
+        }
         loadJobs({ resetPage: true }).catch((e) => showToast(e.message, "error"));
       });
     });
@@ -841,6 +875,7 @@
     });
 
     el("clear-filters-btn").addEventListener("click", () => {
+      jobsState.statusFilterTouched = false;
       el("filter-status").value = "";
       el("filter-ats").value = "";
       el("filter-min-fit").value = "";
@@ -892,7 +927,11 @@
             const passed = res?.passed ?? 0;
             const rejected = res?.rejected ?? 0;
             showToast(`Keyword Filter complete: ${passed} passed, ${rejected} rejected.`, "success");
-            await Promise.all([shell.loadSummary(), loadJobs()]);
+            await Promise.all([
+              shell.loadSummary(),
+              loadJobs(),
+              window.PauseResumeNotifications?.loadNotifications?.(),
+            ]);
             emit("pr:refilter-done");
           } catch (err) {
             showToast(`Keyword Filter failed: ${err.message}`, "error");
@@ -947,8 +986,14 @@
               }
             }
             showToast(`Tailored PDF generated for job #${job.id}.`, "success");
-            await Promise.all([selectJob(job.id), loadJobs(), shell.loadSummary()]);
+            await Promise.all([
+              selectJob(job.id),
+              loadJobs(),
+              shell.loadSummary(),
+              window.PauseResumeNotifications?.loadNotifications?.(),
+            ]);
           } catch (err) {
+            window.PauseResumeNotifications?.loadNotifications?.();
             showToast(`Generate PDF failed: ${err.message}`, "error");
           }
         }, "Generating...");
@@ -966,7 +1011,7 @@
       const nextStatus = lcStatusEl.value;
       const stageVal = lcStageEl ? lcStageEl.value : "";
       const payload = { interview_stage: stageVal };
-      if (LIFECYCLE_STATUS_ORDER.includes(nextStatus)) {
+      if (changedStatus && LIFECYCLE_STATUS_ORDER.includes(nextStatus)) {
         payload.status = nextStatus;
       }
       try {
@@ -987,6 +1032,7 @@
           shell.loadSummary(),
           loadJobs(),
           window.PauseResumeAnalytics?.loadAnalytics ? window.PauseResumeAnalytics.loadAnalytics() : Promise.resolve(),
+          window.PauseResumeNotifications?.loadNotifications?.(),
         ]);
       } catch (err) {
         showToast(`Status update failed: ${err.message}`, "error");
@@ -1102,7 +1148,11 @@
           el("jobs-intake-status").textContent = msg;
           el("jobs-intake-input").value = "";
           showToast(msg, "success");
-          await Promise.all([shell.loadSummary(), loadJobs()]);
+          await Promise.all([
+            shell.loadSummary(),
+            loadJobs(),
+            window.PauseResumeNotifications?.loadNotifications?.(),
+          ]);
         } catch (err) {
           showToast(`Job intake failed: ${err.message}`, "error");
         }
@@ -1119,6 +1169,7 @@
     populateJobDetail,
     renderJobsTableCore,
     clearJobSelection,
+    setStatusFilter,
     loadFiltersMeta,
     bindJobsEvents,
     getJobs: () => jobsState.jobs,

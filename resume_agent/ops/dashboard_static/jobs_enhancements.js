@@ -317,7 +317,12 @@
           if (action === "delete" && detailAffected) {
             pr().clearSelectedJob?.();
           }
-          const refreshes = [pr().loadSummary?.(), pr().loadJobs?.(), pr().loadAnalytics?.()];
+          const refreshes = [
+            pr().loadSummary?.(),
+            pr().loadJobs?.(),
+            pr().loadAnalytics?.(),
+            window.PauseResumeNotifications?.loadNotifications?.(),
+          ];
           if (action !== "delete" && detailAffected) {
             refreshes.push(pr().selectJob?.(currentDetailId));
           }

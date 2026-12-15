@@ -15,6 +15,7 @@
     profile_outdated: "Run Keyword Filter to clear",
     custom_ai_instructions: "Click to view",
     quota_exhausted: "Wait for quota reset to clear",
+    failed_jobs: "Click to view failed jobs",
   };
 
   async function safeGet(url) {
@@ -164,6 +165,15 @@
     const rawTab = String(notif.target_tab || "").trim();
     if (!rawTab) return;
     const resolvedTab = rawTab === "settings" ? "ops" : rawTab;
+    if (resolvedTab === "jobs") {
+      const filterStatus = String(
+        notif.target_filter_status || (notificationKey(notif) === "failed_jobs" ? "FAILED" : ""),
+      ).trim();
+      if (filterStatus) {
+        handleKpiStatusClick(filterStatus);
+        return;
+      }
+    }
     pr().activateTab?.(resolvedTab);
     if (notif.target_subtab) {
       switchSubtab(resolvedTab, String(notif.target_subtab).trim());
@@ -388,13 +398,19 @@
   function handleKpiStatusClick(status) {
     if (!status) return;
     pr().activateTab?.("jobs");
+    if (window.PauseResumeJobs && typeof window.PauseResumeJobs.setStatusFilter === "function") {
+      window.PauseResumeJobs.setStatusFilter(status, { reload: true })?.catch?.((e) =>
+        showToast(e.message, "error"),
+      );
+      return;
+    }
     const selectEl = byId("filter-status");
     if (selectEl) {
       const hasOption = Array.from(selectEl.options).some((opt) => opt.value === status);
       if (!hasOption) {
         const opt = document.createElement("option");
         opt.value = status;
-        opt.textContent = status;
+        opt.textContent = C.formatStatusLabel ? C.formatStatusLabel(status) : status;
         selectEl.appendChild(opt);
       }
       selectEl.value = status;

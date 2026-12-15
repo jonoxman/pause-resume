@@ -40,6 +40,21 @@ from .schema import (
 def _export_summary_csv(*args: Any, **kwargs: Any) -> Path:
     return _pkg_attr("export_summary_csv", export_summary_csv)(*args, **kwargs)
 
+
+def _sync_failed_jobs_notification(
+    conn: sqlite3.Connection,
+    *,
+    now_iso: str,
+    reactivate: bool,
+) -> None:
+    try:
+        from resume_agent.ops import notifications
+    except ImportError:
+        return
+    sync_fn = getattr(notifications, "sync_failed_jobs_on_conn", None)
+    if callable(sync_fn):
+        sync_fn(conn, now_iso=now_iso, reactivate=reactivate)
+
 CSV_HEADERS = [
     "Company",
     "Role",
@@ -489,6 +504,8 @@ def upsert_job(
             """,
             (new_id, None, status, f"Initial insert via {source}", now),
         )
+        if status == "FAILED":
+            _sync_failed_jobs_notification(conn, now_iso=now, reactivate=True)
         return new_id, True
 
     return _run_write_transaction(db_path, _tx)
@@ -618,6 +635,10 @@ def update_job_status(
             """,
             (job_db_id, old_status, new_status, note if note is not None else fit_reason, now),
         )
+        if new_status == "FAILED":
+            _sync_failed_jobs_notification(conn, now_iso=now, reactivate=True)
+        elif old_status == "FAILED":
+            _sync_failed_jobs_notification(conn, now_iso=now, reactivate=False)
 
     _run_write_transaction(db_path, _tx)
 
@@ -686,6 +707,10 @@ def update_tailoring_result(
                 now,
             ),
         )
+        if status == "FAILED":
+            _sync_failed_jobs_notification(conn, now_iso=now, reactivate=True)
+        elif old_status == "FAILED":
+            _sync_failed_jobs_notification(conn, now_iso=now, reactivate=False)
 
     _run_write_transaction(db_path, _tx)
 
@@ -881,6 +906,10 @@ def record_apply_outcome(
             """,
             (int(job_db_id), old_status, new_status, event_note, now),
         )
+        if new_status == "FAILED":
+            _sync_failed_jobs_notification(conn, now_iso=now, reactivate=True)
+        elif old_status == "FAILED":
+            _sync_failed_jobs_notification(conn, now_iso=now, reactivate=False)
 
     _run_write_transaction(db_path, _tx)
 
@@ -1296,6 +1325,10 @@ def bulk_update_job_status(
                 """,
                 (int(row["id"]), row["status"], new_status, note, now),
             )
+        if new_status == "FAILED":
+            _sync_failed_jobs_notification(conn, now_iso=now, reactivate=True)
+        elif any(str(row["status"]).upper() == "FAILED" for row in rows):
+            _sync_failed_jobs_notification(conn, now_iso=now, reactivate=False)
         return len(rows)
 
     return _run_write_transaction(db_path, _tx)
@@ -1311,13 +1344,24 @@ def bulk_delete_jobs(
     if not clean_ids:
         return 0
     placeholders = ", ".join("?" for _ in clean_ids)
+    now = _utc_now_iso()
 
     def _tx(conn: sqlite3.Connection) -> int:
+        had_failed = (
+            conn.execute(
+                f"SELECT 1 FROM jobs WHERE id IN ({placeholders}) AND UPPER(status) = 'FAILED' LIMIT 1",
+                tuple(clean_ids),
+            ).fetchone()
+            is not None
+        )
         cur = conn.execute(
             f"DELETE FROM jobs WHERE id IN ({placeholders})",
             tuple(clean_ids),
         )
-        return int(cur.rowcount)
+        deleted = int(cur.rowcount)
+        if deleted > 0 and had_failed:
+            _sync_failed_jobs_notification(conn, now_iso=now, reactivate=False)
+        return deleted
 
     return _run_write_transaction(db_path, _tx)
 
@@ -1453,6 +1497,10 @@ def update_job_lifecycle(
                 """,
                 (int(job_db_id), old_status, next_status, note, now),
             )
+            if status is not None and status == "FAILED":
+                _sync_failed_jobs_notification(conn, now_iso=now, reactivate=True)
+            elif old_status == "FAILED" and next_status != "FAILED":
+                _sync_failed_jobs_notification(conn, now_iso=now, reactivate=False)
     finally:
         conn.close()
 
@@ -1565,6 +1613,9 @@ def reset_unsubmitted_jobs_for_reprocessing(
                 """,
                 (jid, old_status, note, now),
             )
+
+        if any(str(r["status"]).upper() == "FAILED" for r in reset_rows):
+            _sync_failed_jobs_notification(conn, now_iso=now, reactivate=False)
 
         keep_files: list[str] = []
         for row in keep_rows:
