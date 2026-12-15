@@ -20,6 +20,8 @@ def test_focused_router_modules_importable_and_context_attached(
         "resume_agent.ops.routes_jobs",
         "resume_agent.ops.routes_resume_bank",
         "resume_agent.ops.routes_config",
+        "resume_agent.ops.routes_ai_populate",
+        "resume_agent.ops.ai_autopopulate",
         "resume_agent.ops.routes_answer_pool",
         "resume_agent.ops.routes_boards",
         "resume_agent.ops.routes_ops_tasks",

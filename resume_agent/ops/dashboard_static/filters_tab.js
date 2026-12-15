@@ -18,6 +18,9 @@
       for (const [k, v] of Object.entries(attrs)) {
         if (k === "className") node.className = v;
         else if (k === "textContent") node.textContent = v;
+        else if (k === "value") node.value = v === undefined || v === null ? "" : String(v);
+        else if (k === "checked") node.checked = Boolean(v);
+        else if (k === "selected") node.selected = Boolean(v);
         else if (k.startsWith("on") && typeof v === "function") {
           node.addEventListener(k.slice(2).toLowerCase(), v);
         } else if (v !== undefined && v !== null && v !== false) {
@@ -36,11 +39,19 @@
     loaded: false,
     loading: false,
     saving: false,
+    aiPopulating: false,
     activeProfile: "",
     selectedProfile: "",
     profiles: {},
     defaultResumeSkills: [],
   };
+
+  function createAiSparkleIcon() {
+    const wrap = document.createElement("span");
+    wrap.innerHTML =
+      '<svg class="qa-ai-icon ai-sparkle-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>';
+    return wrap.firstElementChild;
+  }
 
   function getContainer() {
     return document.getElementById("tab-filters");
@@ -248,7 +259,7 @@
       });
       applyLoadedData(data);
       showToast(
-        "Filters saved to filters.yaml. Click Refilter in the Jobs tab whenever you want to re-check existing jobs.",
+        "Filters saved. Click Keyword Filter in the header whenever you want to re-check existing jobs.",
         "success"
       );
       if (typeof PR.loadFiltersMeta === "function") {
@@ -259,6 +270,44 @@
       showToast(msg, "error");
     } finally {
       state.saving = false;
+      render();
+    }
+  }
+
+  async function handleAiPopulate() {
+    const preset = getCurrentPreset();
+    if (!preset || state.aiPopulating || state.saving) return;
+    state.aiPopulating = true;
+    render();
+
+    try {
+      const apiFetch = getApiFetch();
+      const resp = await apiFetch("/api/filters/ai-populate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target_role_summary: preset.target_role_summary || "",
+          preset_name: state.selectedProfile || "",
+          current_filters: preset,
+        }),
+      });
+      const suggested = resp && resp.filters ? resp.filters : resp;
+      if (suggested && typeof suggested === "object") {
+        const preservedSummary = String(preset.target_role_summary || "");
+        state.profiles[state.selectedProfile] = ensurePresetShape({
+          ...preset,
+          ...suggested,
+          target_role_summary: preservedSummary.trim()
+            ? preservedSummary
+            : (suggested.target_role_summary || ""),
+        });
+      }
+      showToast("AI populated filter fields. Review all fields before saving.", "success");
+    } catch (err) {
+      const msg = err && err.message ? err.message : "Failed to auto-populate filters with AI.";
+      showToast(msg, "error");
+    } finally {
+      state.aiPopulating = false;
       render();
     }
   }
@@ -356,16 +405,11 @@
         el(
           "div",
           { style: "display:flex;align-items:center;gap:10px;" },
-          el("span", {
-            className: "muted",
-            style: "font-size:12px;",
-            textContent: "Saving updates filters.yaml; click Refilter in Jobs to re-check existing jobs.",
-          }),
           el("button", {
             type: "button",
             className: "btn btn-primary",
             textContent: state.saving ? "Saving..." : (isActive ? "Save" : "Save & Use These Filters"),
-            disabled: state.saving || !preset,
+            disabled: state.saving || state.aiPopulating || !preset,
             onClick: () => handleSave(!isActive),
           })
         )
@@ -390,6 +434,22 @@
       return;
     }
 
+    const aiPopulateBtn = el(
+      "button",
+      {
+        type: "button",
+        id: "filters-ai-populate-btn",
+        className: "btn btn-secondary ai-populate-btn",
+        disabled: state.aiPopulating || state.saving,
+        onClick: handleAiPopulate,
+      },
+      createAiSparkleIcon(),
+      "Auto-Populate Filters with AI"
+    );
+    if (state.aiPopulating && typeof PR.setButtonLoading === "function") {
+      PR.setButtonLoading(aiPopulateBtn, true, "Populating...");
+    }
+
     const body = el(
       "div",
       { className: "rb-panel-body" },
@@ -410,7 +470,17 @@
             onInput: (e) => {
               preset.target_role_summary = e.target.value;
             },
-          })
+          }),
+          el(
+            "div",
+            { className: "ai-populate-row", id: "filters-ai-populate-row" },
+            aiPopulateBtn,
+            el("span", {
+              id: "filters-ai-populate-disclaimer",
+              className: "muted ai-populate-disclaimer",
+              textContent: "Please review AI-populated fields before saving; AI can make mistakes.",
+            })
+          )
         ),
         renderChipEditor("Title Include", "title_include", preset, "e.g., Software Engineer"),
         renderChipEditor("Title Exclude", "title_exclude", preset, "e.g., Intern, Staff")
@@ -454,7 +524,7 @@
       el(
         "div",
         { className: "rb-subsection" },
-        el("h3", { textContent: "Thresholds & LLM Notes" }),
+        el("h3", { textContent: "Thresholds & AI Notes" }),
         el(
           "div",
           { className: "rb-limits-grid" },
@@ -501,7 +571,7 @@
           el(
             "div",
             { className: "filter-group" },
-            el("label", { textContent: "Min LLM Fit Score (1 - 10)" }),
+            el("label", { textContent: "Min AI Fit Score (1 - 10)" }),
             el("input", {
               type: "number",
               className: "input",
@@ -532,12 +602,12 @@
         el(
           "div",
           { className: "filter-group", style: "margin-top:12px;" },
-          el("label", { textContent: "Custom LLM Notes" }),
+          el("label", { textContent: "Custom AI Notes" }),
           el("textarea", {
             className: "input",
             rows: 3,
             value: preset.custom_llm_notes,
-            placeholder: "Additional guidance for LLM fit evaluation...",
+            placeholder: "Additional guidance for AI fit evaluation...",
             onInput: (e) => {
               preset.custom_llm_notes = e.target.value;
             },
@@ -563,14 +633,7 @@
               style: "font-size:13px;",
               textContent: `"${state.selectedProfile}" is not currently active (active: "${state.activeProfile}"). Save and activate it to apply these filters.`,
             })
-          ),
-          el("button", {
-            type: "button",
-            className: "btn btn-primary",
-            textContent: state.saving ? "Saving..." : "Save & Use These Filters",
-            disabled: state.saving,
-            onClick: () => handleSave(true),
-          })
+          )
         )
       : null;
 

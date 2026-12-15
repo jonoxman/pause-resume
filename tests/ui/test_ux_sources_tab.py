@@ -136,7 +136,7 @@ def _sources_seed_payload() -> dict[str, Any]:
     }
 
 
-def _make_client(tmp_path: Path) -> tuple[TestClient, Path]:
+def _make_client(tmp_path: Path, *, llm_client: Any = None) -> tuple[TestClient, Path]:
     db_path = tmp_path / "jobs.db"
     db.init_db(db_path)
     sources_cfg = tmp_path / "sources.yaml"
@@ -148,6 +148,7 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, Path]:
         db_path=db_path,
         sources_path=sources_cfg,
         project_root=tmp_path,
+        llm_client=llm_client,
     )
     return TestClient(app), sources_cfg
 
@@ -429,6 +430,166 @@ def test_ux_sources_tab_playwright_e2e(tmp_path: Path) -> None:
             assert st_cfg["prune_stale_days"] == 45
             assert st_cfg["resolve_aggregator_redirects"] is False
 
+            # --- Item 26: Subtab bar layout (Boards & Runs first, then separate AI container) ---
+            layout_info = page.evaluate(
+                """() => {
+                    const bar = document.getElementById('sources-subtabs-bar');
+                    const primaryBtns = Array.from(bar.querySelectorAll('.sources-subtabs-primary [data-sources-subtab]')).map(b => b.getAttribute('data-sources-subtab'));
+                    const aiGroup = document.getElementById('sources-ai-subtabs-group');
+                    const aiBtns = Array.from(aiGroup.querySelectorAll('[data-sources-subtab]')).map(b => b.getAttribute('data-sources-subtab'));
+                    const allBtns = Array.from(bar.querySelectorAll('[data-sources-subtab]')).map(b => b.getAttribute('data-sources-subtab'));
+                    return {
+                        primaryBtns,
+                        aiBtns,
+                        allBtns,
+                        hasAiBtn: Boolean(aiGroup.querySelector('#sources-ai-populate-btn')),
+                        hasSparkle: Boolean(aiGroup.querySelector('#sources-ai-populate-btn .ai-sparkle-icon')),
+                        disclaimerText: (aiGroup.querySelector('#sources-ai-populate-disclaimer')?.textContent || ''),
+                    };
+                }"""
+            )
+            assert layout_info["primaryBtns"] == ["boards", "runs"]
+            assert layout_info["aiBtns"] == ["feeds", "jobspy", "discovery"]
+            assert layout_info["allBtns"] == ["boards", "runs", "feeds", "jobspy", "discovery"]
+            assert layout_info["hasAiBtn"] is True
+            assert layout_info["hasSparkle"] is True
+            assert "review" in layout_info["disclaimerText"].lower()
+
+            assert page_errors == []
+        finally:
+            browser.close()
+
+
+def test_ux_sources_ai_populate_e2e_preserves_api_key_sections(tmp_path: Path) -> None:
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        from patchright.sync_api import sync_playwright
+
+    import shutil
+    from resume_agent import PROJECT_ROOT
+
+    class _FakeSourcesLLM:
+        def complete(self, prompt: str) -> str:
+            del prompt
+            return json.dumps(
+                {
+                    "public_feeds": {
+                        "enabled": True,
+                        "himalayas": {
+                            "enabled": True,
+                            "queries": ["distributed systems", "rust"],
+                            "country": "CA",
+                            "worldwide_only": True,
+                            "seniority": ["Senior"],
+                            "limit": 30,
+                            "max_pages": 2,
+                        },
+                        "remotive": {
+                            "enabled": True,
+                            "searches": ["systems"],
+                            "category": "software-dev",
+                            "limit": 80,
+                        },
+                        "jobicy": {
+                            "enabled": True,
+                            "tags": ["golang"],
+                            "geo": "canada",
+                            "industry": "engineering",
+                            "count": 25,
+                        },
+                    },
+                    "api_aggregators": {
+                        "enabled": False,
+                        "adzuna": {"enabled": False, "app_id_env": "OVERRIDDEN", "queries": []},
+                        "jsearch": {"enabled": False, "api_key_env": "OVERRIDDEN", "queries": []},
+                    },
+                    "jobspy_searches": {
+                        "enabled": True,
+                        "queries": [
+                            {
+                                "name": "ai_systems_ca",
+                                "enabled": True,
+                                "sites": ["indeed", "linkedin"],
+                                "search_term": "Systems Engineer",
+                                "location": "Toronto, ON",
+                                "country_indeed": "Canada",
+                                "is_remote": False,
+                                "hours_old": 48,
+                                "results_wanted": 40,
+                            }
+                        ],
+                    },
+                    "board_harvesting": {
+                        "enabled": True,
+                        "search_queries": ['site:jobs.ashbyhq.com "Systems Engineer"'],
+                    },
+                    "settings": {"max_job_age_days": 14},
+                }
+            )
+
+    db_path = tmp_path / "jobs.db"
+    db.init_db(db_path)
+    bank_dir = tmp_path / "resume_bank"
+    shutil.copytree(PROJECT_ROOT / "templates" / "resume_bank", bank_dir)
+    filters_path = tmp_path / "filters.yaml"
+    shutil.copy2(PROJECT_ROOT / "templates" / "config" / "filters.example.yaml", filters_path)
+
+    sources_cfg = tmp_path / "sources.yaml"
+    sources_cfg.write_text(
+        yaml.safe_dump(_sources_seed_payload(), sort_keys=False),
+        encoding="utf-8",
+    )
+    before_yaml = sources_cfg.read_text(encoding="utf-8")
+
+    app = dashboard.create_app(
+        db_path=db_path,
+        filters_path=filters_path,
+        sources_path=sources_cfg,
+        resume_bank_dir=bank_dir,
+        project_root=tmp_path,
+        llm_client=_FakeSourcesLLM(),
+    )
+    client = TestClient(app)
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            page = browser.new_page()
+            page_errors: list[str] = []
+            page.on("pageerror", lambda e: page_errors.append(str(e)))
+            _install_routes(page, client)
+
+            page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
+            page.click('.tab-btn[data-tab="boards"]')
+            page.wait_for_selector("#sources-ai-populate-btn")
+
+            with page.expect_response(lambda r: r.url.endswith("/api/sources/ai-populate")) as resp_info:
+                page.click("#sources-ai-populate-btn")
+            assert resp_info.value.status == 200
+
+            # Auto-switches to Feeds & APIs and populates free feeds
+            page.wait_for_selector('[data-sources-panel="feeds"].active')
+            assert page.locator("#pf-himalayas-queries").input_value() == "distributed systems, rust"
+            assert page.locator("#pf-remotive-searches").input_value() == "systems"
+            assert page.locator("#pf-jobicy-tags").input_value() == "golang"
+
+            # API-key-gated Advanced Sources (Adzuna/JSearch) remain completely untouched!
+            assert page.locator("#adzuna-app-id-env").input_value() == "CUSTOM_ADZUNA_ID"
+            assert page.locator("#adzuna-app-key-env").input_value() == "CUSTOM_ADZUNA_KEY"
+            assert page.locator("#jsearch-api-key-env").input_value() == "CUSTOM_JSEARCH_KEY"
+            assert page.locator("#adzuna-queries-list .az-q-what").first.input_value() == "python engineer"
+            assert page.locator("#jsearch-queries-list .jsch-q-query").first.input_value() == "backend engineer remote"
+
+            # JobSpy & Discovery also populated in memory
+            page.click('.rb-subtab-btn[data-sources-subtab="jobspy"]')
+            assert page.locator('[data-sources-panel="jobspy"] .js-q-term').first.input_value() == "Systems Engineer"
+            page.click('.rb-subtab-btn[data-sources-subtab="discovery"]')
+            assert 'site:jobs.ashbyhq.com "Systems Engineer"' in page.locator("#bh-queries").input_value()
+            assert page.locator("#st-max-age").input_value() == "14"
+
+            # Disk unchanged until user clicks Save
+            assert sources_cfg.read_text(encoding="utf-8") == before_yaml
             assert page_errors == []
         finally:
             browser.close()

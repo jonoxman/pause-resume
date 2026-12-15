@@ -18,18 +18,25 @@
 
   const ENV_VAR_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-  const SUBTABS = [
+  const PRIMARY_SUBTABS = [
     { id: "boards", label: "Boards" },
+    { id: "runs", label: "Runs" },
+  ];
+
+  const AI_SUBTABS = [
     { id: "feeds", label: "Feeds & APIs" },
     { id: "jobspy", label: "JobSpy" },
     { id: "discovery", label: "Discovery" },
-    { id: "runs", label: "Runs" },
   ];
+
+  const AI_SPARKLE_SVG =
+    '<svg class="qa-ai-icon ai-sparkle-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>';
 
   let activeSubtab = "boards";
   let cachedSources = null;
   let boardsList = [];
   let cachedEnvStatus = {};
+  let aiPopulating = false;
   let initialized = false;
 
   const C = window.PauseResumeCommon;
@@ -83,18 +90,157 @@
     return { tab, bar, extra };
   }
 
-  function renderSubtabBar(bar) {
-    bar.innerHTML = `<div class="rb-subtabs">${SUBTABS.map(
-      (st) =>
-        `<button type="button" class="rb-subtab-btn${
-          st.id === activeSubtab ? " active" : ""
-        }" data-sources-subtab="${st.id}">${escapeHtml(st.label)}</button>`
-    ).join("")}</div>`;
+  function renderSubtabButtons(list) {
+    return list
+      .map(
+        (st) =>
+          `<button type="button" class="rb-subtab-btn${
+            st.id === activeSubtab ? " active" : ""
+          }" data-sources-subtab="${st.id}">${escapeHtml(st.label)}</button>`
+      )
+      .join("");
+  }
 
-    const subtabsEl = bar.querySelector(".rb-subtabs");
-    if (subtabsEl) {
-      window.PauseResume?.bindResponsiveRow?.(subtabsEl, { mode: "priority-nav" });
+  function applyAiSourcesSuggestions(data) {
+    if (!data || typeof data !== "object") return;
+    const src = cachedSources || {};
+    const next = Object.assign({}, src);
+
+    if (data.public_feeds && typeof data.public_feeds === "object") {
+      const curPf = src.public_feeds || {};
+      const aiPf = data.public_feeds;
+      const curHim = curPf.himalayas || {};
+      const aiHim = aiPf.himalayas || {};
+      const curRem = curPf.remotive || {};
+      const aiRem = aiPf.remotive || {};
+      const curJob = curPf.jobicy || {};
+      const aiJob = aiPf.jobicy || {};
+
+      // Populate free public feeds only; never overwrite api_key_env or api_aggregators.
+      const nextHim = Object.assign({}, curHim, {
+        enabled: aiHim.enabled !== undefined ? Boolean(aiHim.enabled) : Boolean(curHim.enabled),
+        queries: Array.isArray(aiHim.queries) ? [...aiHim.queries] : (curHim.queries || []),
+        country: aiHim.country !== undefined ? String(aiHim.country || "") : (curHim.country || ""),
+        worldwide_only:
+          aiHim.worldwide_only !== undefined
+            ? Boolean(aiHim.worldwide_only)
+            : Boolean(curHim.worldwide_only),
+        seniority: Array.isArray(aiHim.seniority) ? [...aiHim.seniority] : (curHim.seniority || []),
+        limit: aiHim.limit !== undefined && aiHim.limit !== null ? Number(aiHim.limit) : (curHim.limit ?? 50),
+        max_pages:
+          aiHim.max_pages !== undefined && aiHim.max_pages !== null
+            ? Number(aiHim.max_pages)
+            : (curHim.max_pages ?? 2),
+      });
+      if (curHim.api_key_env !== undefined) {
+        nextHim.api_key_env = curHim.api_key_env;
+      }
+
+      next.public_feeds = Object.assign({}, curPf, {
+        enabled: aiPf.enabled !== undefined ? Boolean(aiPf.enabled) : Boolean(curPf.enabled),
+        himalayas: nextHim,
+        remotive: Object.assign({}, curRem, {
+          enabled: aiRem.enabled !== undefined ? Boolean(aiRem.enabled) : Boolean(curRem.enabled),
+          searches: Array.isArray(aiRem.searches) ? [...aiRem.searches] : (curRem.searches || []),
+          category: aiRem.category !== undefined ? String(aiRem.category || "") : (curRem.category || ""),
+          limit: aiRem.limit !== undefined ? aiRem.limit : curRem.limit,
+        }),
+        jobicy: Object.assign({}, curJob, {
+          enabled: aiJob.enabled !== undefined ? Boolean(aiJob.enabled) : Boolean(curJob.enabled),
+          tags: Array.isArray(aiJob.tags) ? [...aiJob.tags] : (curJob.tags || []),
+          geo: aiJob.geo !== undefined ? String(aiJob.geo || "") : (curJob.geo || ""),
+          industry: aiJob.industry !== undefined ? String(aiJob.industry || "") : (curJob.industry || ""),
+          count: aiJob.count !== undefined && aiJob.count !== null ? Number(aiJob.count) : (curJob.count ?? 50),
+        }),
+      });
     }
+
+    if (data.jobspy_searches && typeof data.jobspy_searches === "object") {
+      const curJs = src.jobspy_searches || {};
+      const aiJs = data.jobspy_searches;
+      next.jobspy_searches = Object.assign({}, curJs, {
+        enabled: aiJs.enabled !== undefined ? Boolean(aiJs.enabled) : Boolean(curJs.enabled),
+        queries: Array.isArray(aiJs.queries) ? aiJs.queries.map((q) => Object.assign({}, q)) : (curJs.queries || []),
+      });
+    }
+
+    if (data.board_harvesting && typeof data.board_harvesting === "object") {
+      const curBh = src.board_harvesting || {};
+      const aiBh = data.board_harvesting;
+      next.board_harvesting = Object.assign({}, curBh, {
+        enabled: aiBh.enabled !== undefined ? Boolean(aiBh.enabled) : Boolean(curBh.enabled),
+        search_queries: Array.isArray(aiBh.search_queries)
+          ? [...aiBh.search_queries]
+          : (curBh.search_queries || []),
+      });
+    }
+
+    if (data.settings && typeof data.settings === "object") {
+      const curSt = src.settings || {};
+      const aiSt = data.settings;
+      if (aiSt.max_job_age_days !== undefined) {
+        next.settings = Object.assign({}, curSt, {
+          max_job_age_days: aiSt.max_job_age_days,
+        });
+      }
+    }
+
+    cachedSources = next;
+  }
+
+  async function handleAiPopulateSources(bar, btn) {
+    if (aiPopulating) return;
+    aiPopulating = true;
+    await withBtnSpinner(btn, async () => {
+      try {
+        const res = await apiFetch("/api/sources/ai-populate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        applyAiSourcesSuggestions(res);
+        const extra = el("sources-extra-panels");
+        if (extra) {
+          renderFeedsPanel(extra);
+          renderJobSpyPanel(extra);
+          renderDiscoveryPanel(extra);
+        }
+        if (activeSubtab === "boards" || activeSubtab === "runs") {
+          activeSubtab = "feeds";
+          renderSubtabBar(bar);
+        }
+        updateSubtabVisibility();
+        showToast(
+          "AI populated Feeds & APIs, JobSpy, and Discovery fields. Please review and save each section.",
+          "success"
+        );
+      } catch (err) {
+        showToast(err.message || "Failed to auto-populate sources with AI.", "error");
+      } finally {
+        aiPopulating = false;
+      }
+    }, "Populating...");
+  }
+
+  function renderSubtabBar(bar) {
+    bar.innerHTML = `
+      <div class="sources-subtabs-layout">
+        <div class="rb-subtabs sources-subtabs-primary">${renderSubtabButtons(PRIMARY_SUBTABS)}</div>
+        <div class="sources-ai-group" id="sources-ai-subtabs-group">
+          <div class="rb-subtabs sources-subtabs-ai">${renderSubtabButtons(AI_SUBTABS)}</div>
+          <div class="sources-ai-populate-controls">
+            <button type="button" id="sources-ai-populate-btn" class="btn btn-secondary btn-sm ai-populate-btn"${
+              aiPopulating ? " disabled" : ""
+            }>${AI_SPARKLE_SVG}Auto-Populate with AI</button>
+            <span id="sources-ai-populate-disclaimer" class="muted ai-populate-disclaimer">Review AI suggestions before saving; AI can make mistakes.</span>
+          </div>
+        </div>
+      </div>
+    `;
+
+    bar.querySelectorAll(".rb-subtabs").forEach((subtabsEl) => {
+      window.PauseResume?.bindResponsiveRow?.(subtabsEl, { mode: "priority-nav" });
+    });
 
     bar.querySelectorAll("[data-sources-subtab]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -106,6 +252,11 @@
         }
       });
     });
+
+    const aiBtn = el("sources-ai-populate-btn");
+    if (aiBtn) {
+      aiBtn.addEventListener("click", () => handleAiPopulateSources(bar, aiBtn));
+    }
   }
 
   function updateSubtabVisibility() {

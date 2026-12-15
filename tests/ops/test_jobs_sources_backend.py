@@ -435,6 +435,9 @@ def test_routes_jobs_sources_and_prompts_end_to_end(tmp_path: Path) -> None:
     keys = {p["key"] for p in prompts_list}
     assert {"fit_scoring", "resume_tailoring", "answer_drafting", "cover_letter"}.issubset(keys)
     assert all(p["is_overridden"] is False for p in prompts_list)
+    by_key = {p["key"]: p for p in prompts_list}
+    assert "LLM" not in by_key["answer_drafting"]["content"]
+    assert "AI cliches" in by_key["answer_drafting"]["content"]
 
     custom_prompt = "Custom fit scorer instructions: prioritize distributed Python systems."
     r_p_put = client.put("/api/settings/prompts/fit_scoring", json={"content": custom_prompt})
