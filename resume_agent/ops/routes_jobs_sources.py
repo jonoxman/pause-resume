@@ -66,7 +66,7 @@ _PROMPT_DEFINITIONS: dict[str, dict[str, str]] = {
             "You are drafting a job application answer on behalf of the candidate.\n"
             "Be strictly factual using ONLY the candidate's resume and profile facts.\n"
             "NEVER fabricate skills, metrics, projects, experience, employers, or credentials.\n"
-            "Write plain, terse, direct prose with zero buzzwords or LLM cliches."
+            "Write plain, terse, direct prose with zero buzzwords or AI cliches."
         ),
     },
     "cover_letter": {

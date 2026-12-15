@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import copy
+import json
 from pathlib import Path
+import shutil
 
 import yaml
 from fastapi.testclient import TestClient
 
+from resume_agent import PROJECT_ROOT
+from resume_agent.core import config_loader, db
 from resume_agent.ops import dashboard
 
 ATS_12 = [
@@ -162,6 +167,14 @@ def test_sources_tab_js_served_and_no_cdns(tmp_path: Path) -> None:
     ]:
         assert field_cls in js
 
+    # Item 26: rearranged subtab container + AI populate button + sparkle icon + disclaimer
+    assert "sources-subtabs-primary" in js
+    assert "sources-ai-subtabs-group" in js
+    assert "sources-ai-populate-btn" in js
+    assert "ai-sparkle-icon" in js
+    assert "sources-ai-populate-disclaimer" in js
+    assert "/api/sources/ai-populate" in js
+
 
 def test_sources_structured_queries_save_roundtrip(tmp_path: Path) -> None:
     client, _ = _make_client(tmp_path)
@@ -271,3 +284,132 @@ def test_root_blocked_boards_block_unblock_roundtrip(tmp_path: Path) -> None:
 
     saved_after = yaml.safe_load(sources_cfg.read_text(encoding="utf-8"))
     assert saved_after["blocked_boards"] == []
+
+
+class _FakeSourcesLLM:
+    def __init__(self, response_text: str) -> None:
+        self.response_text = response_text
+        self.prompts: list[str] = []
+
+    def complete(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        return self.response_text
+
+
+def test_sources_ai_populate_excludes_api_key_sections_and_never_writes_disk(tmp_path: Path) -> None:
+    db_path = tmp_path / "jobs.db"
+    db.init_db(db_path)
+
+    bank_dir = tmp_path / "resume_bank"
+    shutil.copytree(PROJECT_ROOT / "templates" / "resume_bank", bank_dir)
+
+    filters_path = tmp_path / "filters.yaml"
+    shutil.copy2(PROJECT_ROOT / "templates" / "config" / "filters.example.yaml", filters_path)
+    filters_data = yaml.safe_load(filters_path.read_text(encoding="utf-8"))
+    filters_data["profiles"]["default"]["target_role_summary"] = "Distributed Systems & ML Engineer"
+    filters_data["profiles"]["default"]["title_include"] = ["ML Engineer", "Backend Engineer"]
+    filters_path.write_text(yaml.safe_dump(filters_data, sort_keys=False), encoding="utf-8")
+
+    sources_path = tmp_path / "sources.yaml"
+    shutil.copy2(PROJECT_ROOT / "templates" / "config" / "sources.example.yaml", sources_path)
+    raw_sources = yaml.safe_load(sources_path.read_text(encoding="utf-8"))
+    raw_sources["api_aggregators"]["adzuna"]["enabled"] = True
+    raw_sources["api_aggregators"]["adzuna"]["app_id_env"] = "MY_ADZUNA_ID"
+    raw_sources["api_aggregators"]["jsearch"]["api_key_env"] = "MY_JSEARCH_KEY"
+    sources_path.write_text(yaml.safe_dump(raw_sources, sort_keys=False), encoding="utf-8")
+    before_sources_text = sources_path.read_text(encoding="utf-8")
+
+    # Even if LLM attempts to inject api_aggregators or api_key_env, backend must strip them.
+    malicious_or_noisy_llm_json = {
+        "public_feeds": {
+            "enabled": True,
+            "himalayas": {
+                "enabled": True,
+                "queries": ["machine learning", "python"],
+                "country": "US",
+                "worldwide_only": False,
+                "seniority": ["Mid-level", "Senior"],
+                "limit": 40,
+                "max_pages": 3,
+                "api_key_env": "SHOULD_NOT_BE_RETURNED",
+            },
+            "remotive": {
+                "enabled": True,
+                "searches": ["pytorch", "backend"],
+                "category": "software-dev",
+                "limit": 75,
+            },
+            "jobicy": {
+                "enabled": True,
+                "tags": ["python", "ml"],
+                "geo": "usa",
+                "industry": "engineering",
+                "count": 45,
+            },
+        },
+        "api_aggregators": {
+            "enabled": True,
+            "adzuna": {"enabled": True, "app_id_env": "HACKED_ID", "queries": []},
+            "jsearch": {"enabled": True, "api_key_env": "HACKED_KEY", "queries": []},
+        },
+        "jobspy_searches": {
+            "enabled": True,
+            "queries": [
+                {
+                    "name": "ml_remote",
+                    "enabled": True,
+                    "sites": ["indeed", "linkedin"],
+                    "search_term": "Machine Learning Engineer",
+                    "location": "Remote",
+                    "country_indeed": "USA",
+                    "is_remote": True,
+                    "hours_old": 72,
+                    "results_wanted": 35,
+                }
+            ],
+        },
+        "board_harvesting": {
+            "enabled": True,
+            "search_queries": ['site:job-boards.greenhouse.io "Machine Learning Engineer"'],
+        },
+        "settings": {
+            "max_job_age_days": 45,
+        },
+    }
+    fake_llm = _FakeSourcesLLM(json.dumps(malicious_or_noisy_llm_json))
+
+    app = dashboard.create_app(
+        db_path=db_path,
+        filters_path=filters_path,
+        sources_path=sources_path,
+        resume_bank_dir=bank_dir,
+        llm_client=fake_llm,
+    )
+    client = TestClient(app)
+    res = client.post("/api/sources/ai-populate", json={})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+
+    # Must NEVER include api_aggregators or api_key_env
+    assert "api_aggregators" not in body
+    assert "adzuna" not in body
+    assert "jsearch" not in body
+    assert "api_key_env" not in body["public_feeds"]["himalayas"]
+
+    # Free public feeds, JobSpy, and Discovery fields populated
+    assert body["public_feeds"]["himalayas"]["queries"] == ["machine learning", "python"]
+    assert body["public_feeds"]["remotive"]["searches"] == ["pytorch", "backend"]
+    assert body["public_feeds"]["jobicy"]["tags"] == ["python", "ml"]
+    assert body["jobspy_searches"]["queries"][0]["search_term"] == "Machine Learning Engineer"
+    assert body["board_harvesting"]["search_queries"] == [
+        'site:job-boards.greenhouse.io "Machine Learning Engineer"'
+    ]
+    assert body["settings"]["max_job_age_days"] == 45
+
+    # Prompt included active filters & resume bank context
+    assert "Distributed Systems & ML Engineer" in fake_llm.prompts[0]
+    assert "PyTorch" in fake_llm.prompts[0]
+
+    # Disk must NOT be modified by AI populate
+    assert sources_path.read_text(encoding="utf-8") == before_sources_text

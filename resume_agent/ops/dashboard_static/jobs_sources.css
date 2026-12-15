@@ -198,3 +198,77 @@
 .sources-advanced-body > .card:last-child {
   margin-bottom: 12px;
 }
+
+.ai-populate-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.ai-populate-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-populate-disclaimer {
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.ai-sparkle-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ai-sparkle-icon {
+    color: #f0f6fc;
+  }
+}
+
+:root[data-theme="dark"] .ai-sparkle-icon {
+  color: #f0f6fc;
+}
+
+.sources-subtabs-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.sources-subtabs-primary {
+  flex: 0 0 auto;
+}
+
+.sources-ai-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-alt);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sources-subtabs-ai {
+  flex: 0 0 auto;
+}
+
+.sources-ai-populate-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+

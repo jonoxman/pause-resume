@@ -20,6 +20,7 @@ from resume_agent import PROJECT_ROOT
 from resume_agent.core import config_loader, db
 from resume_agent.ops import (
     quota_tracker as ops_quota_tracker,
+    routes_ai_populate,
     routes_answer_pool,
     routes_boards,
     routes_config,
@@ -389,6 +390,7 @@ def create_app(
     app.include_router(routes_jobs.create_jobs_router(ctx))
     app.include_router(routes_answer_pool.create_answer_pool_router(ctx))
     app.include_router(routes_config.create_config_router(ctx))
+    app.include_router(routes_ai_populate.create_ai_populate_router(ctx))
     app.include_router(routes_boards.create_boards_router(ctx))
     app.include_router(routes_resume_bank.create_resume_bank_router(ctx))
 

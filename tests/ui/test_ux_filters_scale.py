@@ -248,18 +248,22 @@ def test_filters_tab_ui_score_scale_and_one_click_save_and_activate(tmp_path: Pa
             assert page.locator('#tab-filters button:has-text("Save")').first.text_content() == "Save"
 
             # Select inactive profile "ml_eng" -> shows "Viewing Inactive Filter Set" banner
+            # Item 19: duplicate Save & Use These Filters button is NOT in the inactive banner,
+            # and no text tells the user where filters are saved.
             page.locator("#tab-filters select.input").select_option("ml_eng")
             banner = page.locator("#tab-filters .rb-inactive-banner")
             banner.wait_for(state="visible")
             assert "Viewing Inactive Filter Set" in (banner.text_content() or "")
+            assert banner.locator('button:has-text("Save & Use These Filters")').count() == 0
+            assert "filters.yaml" not in (page.locator("#tab-filters").text_content() or "")
             assert score_input.input_value() == "6"
 
-            # Edit score to 7 and click "Save & Use These Filters" -> saves AND activates in one click
+            # Edit score to 7 and click top toolbar "Save & Use These Filters" -> saves AND activates in one click
             score_input.fill("7")
             with page.expect_response(
                 lambda r: r.url.endswith("/api/filters") and r.request.method == "PUT"
             ) as put_info:
-                banner.locator('button:has-text("Save & Use These Filters")').click()
+                page.locator('#tab-filters .rb-toolbar button:has-text("Save & Use These Filters")').click()
 
             put_resp = put_info.value
             assert put_resp.status == 200
