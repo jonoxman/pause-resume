@@ -369,9 +369,10 @@ def test_restore_defaults_api_cancel_and_fallback_preserve_personal_info(tmp_pat
         page.locator('#rb-pinned-sections-list input[data-pinned-section="skills"]').uncheck()
 
         # 1. Dismissing confirm dialog cancels restore
-        page.once("dialog", lambda d: d.dismiss())
         page.click("#rb-restore-defaults-btn")
-        page.wait_for_timeout(150)
+        page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
+        page.click("#ui-confirm-cancel-btn")
+        page.wait_for_selector("#ui-confirm-modal.hidden", state="attached")
         assert page.locator("#rb-limit-pubs").input_value() == "7"
         assert page.locator('#rb-pinned-sections-list input[data-pinned-section="publications"]').is_checked() is True
 
@@ -384,9 +385,10 @@ def test_restore_defaults_api_cancel_and_fallback_preserve_personal_info(tmp_pat
             )
 
         page.route("**/api/resume-bank/restore-defaults", handle_restore_200)
+        page.click("#rb-restore-defaults-btn")
+        page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
         with page.expect_response("**/api/resume-bank/restore-defaults") as resp_info:
-            page.once("dialog", lambda d: d.accept())
-            page.click("#rb-restore-defaults-btn")
+            page.click("#ui-confirm-ok-btn")
         assert resp_info.value.request.method == "POST"
         assert resp_info.value.status == 200
         page.wait_for_timeout(200)
@@ -406,8 +408,9 @@ def test_restore_defaults_api_cancel_and_fallback_preserve_personal_info(tmp_pat
             route.fulfill(status=404, content_type="application/json", body='{"detail":"Not Found"}')
 
         page.route("**/api/resume-bank/restore-defaults", handle_404)
-        page.once("dialog", lambda d: d.accept())
         page.click("#rb-restore-defaults-btn")
+        page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
+        page.click("#ui-confirm-ok-btn")
         page.wait_for_timeout(250)
         page.unroute("**/api/resume-bank/restore-defaults", handle_404)
 

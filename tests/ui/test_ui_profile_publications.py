@@ -63,9 +63,10 @@ def test_publications_ui_pinned_sections_restore_defaults_and_event(tmp_path: Pa
         page.locator('#rb-pinned-sections-list input[data-pinned-section="publications"]').check()
         page.locator('#rb-pinned-sections-list input[data-pinned-section="experience"]').uncheck()
 
-        page.once("dialog", lambda dialog: dialog.accept())
+        page.click("#rb-restore-defaults-btn")
+        page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
         with page.expect_response("**/api/resume-bank/restore-defaults") as restore_resp:
-            page.click("#rb-restore-defaults-btn")
+            page.click("#ui-confirm-ok-btn")
         assert restore_resp.value.status == 200
         page.wait_for_timeout(100)
 

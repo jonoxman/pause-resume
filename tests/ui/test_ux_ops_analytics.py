@@ -388,10 +388,14 @@ def test_browser_ux_ops_and_analytics_overhaul(tmp_path: Path) -> None:
             assert page.locator("#ops-backups-delete-all-btn").is_disabled() is True
 
             page.click("#reset-job-history-btn")
+            page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
+            page.click("#ui-confirm-ok-btn")
             page.wait_for_function(
                 "() => window.PauseResumeCommon.getNoticeQueue().some((n) => n.message.includes('Job history cleared'))"
             )
             page.click("#reset-everything-btn")
+            page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
+            page.click("#ui-confirm-ok-btn")
             page.wait_for_function(
                 "() => window.PauseResumeCommon.getNoticeQueue().some((n) => n.message.includes('Workspace reset to blank'))"
             )

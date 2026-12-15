@@ -466,45 +466,21 @@ def test_application_profile_live_badges_missing_placeholders_education_and_rese
         assert saved_yaml["education"][0]["degree"] == "Ph.D. Override"
         assert saved_yaml["education"][2]["institution"] == "Second University"
 
-        # 5. Reset to Resume Defaults: first test cancel via window.confirm fallback, then confirm via window.uiConfirm
-        dialog_messages: list[str] = []
-
-        def handle_dismiss(dialog):
-            dialog_messages.append(dialog.message)
-            dialog.dismiss()
-
-        page.once("dialog", handle_dismiss)
+        # 5. Reset to Resume Defaults: test cancel and confirm via window.uiConfirm (#ui-confirm-modal)
         page.click("#ap-reset-defaults-btn")
-        assert len(dialog_messages) == 1
+        page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
+        page.click("#ui-confirm-cancel-btn")
+        page.wait_for_selector("#ui-confirm-modal.hidden", state="attached")
         assert page.input_value("#ap-override-full_name") == "Jane Manual"
 
-        # Inject window.uiConfirm in the page's main world (Patchright evaluate uses an isolated world)
-        page.evaluate(
-            """() => {
-                const s = document.createElement('script');
-                s.textContent = 'window.__uiConfirmCalls = []; window.uiConfirm = async (msg, opts) => { window.__uiConfirmCalls.push({ msg, opts }); return true; };';
-                document.head.appendChild(s);
-                const out = document.createElement('div');
-                out.id = 'test-uiconfirm-probe';
-                document.body.appendChild(out);
-            }"""
-        )
+        page.click("#ap-reset-defaults-btn")
+        page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
         with page.expect_response(
             lambda r: r.url.endswith("/api/profile/reset-defaults") and r.request.method == "POST"
         ) as reset_resp:
-            page.click("#ap-reset-defaults-btn")
+            page.click("#ui-confirm-ok-btn")
         assert reset_resp.value.status == 200, reset_resp.value.text()
         page.wait_for_function("() => !document.querySelector('#ap-reset-defaults-btn')?.disabled")
-
-        confirm_count = page.evaluate(
-            """() => {
-                const s = document.createElement('script');
-                s.textContent = 'document.getElementById("test-uiconfirm-probe").dataset.count = String((window.__uiConfirmCalls || []).length);';
-                document.head.appendChild(s);
-                return Number(document.getElementById('test-uiconfirm-probe').dataset.count || '0');
-            }"""
-        )
-        assert confirm_count == 1
         assert page.input_value("#ap-override-full_name") == baseline_name
         assert page.locator("#ap-badge-full_name").inner_text().strip() == "Pulled from Resume"
         assert page.locator('.ap-edu-card[data-edu-idx="2"]').count() == 0

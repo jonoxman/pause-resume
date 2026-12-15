@@ -969,19 +969,19 @@ def test_jobs_and_sources_enhancements_browser_flow(tmp_path: Path) -> None:
                 for c in api_calls
             )
 
-            # Bulk delete confirm gate: dismiss -> no POST; accept -> POST + clears detail pane
+            # Bulk delete confirm gate (Item 13 uiConfirm modal): cancel -> no POST; confirm -> POST + clears detail pane
             page.locator(f'#jobs-tbody .job-row-checkbox[data-job-id="{job1_id}"]').check()
-            next_confirm_accept = False
             page.click('[data-bulk-action="delete"]')
-            page.wait_for_timeout(80)
-            assert len(dialog_actions) == 1
+            page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
+            page.click("#ui-confirm-cancel-btn")
+            page.wait_for_selector("#ui-confirm-modal.hidden", state="attached")
             assert not any(c[1] == "/api/jobs/bulk-action" for c in api_calls)
             assert page.locator("#bulk-selected-count").inner_text() == "1 selected"
 
-            next_confirm_accept = True
             page.click('[data-bulk-action="delete"]')
+            page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
+            page.click("#ui-confirm-ok-btn")
             page.wait_for_timeout(120)
-            assert len(dialog_actions) == 2
             assert any(
                 c == ("POST", "/api/jobs/bulk-action", {"job_ids": [job1_id], "action": "delete"})
                 for c in api_calls

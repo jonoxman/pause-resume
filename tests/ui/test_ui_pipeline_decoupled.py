@@ -311,7 +311,7 @@ def test_browser_settings_pipeline_ai_filtering_and_tailoring_cards(tmp_path: Pa
             _install_common_mocks(page, client, settings_state=settings_state, recorded_calls=recorded_calls)
 
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
-            page.click('.tab-btn[data-tab="ops"]')
+            page.click("#topbar-settings-btn")
             page.wait_for_selector('#settings-subtabs-bar [data-subtab="ai-pipeline"]')
 
             subtab_btn = page.locator('#settings-subtabs-bar [data-subtab="ai-pipeline"]')
@@ -346,6 +346,9 @@ def test_browser_settings_pipeline_ai_filtering_and_tailoring_cards(tmp_path: Pa
 
             page.click('#settings-subtabs-bar [data-subtab="ai-prompts"]')
             page.wait_for_selector('#settings-subtabs-bar [data-subtab="ai-prompts"].active')
+            page.wait_for_function(
+                "() => !document.querySelector('#settings-config-panels')?.textContent.includes('Loading AI instructions...')"
+            )
             fill_field("Model Slug", "claude-sonnet")
 
             page.click("#settings-save-btn")

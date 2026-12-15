@@ -309,7 +309,7 @@ def test_browser_ai_settings_subtab_order_and_toast(tmp_path: Path) -> None:
             )
 
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
-            page.click('.tab-btn[data-tab="ops"]')
+            page.click("#topbar-settings-btn")
             page.wait_for_selector('#settings-subtabs-bar [data-subtab="ai-prompts"]')
 
             ai_btn = page.locator('#settings-subtabs-bar [data-subtab="ai-prompts"]')
@@ -366,8 +366,9 @@ def test_browser_ai_settings_subtab_order_and_toast(tmp_path: Path) -> None:
             page.wait_for_selector("#action-notice-bar.action-notice-bar.success")
             assert page.locator("#settings-config-panels .settings-banner").count() == 0
 
-            page.on("dialog", lambda d: d.accept())
             prompt_card.locator("button", has_text="Reset to Default").click()
+            page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
+            page.click("#ui-confirm-ok-btn")
             page.wait_for_selector("#action-notice-bar.action-notice-bar.success")
             assert page.locator("#settings-config-panels .settings-banner").count() == 0
 
@@ -402,7 +403,7 @@ def test_browser_pipeline_and_system_subtabs(tmp_path: Path) -> None:
             )
 
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
-            page.click('.tab-btn[data-tab="ops"]')
+            page.click("#topbar-settings-btn")
             page.wait_for_selector('#settings-subtabs-bar [data-subtab="ai-pipeline"].active')
 
             # Verify exact Pipeline section order

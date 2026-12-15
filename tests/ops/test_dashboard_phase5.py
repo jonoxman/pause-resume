@@ -719,15 +719,16 @@ def test_phase5_frontend_assets_and_zero_external_cdns(tmp_path: Path):
 
     tab_positions = [
         html.index('data-tab="jobs"'),
-        html.index('data-tab="analytics"'),
-        html.index('data-tab="vault"'),
         html.index('data-tab="resume-bank"'),
         html.index('data-tab="filters"'),
         html.index('data-tab="boards"'),
+        html.index('data-tab="vault"'),
+        html.index('data-tab="analytics"'),
         html.index('data-tab="operations"'),
-        html.index('data-tab="ops"'),
+        html.index('id="topbar-settings-btn"'),
     ]
     assert tab_positions == sorted(tab_positions)
+    assert 'data-tab-target="ops"' in html
 
     for ats in (
         "greenhouse",
@@ -952,7 +953,14 @@ def test_phase5_browser_ui_digest_gfm_tables_xss_and_lifecycle_refresh(tmp_path:
 
             # Narrow viewport (480px): brand stays visible, top tabs & filter bar fit without horizontal overflow
             page.set_viewport_size({"width": 480, "height": 800})
-            page.click('.tab-btn[data-tab="jobs"]')
+            page.wait_for_timeout(120)
+            jobs_btn = page.locator('.tab-btn[data-tab="jobs"]')
+            if not jobs_btn.is_visible():
+                more_btn = page.locator(".topbar .overflow-more-btn")
+                if more_btn.is_visible():
+                    more_btn.click()
+                    page.wait_for_timeout(40)
+            jobs_btn.click()
             page.wait_for_timeout(120)
             assert page.locator("#brand-home-btn").is_visible() is True
             tabs_fit = page.locator(".topbar .tabs").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
@@ -1122,6 +1130,8 @@ def test_phase5_responsive_shell_progressive_overflow_and_bounds(tmp_path: Path)
             def assert_bounds_and_no_hscroll(tab_name: str):
                 if tab_name == "home":
                     page.click("#brand-home-btn")
+                elif tab_name == "ops":
+                    page.click("#topbar-settings-btn")
                 else:
                     btn = page.locator(f'.tab-btn[data-tab="{tab_name}"]')
                     if not btn.is_visible():

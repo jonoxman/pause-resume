@@ -610,15 +610,24 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
                 "() => Boolean(window.PauseResume && typeof window.PauseResume.setButtonLoading === 'function')"
             )
 
+            def click_nav_tab(tab_name: str) -> None:
+                tab_btn = page.locator(f'.tab-btn[data-tab="{tab_name}"]')
+                if not tab_btn.is_visible():
+                    more_btn = page.locator(".topbar .overflow-more-btn")
+                    if more_btn.is_visible():
+                        more_btn.click()
+                        page.wait_for_timeout(40)
+                tab_btn.click()
+
             # 1. Jobs tab spinner
-            page.click('.tab-btn[data-tab="jobs"]')
+            click_nav_tab("jobs")
             page.wait_for_selector("#tab-jobs.active")
             page.locator(f'#jobs-tbody tr:has(.job-row-checkbox[data-job-id="{job_id}"])').click()
             page.wait_for_selector("#detail-content:not(.hidden)")
             assert_spinner_lifecycle(page, "#recalc-det-fit-btn", "Recalculating...")
 
             # 2. Form Responses (Vault) Application Profile Save + Profile Resume Bank Save + no DISCOVERED copy
-            page.click('.tab-btn[data-tab="vault"]')
+            click_nav_tab("vault")
             page.wait_for_selector("#tab-vault.active")
             page.wait_for_selector("#vault-panel-app-profile.active")
             page.wait_for_selector("#ap-save-btn")
@@ -630,7 +639,7 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
             assert "DISCOVERED" not in ap_notice_text
             page.click("#action-notice-dismiss")
 
-            page.click('.tab-btn[data-tab="resume-bank"]')
+            click_nav_tab("resume-bank")
             page.wait_for_selector("#tab-resume-bank.active")
             page.click('.rb-subtab-btn[data-rb-subtab="header"]')
             page.wait_for_selector("#rb-save-all-btn")
@@ -641,14 +650,14 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
             assert "DISCOVERED" not in rb_notice_text
 
             # 3. Form Responses (Vault) Answer Pool tab spinner
-            page.click('.tab-btn[data-tab="vault"]')
+            click_nav_tab("vault")
             page.wait_for_selector("#tab-vault.active")
             page.wait_for_selector("#vault-panel-answer-pool.active")
             page.wait_for_selector("#vault-list .action-buttons .btn-secondary")
             assert_spinner_lifecycle(page, "#vault-list .action-buttons .btn-secondary", "Saving...")
 
             # 4. Filters tab spinner
-            page.click('.tab-btn[data-tab="filters"]')
+            click_nav_tab("filters")
             page.wait_for_selector("#tab-filters.active")
             page.wait_for_selector("#tab-filters .btn-primary")
             assert_spinner_lifecycle(page, "#tab-filters .btn-primary", "Saving...")
@@ -667,12 +676,7 @@ def test_action_spinners_across_all_tabs_and_profile_save_copy(tmp_path: Path) -
             assert_spinner_lifecycle(page, "#bulk-boards-import-btn", "Importing...")
 
             # 6. Settings tab spinner
-            ops_btn = page.locator('.tab-btn[data-tab="ops"]')
-            if not ops_btn.is_visible():
-                more_btn = page.locator(".topbar .overflow-more-btn")
-                if more_btn.is_visible():
-                    more_btn.click()
-                    page.wait_for_timeout(40)
+            ops_btn = page.locator("#topbar-settings-btn")
             ops_btn.click()
             page.wait_for_selector("#tab-ops.active")
             page.wait_for_selector("#settings-save-btn")

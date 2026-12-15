@@ -707,12 +707,16 @@ def test_browser_non_persistent_theme_and_nav_analytics_ops_settings_flows(
             assert "MiKTeX" in page.locator("#ops-health-check-list").inner_text()
 
             page.locator("#ops-backups-tbody tr button").first.click()
+            page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
+            page.click("#ui-confirm-ok-btn")
             page.wait_for_function(
                 "() => document.getElementById('backup-status-msg').textContent.includes('jobs_20261209_080000.db')"
             )
 
             assert page.locator("#danger-zone-card .danger-zone-row button").count() == 2
             page.click("#reset-job-history-btn")
+            page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
+            page.click("#ui-confirm-ok-btn")
             page.wait_for_function(
                 "() => window.PauseResumeCommon.getNoticeQueue().some((n) => n.message.includes('Job history cleared'))"
             )
@@ -740,6 +744,8 @@ def test_browser_non_persistent_theme_and_nav_analytics_ops_settings_flows(
                 "() => document.querySelector('.settings-prompt-card[data-prompt-key=\"fit_eval\"]').innerText.includes('Saved custom instruction override')"
             )
             page.click('.settings-prompt-card[data-prompt-key="fit_eval"] button.btn-warn')
+            page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
+            page.click("#ui-confirm-ok-btn")
             page.wait_for_function(
                 "() => document.querySelector('.settings-prompt-card[data-prompt-key=\"fit_eval\"]').innerText.includes('Reset to built-in default.')"
             )

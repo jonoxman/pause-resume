@@ -534,8 +534,10 @@ def test_ui_layout_overflow_notification_routes_to_subtab_and_settings_saved_ref
             assert "Resume Layout Issue" in tile.inner_text()
             assert not page.locator("#tile-notifications-dismiss").is_visible()
 
-            # Clicking notification navigates to Profile (resume-bank) and activates publications subtab
+            # Clicking notification expands popover, and clicking the tile navigates to Profile (resume-bank) publications subtab
             tile.click()
+            page.wait_for_selector("#notif-popover:not(.hidden) .notif-popover-item-clickable")
+            page.locator("#notif-popover .notif-popover-item-clickable").first.click()
             page.wait_for_function(
                 "() => document.getElementById('tab-resume-bank')?.classList.contains('active')"
             )

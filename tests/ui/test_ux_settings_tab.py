@@ -357,7 +357,7 @@ def test_browser_ux_settings_ai_browser_system_workflow_and_never_auto_fill(tmp_
             )
 
             page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
-            page.click('.tab-btn[data-tab="ops"]')
+            page.click("#topbar-settings-btn")
             page.wait_for_selector('#settings-subtabs-bar [data-subtab="ai-pipeline"].active')
 
             # --- UX-2.8: Workflow (Pipeline) hides worker counts, timeouts, and highlight threshold ---

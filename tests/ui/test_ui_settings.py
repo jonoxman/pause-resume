@@ -548,3 +548,62 @@ def test_owned_js_files_use_ai_copy_and_uiconfirm(tmp_path: Path) -> None:
                 assert "Promise.resolve(window.confirm(" in line, (
                     f"Bare window.confirm without uiConfirm wrapper in {static_path}: {line}"
                 )
+
+
+def test_cross_slice_dashboard_uiconfirm_ai_copy_sparkle_and_tabs(tmp_path: Path) -> None:
+    import re
+
+    client = _make_client(tmp_path)
+    static_dir = Path(__file__).resolve().parents[2] / "resume_agent" / "ops" / "dashboard_static"
+
+    # 1. Repo-wide check: zero bare browser confirm/alert popups across all dashboard JS files
+    for js_path in sorted(static_dir.glob("*.js")):
+        src = js_path.read_text(encoding="utf-8")
+        for lineno, line in enumerate(src.splitlines(), start=1):
+            if "window.alert(" in line:
+                raise AssertionError(f"Bare window.alert in {js_path.name}:{lineno}: {line}")
+            if "window.confirm(" in line:
+                assert "Promise.resolve(window.confirm(" in line and "window.uiConfirm" in src, (
+                    f"Bare window.confirm without window.uiConfirm in {js_path.name}:{lineno}: {line}"
+                )
+
+    # 2. Repo-wide check: zero user-facing 'LLM' copy in dashboard HTML/JS (internal keys/codes allowed)
+    allowed_llm_tokens = ("REJECTED_LLM",)
+    for asset_path in [static_dir / "index.html", *sorted(static_dir.glob("*.js"))]:
+        text = asset_path.read_text(encoding="utf-8")
+        cleaned = text
+        for token in allowed_llm_tokens:
+            cleaned = cleaned.replace(token, "")
+        matches = [
+            (idx + 1, line.strip())
+            for idx, line in enumerate(cleaned.splitlines())
+            if re.search(r"\bLLM\b", line)
+        ]
+        assert matches == [], f"Unexpected user-facing 'LLM' in {asset_path.name}: {matches}"
+
+    # 3. High-contrast dark-theme AI sparkle icon across Quick Actions, Filters, and Sources
+    index_html = client.get("/").text
+    assert index_html.count("ai-sparkle-icon") >= 3
+    assert "ai-sparkle-icon" in client.get("/static/filters_tab.js").text
+    assert "ai-sparkle-icon" in client.get("/static/sources_tab.js").text
+
+    topbar_css = client.get("/static/topbar_widgets.css").text
+    sources_css = client.get("/static/jobs_sources.css").text
+    assert ':root[data-theme="dark"] .ai-sparkle-icon' in topbar_css
+    assert ':root[data-theme="dark"] .ai-sparkle-icon' in sources_css
+    assert "#f4f7fb" in topbar_css or "#f0f6fc" in topbar_css
+    assert "#f0f6fc" in sources_css
+
+    # 4. Header tab order + Settings gear button
+    tabs = re.findall(r'<button[^>]+class="tab-btn"[^>]+data-tab="([^"]+)"[^>]*>([^<]+)</button>', index_html)
+    assert tabs == [
+        ("jobs", "Jobs"),
+        ("resume-bank", "Profile"),
+        ("filters", "Filters"),
+        ("boards", "Sources"),
+        ("vault", "Form Responses"),
+        ("analytics", "Analytics"),
+        ("operations", "Operations"),
+    ]
+    assert 'id="topbar-settings-btn"' in index_html
+    assert 'data-tab-target="ops"' in index_html

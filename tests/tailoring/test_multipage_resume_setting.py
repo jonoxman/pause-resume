@@ -498,8 +498,8 @@ def test_browser_settings_tab_multipage_controls_persist_and_event(tmp_path: Pat
             )
             page.goto("http://testserver/", wait_until="networkidle")
 
-            # Open Settings tab (AI & Pipeline is the default active subtab)
-            page.locator('.tab-btn[data-tab="ops"]').click()
+            # Open Settings tab via header gear icon (AI & Pipeline is the default active subtab)
+            page.locator("#topbar-settings-btn").click()
             page.wait_for_selector("#tab-ops.active")
             checkbox = page.locator("label", has_text="Allow multi-page resumes").locator("xpath=..").locator('input[type="checkbox"]')
             max_pages_row = page.locator("label", has_text="Maximum Resume Pages").locator("xpath=..")

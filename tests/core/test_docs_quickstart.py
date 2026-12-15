@@ -67,8 +67,8 @@ def test_readme_dashboard_quick_start_covers_full_ui_pipeline_without_cli_pipeli
         "Quick Actions",
         "Filter",
         "Jobs",
-        "Batch Tailor",
-        "Q&A",
+        "Tailor",
+        "Form Responses",
         "Batch Apply",
         "Analytics",
         "Maintenance",
@@ -146,7 +146,7 @@ def test_readme_detailed_docs_reference_dashboard_ui_and_no_stale_review_answers
         "Restore Defaults",
         "Operations",
         "Sources",
-        "Q&A",
+        "Form Responses",
         "Analytics",
         "Settings",
     ]
@@ -182,4 +182,4 @@ def test_api_home_returns_updated_dashboard_home_markdown(tmp_path: Path) -> Non
     payload = resp.json()
     assert payload == {"content": expected_content}
     assert "Welcome to your local job search workspace" not in payload["content"]
-    assert "Batch Tailor" in payload["content"]
+    assert "Tailor" in payload["content"]

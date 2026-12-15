@@ -340,6 +340,12 @@
   display: none;
 }
 
+#ops-backups-card .card-header .card-header-right {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+
 #ops-backups-card .card-header .action-buttons {
   flex-wrap: wrap;
 }
