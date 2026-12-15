@@ -924,3 +924,29 @@ def test_ops_scheduler_status_install_uninstall_and_errors(tmp_path: Path):
     assert r_status_missing.status_code == 200
     assert r_status_missing.json()["ok"] is True
     assert r_status_missing.json()["installed"] is False
+
+
+def test_ops_empty_queue_messages_avoid_db_terms(tmp_path: Path):
+    """Empty-queue responses for AI Filter and Tailor use plain user-facing copy."""
+    ws = _setup_workspace(tmp_path)
+    runner = TaskRunner(popen_fn=lambda *_a, **_kw: _DummyProc([b"ok\n"], returncode=0))
+    _, client = _make_app_and_client(tmp_path, ws, task_runner=runner)
+
+    r_ai = client.post("/api/ops/ai-filter", json={"max_jobs": 10})
+    assert r_ai.status_code == 200
+    ai_msg = r_ai.json()["message"]
+    assert ai_msg == "No eligible jobs available for AI filtering."
+    assert "PREFILTER_PASSED" not in ai_msg
+    assert "LLM" not in ai_msg.upper()
+
+    for include_unfiltered in (False, True):
+        r_tailor = client.post(
+            "/api/ops/run-agent",
+            json={"max_jobs": 5, "include_unfiltered": include_unfiltered},
+        )
+        assert r_tailor.status_code == 200
+        t_msg = r_tailor.json()["message"]
+        assert t_msg == "No eligible jobs available for tailoring."
+        assert "AI_FILTER_PASSED" not in t_msg
+        assert "PREFILTER_PASSED" not in t_msg
+        assert "LLM" not in t_msg.upper()

@@ -633,3 +633,110 @@ def test_single_notif_popover_pulse_qa_settings_hover_tooltips_and_dark_ai_icon(
             assert not page_errors
         finally:
             browser.close()
+
+
+def test_split_dropdown_hover_animation_isolated_and_tailor_empty_tooltip_plain_copy(
+    tmp_path: Path,
+) -> None:
+    """Dropdown hover animates only .qa-settings-btn consistently with tile hover; empty tooltips/blockers have zero DB/LLM terms."""
+    sync_playwright = pytest.importorskip("patchright.sync_api").sync_playwright
+
+    fx = _seed_ui_fixture(tmp_path)
+    client = _make_client(fx, tmp_path)
+    state_store: dict[str, Any] = {
+        "settings": _base_settings(),
+        "filters": _base_filters(),
+        "summary": _base_summary(),
+    }
+    state_store["summary"]["action_statuses"] = {
+        "discover": {"color": "red", "reason": "No active job boards configured.", "prereqs": []},
+        "prefilter": {"color": "red", "reason": "No discovered jobs to pre-filter. Run Discover first.", "prereqs": ["discover"]},
+        "ai-filter": {"color": "red", "reason": "No PREFILTER_PASSED jobs available. Run Pre-Filter first.", "prereqs": ["prefilter"]},
+        "tailor": {"color": "red", "reason": "No AI_FILTER_PASSED or PREFILTER_PASSED jobs available for tailoring.", "prereqs": ["ai-filter"]},
+        "batch-apply": {"color": "green", "reason": "No LLM jobs waiting.", "prereqs": []},
+        "maintenance": {"color": "green", "reason": "No active jobs for maintenance.", "prereqs": []},
+        "run-pipeline": {"color": "red", "reason": "No active job boards configured.", "prereqs": []},
+    }
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page_errors: list[str] = []
+            page.on("pageerror", lambda err: page_errors.append(str(err)))
+            page.route(
+                "**/*",
+                lambda route, req: _fulfill_base_routes(route, req, client, state_store=state_store),
+            )
+            page.goto("http://127.0.0.1:8765/", wait_until="networkidle")
+
+            # 1) Whole-tile hover on non-blocked green tile (#qa-batch-apply .qa-main) animates the tile, not the dropdown button
+            page.locator("#qa-batch-apply .qa-main").hover()
+            page.wait_for_timeout(180)
+            tile_hover = page.evaluate(
+                """() => {
+                    const tile = document.querySelector('#qa-batch-apply');
+                    const btn = document.querySelector('#qa-batch-apply .qa-settings-btn');
+                    return {
+                        tileTransform: getComputedStyle(tile).transform,
+                        tileTransition: getComputedStyle(tile).transitionDuration,
+                        btnTransform: getComputedStyle(btn).transform,
+                    };
+                }"""
+            )
+            assert tile_hover["tileTransform"] != "none"
+            assert tile_hover["btnTransform"] == "none"
+
+            # 2) Dropdown hover (#qa-batch-apply .qa-settings-btn) animates ONLY the dropdown piece consistently (translateY(-1px) + shadow + 150ms)
+            page.locator("#qa-batch-apply .qa-settings-btn").hover()
+            page.wait_for_timeout(180)
+            btn_hover = page.evaluate(
+                """() => {
+                    const tile = document.querySelector('#qa-batch-apply');
+                    const btn = document.querySelector('#qa-batch-apply .qa-settings-btn');
+                    return {
+                        tileTransform: getComputedStyle(tile).transform,
+                        btnTransform: getComputedStyle(btn).transform,
+                        btnBoxShadow: getComputedStyle(btn).boxShadow,
+                        btnTransition: getComputedStyle(btn).transitionDuration,
+                        btnOutlineStyle: getComputedStyle(btn).outlineStyle,
+                    };
+                }"""
+            )
+            assert btn_hover["tileTransform"] == "none"
+            assert btn_hover["btnTransform"] != "none"
+            assert btn_hover["btnBoxShadow"] != "none"
+            assert "0.15s" in btn_hover["btnTransition"]
+            assert btn_hover["btnOutlineStyle"] != "none"
+
+            # 3) All action tile tooltips & Tailor red-blocker toast sanitize DB/LLM terms
+            assert page.locator("#qa-tailor").get_attribute("title") == "No eligible jobs"
+            assert page.locator("#qa-ai-filter").get_attribute("title") == "No eligible jobs. Run Keyword Filter first."
+            assert page.locator("#qa-refilter").get_attribute("title") == "No eligible jobs. Run Find Jobs first."
+            assert "LLM" not in (page.locator("#qa-batch-apply").get_attribute("title") or "").upper()
+
+            for tid in (
+                "qa-discover",
+                "qa-refilter",
+                "qa-ai-filter",
+                "qa-tailor",
+                "qa-batch-apply",
+                "qa-maintenance",
+                "qa-run-pipeline",
+            ):
+                tip = page.locator(f"#{tid}").get_attribute("title") or ""
+                for forbidden in ("AI_FILTER_PASSED", "PREFILTER_PASSED", "DISCOVERED", "TAILORED", "LLM"):
+                    assert forbidden not in tip.upper(), f"Forbidden {forbidden!r} in #{tid} title: {tip!r}"
+
+            # Clicking red Tailor tile shows sanitized blocker toast
+            page.locator("#qa-tailor .qa-main").click()
+            page.wait_for_function(
+                "() => document.querySelector('#action-notice-message')?.textContent?.includes('No eligible jobs')"
+            )
+            notice_text = page.locator("#action-notice-message").inner_text()
+            assert "AI_FILTER_PASSED" not in notice_text
+            assert "PREFILTER_PASSED" not in notice_text
+
+            assert not page_errors
+        finally:
+            browser.close()

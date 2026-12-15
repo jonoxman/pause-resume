@@ -650,3 +650,40 @@ def test_action_runs_persistence_and_action_statuses_transitions(tmp_path: Path)
     tailor_status = r_allow.json()["summary"]["action_statuses"]["tailor"]
     assert tailor_status["prereqs"] == ["prefilter"]
     assert tailor_status["eligible"] == 3
+
+
+def test_action_statuses_empty_reasons_use_plain_user_copy(tmp_path: Path):
+    """Empty action-tile status reasons contain zero DB status codes or 'LLM' text."""
+    ws = _setup_ws(tmp_path)
+    _, client = _make_client(tmp_path, ws)
+
+    db_terms = (
+        "DISCOVERED",
+        "PREFILTER_PASSED",
+        "AI_FILTER_PASSED",
+        "TAILORED",
+        "READY_FOR_REVIEW",
+        "REJECTED_RULES",
+        "REJECTED_LLM",
+        "CLOSED_OR_SKIPPED",
+        "LLM",
+    )
+
+    for allow_override in (False, True):
+        if allow_override:
+            r_patch = client.patch(
+                "/api/ops/quick-settings",
+                json={"pipeline": {"allow_tailor_without_ai_filter": True}},
+            )
+            assert r_patch.status_code == 200
+            statuses = r_patch.json()["summary"]["action_statuses"]
+        else:
+            statuses = client.get("/api/summary").json()["action_statuses"]
+
+        assert statuses["tailor"]["reason"] == "No eligible jobs"
+        for action_key, entry in statuses.items():
+            reason = entry.get("reason") or ""
+            for term in db_terms:
+                assert term not in reason.upper() if term == "LLM" else term not in reason, (
+                    f"{action_key} reason leaked {term!r}: {reason!r}"
+                )

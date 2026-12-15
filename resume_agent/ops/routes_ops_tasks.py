@@ -195,7 +195,7 @@ def create_ops_tasks_router(ctx: DashboardContext) -> APIRouter:
                 "task_id": None,
                 "queued_count": 0,
                 "dry_run": False,
-                "message": "No PREFILTER_PASSED jobs available for AI filtering.",
+                "message": "No eligible jobs available for AI filtering.",
             }
 
         lock_path = ctx.ensure_idle_and_unlocked(action="ai-filter")
@@ -299,11 +299,7 @@ def create_ops_tasks_router(ctx: DashboardContext) -> APIRouter:
             }
 
         if not selected_ids:
-            empty_msg = (
-                "No AI_FILTER_PASSED or PREFILTER_PASSED jobs available for tailoring."
-                if include_unfiltered
-                else "No AI_FILTER_PASSED jobs available for tailoring."
-            )
+            empty_msg = "No eligible jobs available for tailoring."
             return {
                 "ok": True,
                 "task_id": None,
