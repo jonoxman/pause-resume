@@ -647,3 +647,108 @@ def test_profile_field_and_subtab_highlights_all_7_subtabs_and_clear_on_save_e2e
         assert "Profile saved" in page.locator("#action-notice-message").inner_text()
 
     _with_browser_page(tmp_path, check, route_handler=handle_resume_bank)
+
+
+def test_action_notice_bar_deduplicates_displayed_and_queued_messages_e2e(tmp_path: Path) -> None:
+    """Item 11: duplicate messages are queued once and queued duplicates are removed."""
+
+    def check(page: Any) -> None:
+        result = page.evaluate(
+            """() => {
+                const s = document.createElement('script');
+                s.textContent = `
+                    window.PauseResume.showToast('Action A', 'info');
+                    window.PauseResume.showToast('Action A', 'info');
+                    const afterDoubleDisplay = window.PauseResume.getNoticeQueue();
+
+                    window.PauseResume.showToast('Action B', 'warn');
+                    window.PauseResume.showToast('Action C', 'success');
+                    window.PauseResume.showToast('Action B', 'warn');
+                    const afterQueuedDup = window.PauseResume.getNoticeQueue();
+
+                    window.PauseResume.showToast('Action A', 'success');
+                    const afterRedundantDisplay = window.PauseResume.getNoticeQueue();
+
+                    document.body.dataset.__dedupTest = JSON.stringify({
+                        afterDoubleDisplay,
+                        afterQueuedDup,
+                        afterRedundantDisplay,
+                    });
+                `;
+                document.head.appendChild(s);
+                s.remove();
+                return JSON.parse(document.body.dataset.__dedupTest || '{}');
+            }"""
+        )
+        assert [x["message"] for x in result["afterDoubleDisplay"]] == ["Action A"]
+        assert [x["message"] for x in result["afterQueuedDup"]] == ["Action A", "Action C", "Action B"]
+        assert [x["message"] for x in result["afterRedundantDisplay"]] == ["Action A", "Action C", "Action B"]
+        assert result["afterRedundantDisplay"][0]["kind"] == "success"
+
+    _with_browser_page(tmp_path, check)
+
+
+def test_ui_confirm_modal_themes_options_and_keyboard_accessibility_e2e(tmp_path: Path) -> None:
+    """Item 13: reusable window.uiConfirm modal supports light/dark themes, options, and Escape/Enter."""
+
+    def check(page: Any) -> None:
+        page.evaluate(
+            """() => {
+                const s = document.createElement('script');
+                s.textContent = `
+                    window.__confirmResults = [];
+                    window.uiConfirm('Delete item permanently?', {
+                        title: 'Danger Zone',
+                        confirmText: 'Delete Forever',
+                        cancelText: 'Keep',
+                        danger: true,
+                    }).then(r => window.__confirmResults.push(r));
+                `;
+                document.head.appendChild(s);
+                s.remove();
+            }"""
+        )
+        page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
+        assert page.locator("#ui-confirm-title").inner_text().strip() == "Danger Zone"
+        assert page.locator("#ui-confirm-message").inner_text().strip() == "Delete item permanently?"
+        assert page.locator("#ui-confirm-cancel-btn").inner_text().strip() == "Keep"
+        assert page.locator("#ui-confirm-ok-btn").inner_text().strip() == "Delete Forever"
+        assert "btn-danger" in (page.locator("#ui-confirm-ok-btn").get_attribute("class") or "").split()
+
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#ui-confirm-modal.hidden", state="attached")
+
+        page.evaluate("() => document.documentElement.setAttribute('data-theme', 'dark')")
+        page.evaluate(
+            """() => {
+                const s = document.createElement('script');
+                s.textContent = `
+                    window.uiConfirm('Proceed with action?', {
+                        title: 'Confirm Step',
+                        confirmText: 'Yes, Proceed',
+                    }).then(r => window.__confirmResults.push(r));
+                `;
+                document.head.appendChild(s);
+                s.remove();
+            }"""
+        )
+        page.wait_for_selector("#ui-confirm-modal:not(.hidden)")
+        dialog_bg = page.evaluate(
+            "() => getComputedStyle(document.querySelector('#ui-confirm-modal .ui-confirm-dialog')).backgroundColor"
+        )
+        assert dialog_bg != "rgb(255, 255, 255)"
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#ui-confirm-modal.hidden", state="attached")
+
+        results = page.evaluate(
+            """() => {
+                const s = document.createElement('script');
+                s.textContent = 'document.body.dataset.__confirmRes = JSON.stringify(window.__confirmResults);';
+                document.head.appendChild(s);
+                s.remove();
+                return JSON.parse(document.body.dataset.__confirmRes || '[]');
+            }"""
+        )
+        assert results == [False, True]
+
+    _with_browser_page(tmp_path, check)

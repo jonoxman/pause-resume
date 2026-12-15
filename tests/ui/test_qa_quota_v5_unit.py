@@ -455,7 +455,7 @@ def test_quick_settings_persists_toast_and_syncs_settings_and_filters_tabs(tmp_p
                 p.get("pipeline", {}).get("discover_max_new_jobs") == 25 for p in quick_patch_calls
             )
 
-            page.locator('button.tab-btn[data-tab="ops"]').click()
+            page.locator("#topbar-settings-btn").click()
             page.wait_for_function(
                 """() => {
                     const labels = Array.from(document.querySelectorAll('#tab-ops label'));

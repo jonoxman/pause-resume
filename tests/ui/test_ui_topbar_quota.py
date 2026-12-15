@@ -284,8 +284,11 @@ def test_notifications_tile_states_urgency_badge_navigation_and_dismiss(tmp_path
             assert badge.is_hidden()
             assert dismiss_btn.is_visible()
 
-            # 4) Clicking tile navigates to Settings -> ai-prompts subtab
+            # 4) Clicking tile with 1 notification opens #notif-popover showing full description; clicking the item navigates to Settings -> ai-prompts subtab
             tile.click()
+            page.wait_for_selector("#notif-popover:not(.hidden)")
+            assert "Open AI Instructions" in page.locator("#notif-popover").inner_text()
+            page.locator("#notif-popover .notif-popover-item-clickable").first.click()
             page.wait_for_selector("#tab-ops.active")
             page.wait_for_selector('#settings-subtabs-bar [data-subtab="ai-prompts"].active')
 

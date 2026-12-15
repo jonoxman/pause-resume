@@ -7,6 +7,7 @@
 
   const state = {
     notifications: [],
+    acknowledgedSignatures: new Map(),
   };
 
   const NOTIFICATION_KEY_HINTS = {
@@ -66,6 +67,33 @@
     return "Click to view";
   }
 
+  function notificationKey(notif) {
+    return String(notif?.key || notif?.id || notif?.title || "").trim();
+  }
+
+  function notificationSignature(notif) {
+    return [
+      notificationKey(notif),
+      String(notif?.updated_at || ""),
+      String(notif?.title || ""),
+      String(notif?.message || ""),
+      String(notif?.urgency || ""),
+    ].join("|");
+  }
+
+  function acknowledgeCurrentNotifications() {
+    for (const notif of state.notifications) {
+      const k = notificationKey(notif);
+      if (k) {
+        state.acknowledgedSignatures.set(k, notificationSignature(notif));
+      }
+    }
+    const tile = byId("tile-notifications");
+    if (tile) {
+      tile.classList.remove("notif-pulse");
+    }
+  }
+
   function renderNotifications() {
     const tile = byId("tile-notifications");
     const titleEl = byId("tile-notifications-title");
@@ -77,15 +105,30 @@
     tile.classList.remove("notify-clear", "notify-yellow", "notify-red");
 
     const list = state.notifications;
+    const activeKeys = new Set(list.map(notificationKey).filter(Boolean));
+    for (const existingKey of Array.from(state.acknowledgedSignatures.keys())) {
+      if (!activeKeys.has(existingKey)) {
+        state.acknowledgedSignatures.delete(existingKey);
+      }
+    }
+
     if (!list.length) {
       tile.classList.add("notify-clear");
+      tile.classList.remove("notif-pulse");
       titleEl.textContent = "All clear";
       metaEl.textContent = "No notifications";
       badgeEl.classList.add("hidden");
       badgeEl.textContent = "";
       dismissBtn.classList.add("hidden");
+      renderNotificationsPopover();
       return;
     }
+
+    const hasUnseen = list.some((notif) => {
+      const k = notificationKey(notif);
+      return !k || state.acknowledgedSignatures.get(k) !== notificationSignature(notif);
+    });
+    tile.classList.toggle("notif-pulse", hasUnseen);
 
     const top = list[0];
     const u = String(top.urgency || "").toLowerCase();
@@ -185,7 +228,23 @@
             : "notify-clear";
 
       const item = document.createElement("div");
-      item.className = `notif-popover-item ${urgencyCls}`;
+      const hasTarget = Boolean(notif.target_tab && String(notif.target_tab).trim());
+      item.className = `notif-popover-item ${urgencyCls}${hasTarget ? " notif-popover-item-clickable" : ""}`;
+      if (hasTarget) {
+        item.setAttribute("role", "button");
+        item.tabIndex = 0;
+        const activateItem = () => {
+          setNotifPopoverOpen(false);
+          navigateToNotification(notif);
+        };
+        item.addEventListener("click", activateItem);
+        item.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            activateItem();
+          }
+        });
+      }
 
       const itemHead = document.createElement("div");
       itemHead.className = "notif-popover-item-head";
@@ -210,29 +269,15 @@
       }
       item.appendChild(itemHead);
 
-      if (notif.message) {
+      const fullDesc =
+        (typeof notif.message === "string" && notif.message.trim()) ||
+        (typeof notif.subtitle === "string" && notif.subtitle.trim()) ||
+        getNotificationHint(notif);
+      if (fullDesc) {
         const msgEl = document.createElement("div");
         msgEl.className = "notif-popover-message";
-        msgEl.textContent = notif.message;
+        msgEl.textContent = fullDesc;
         item.appendChild(msgEl);
-      }
-
-      const actions = document.createElement("div");
-      actions.className = "notif-popover-actions";
-      if (notif.target_tab) {
-        const jumpBtn = document.createElement("button");
-        jumpBtn.type = "button";
-        jumpBtn.className = "btn btn-secondary notif-popover-jump";
-        jumpBtn.textContent = "Go to section";
-        jumpBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          setNotifPopoverOpen(false);
-          navigateToNotification(notif);
-        });
-        actions.appendChild(jumpBtn);
-      }
-      if (actions.children.length) {
-        item.appendChild(actions);
       }
 
       listEl.appendChild(item);
@@ -291,15 +336,10 @@
 
   function handleNotificationTileClick() {
     if (!state.notifications.length) return;
-    if (state.notifications.length > 1) {
-      const popover = byId("notif-popover");
-      if (popover) {
-        setNotifPopoverOpen(popover.classList.contains("hidden"));
-        return;
-      }
+    const popover = byId("notif-popover");
+    if (popover) {
+      setNotifPopoverOpen(popover.classList.contains("hidden"));
     }
-    const top = state.notifications[0];
-    navigateToNotification(top);
   }
 
   async function handleNotificationDismiss(event) {
@@ -379,6 +419,7 @@
     const notifTile = byId("tile-notifications");
     if (notifTile) {
       notifTile.addEventListener("click", handleNotificationTileClick);
+      notifTile.addEventListener("mouseenter", acknowledgeCurrentNotifications);
       notifTile.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();

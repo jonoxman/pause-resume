@@ -159,7 +159,7 @@ def raise_profile_outdated_notification(
             title="Profile Updated",
             message=(
                 "Your profile changed. Current filtering and tailored resumes may be outdated - "
-                "run Refilter in Jobs to update."
+                "run Keyword Filter (Refilter in Jobs) to update."
             ),
             target_tab="jobs",
             target_subtab=None,

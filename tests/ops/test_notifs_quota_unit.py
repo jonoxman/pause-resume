@@ -123,6 +123,7 @@ def test_profile_outdated_red_non_dismissible_and_clear(tmp_path: Path) -> None:
     assert row["active"] is True
     assert row["dismissed_at"] is None
     assert row["target_tab"] == "jobs"
+    assert "keyword filter" in row["message"].lower()
 
     # Cannot dismiss manually
     with pytest.raises(ValueError):

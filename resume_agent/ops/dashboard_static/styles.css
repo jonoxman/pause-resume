@@ -83,7 +83,8 @@
   transform: translateY(-1px);
 }
 
-.tab-btn.active {
+.tab-btn.active,
+#topbar-settings-btn.active {
   background: var(--accent-soft);
   color: var(--accent);
   border-color: var(--accent-border);
@@ -2134,4 +2135,63 @@ tbody tr.selected {
   font-size: 13px;
   line-height: 1.45;
   margin-bottom: 10px;
+}
+
+/* Reusable In-Page Confirmation Modal */
+.ui-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(2px);
+}
+
+.ui-confirm-dialog {
+  width: min(440px, 100%);
+  background: var(--surface-elevated, var(--surface));
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-float);
+  color: var(--text);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.ui-confirm-header {
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ui-confirm-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0;
+}
+
+.ui-confirm-body {
+  padding: 14px 16px;
+}
+
+.ui-confirm-message {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ui-confirm-footer {
+  padding: 10px 16px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-alt);
 }

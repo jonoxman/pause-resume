@@ -125,6 +125,18 @@
     }
     const normalizedKind =
       kind === "error" || kind === "success" || kind === "warn" ? kind : "info";
+
+    for (let i = noticeQueue.length - 1; i >= 1; i -= 1) {
+      if (noticeQueue[i].message === text) {
+        noticeQueue.splice(i, 1);
+      }
+    }
+    if (noticeQueue.length > 0 && noticeQueue[0].message === text) {
+      noticeQueue[0].kind = normalizedKind;
+      renderNoticeBar();
+      return;
+    }
+
     while (noticeQueue.length >= NOTICE_QUEUE_MAX) {
       noticeQueue.shift();
     }
@@ -261,6 +273,138 @@
       : raw;
   }
 
+  let activeConfirmCleanup = null;
+
+  function ensureConfirmModalElements() {
+    let backdrop = el("ui-confirm-modal");
+    if (!backdrop) {
+      backdrop = document.createElement("div");
+      backdrop.id = "ui-confirm-modal";
+      backdrop.className = "ui-confirm-backdrop hidden";
+      backdrop.setAttribute("role", "dialog");
+      backdrop.setAttribute("aria-modal", "true");
+      backdrop.setAttribute("aria-labelledby", "ui-confirm-title");
+      backdrop.setAttribute("aria-describedby", "ui-confirm-message");
+      backdrop.innerHTML =
+        '<div class="ui-confirm-dialog">' +
+        '<div class="ui-confirm-header"><h2 id="ui-confirm-title" class="ui-confirm-title">Confirm Action</h2></div>' +
+        '<div class="ui-confirm-body"><p id="ui-confirm-message" class="ui-confirm-message"></p></div>' +
+        '<div class="ui-confirm-footer">' +
+        '<button type="button" id="ui-confirm-cancel-btn" class="btn btn-secondary">Cancel</button>' +
+        '<button type="button" id="ui-confirm-ok-btn" class="btn btn-primary">Confirm</button>' +
+        "</div>" +
+        "</div>";
+      document.body.appendChild(backdrop);
+    }
+    return {
+      backdrop,
+      titleEl: el("ui-confirm-title"),
+      msgEl: el("ui-confirm-message"),
+      cancelBtn: el("ui-confirm-cancel-btn"),
+      okBtn: el("ui-confirm-ok-btn"),
+    };
+  }
+
+  function uiConfirm(message, options = {}) {
+    if (typeof activeConfirmCleanup === "function") {
+      activeConfirmCleanup(false);
+    }
+
+    const opts = options && typeof options === "object" ? options : {};
+    const { backdrop, titleEl, msgEl, cancelBtn, okBtn } = ensureConfirmModalElements();
+    const prevFocus = document.activeElement;
+
+    if (titleEl) {
+      titleEl.textContent =
+        typeof opts.title === "string" && opts.title.trim() ? opts.title.trim() : "Confirm Action";
+    }
+    if (msgEl) {
+      msgEl.textContent = message == null ? "" : String(message);
+    }
+    if (cancelBtn) {
+      cancelBtn.textContent =
+        typeof opts.cancelText === "string" && opts.cancelText.trim()
+          ? opts.cancelText.trim()
+          : "Cancel";
+    }
+    if (okBtn) {
+      okBtn.textContent =
+        typeof opts.confirmText === "string" && opts.confirmText.trim()
+          ? opts.confirmText.trim()
+          : "Confirm";
+      okBtn.className = opts.danger ? "btn btn-danger" : "btn btn-primary";
+    }
+
+    backdrop.classList.remove("hidden");
+
+    return new Promise((resolve) => {
+      let settled = false;
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        backdrop.classList.add("hidden");
+        document.removeEventListener("keydown", onKeyDown, true);
+        backdrop.removeEventListener("click", onBackdropClick);
+        cancelBtn?.removeEventListener("click", onCancel);
+        okBtn?.removeEventListener("click", onConfirm);
+        if (activeConfirmCleanup === finish) {
+          activeConfirmCleanup = null;
+        }
+        if (prevFocus && typeof prevFocus.focus === "function") {
+          try {
+            prevFocus.focus();
+          } catch (_) {
+            // Ignore detached element focus failures
+          }
+        }
+        resolve(Boolean(result));
+      };
+
+      const onCancel = () => finish(false);
+      const onConfirm = () => finish(true);
+      const onBackdropClick = (e) => {
+        if (e.target === backdrop) {
+          finish(false);
+        }
+      };
+      const onKeyDown = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(false);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(document.activeElement !== cancelBtn);
+        } else if (e.key === "Tab" && cancelBtn && okBtn) {
+          if (e.shiftKey && document.activeElement === cancelBtn) {
+            e.preventDefault();
+            okBtn.focus();
+          } else if (!e.shiftKey && document.activeElement === okBtn) {
+            e.preventDefault();
+            cancelBtn.focus();
+          }
+        }
+      };
+
+      activeConfirmCleanup = finish;
+      cancelBtn?.addEventListener("click", onCancel);
+      okBtn?.addEventListener("click", onConfirm);
+      backdrop.addEventListener("click", onBackdropClick);
+      document.addEventListener("keydown", onKeyDown, true);
+
+      window.requestAnimationFrame(() => {
+        if (settled) return;
+        if (opts.danger && cancelBtn) {
+          cancelBtn.focus();
+        } else if (okBtn) {
+          okBtn.focus();
+        }
+      });
+    });
+  }
+
   const shared = {
     el,
     escapeHtml,
@@ -272,6 +416,7 @@
     dismissToast,
     showToast,
     getNoticeQueue,
+    uiConfirm,
     apiFetch,
     setButtonLoading,
     withButtonSpinner,
@@ -279,6 +424,7 @@
     on,
   };
 
+  window.uiConfirm = uiConfirm;
   window.PauseResumeCommon = shared;
   window.PauseResume = window.PauseResume || {};
   Object.assign(window.PauseResume, shared);

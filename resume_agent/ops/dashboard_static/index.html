@@ -21,20 +21,22 @@
       </div>
       <nav class="tabs" aria-label="Dashboard sections">
         <button type="button" class="tab-btn" data-tab="jobs">Jobs</button>
-        <button type="button" class="tab-btn" data-tab="analytics">Analytics</button>
-        <button type="button" class="tab-btn" data-tab="vault">Form Responses</button>
         <button type="button" class="tab-btn" data-tab="resume-bank">Profile</button>
         <button type="button" class="tab-btn" data-tab="filters">Filters</button>
         <button type="button" class="tab-btn" data-tab="boards">Sources</button>
+        <button type="button" class="tab-btn" data-tab="vault">Form Responses</button>
+        <button type="button" class="tab-btn" data-tab="analytics">Analytics</button>
         <button type="button" class="tab-btn" data-tab="operations">Operations</button>
-        <button type="button" class="tab-btn" data-tab="ops">Settings</button>
       </nav>
       <div class="topbar-right-controls">
-        <section id="topbar-quota-bar" class="topbar-quota-bar topbar-quota-compact" aria-label="AI Quota" tabindex="0">
-          <span class="quota-bar-label">AI Quota</span>
+        <section id="topbar-quota-bar" class="topbar-quota-bar topbar-quota-compact" aria-label="AI Quota" aria-haspopup="true" aria-expanded="false" tabindex="0">
+          <span class="quota-bar-label">AI<span class="quota-bar-label-ext"> Quota</span></span>
           <div id="topbar-quota-groups" class="quota-groups">
             <span class="quota-muted">Loading...</span>
           </div>
+          <svg class="topbar-chevron-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
           <div id="topbar-quota-popover" class="topbar-popover quota-detail-popover hidden" role="dialog" aria-label="AI Quota details"></div>
         </section>
 
@@ -43,6 +45,9 @@
             <span class="notif-pill-dot" aria-hidden="true"></span>
             <span class="notif-title" id="tile-notifications-title">All clear</span>
             <span id="tile-notifications-badge" class="notif-count-badge hidden"></span>
+            <svg class="topbar-chevron-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
           </button>
           <button type="button" id="tile-notifications-dismiss" class="notif-dismiss-btn hidden" aria-label="Dismiss notification" title="Dismiss">&times;</button>
           <span id="tile-notifications-meta" class="sr-only">No notifications</span>
@@ -50,6 +55,12 @@
         </div>
 
         <div class="topbar-actions">
+          <button type="button" id="topbar-settings-btn" class="btn btn-secondary icon-btn" data-tab-target="ops" aria-label="Settings" title="Settings">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
           <button type="button" id="theme-toggle-btn" class="btn btn-secondary icon-btn" aria-label="Toggle color theme" aria-pressed="false" title="Toggle color theme">
             <svg class="theme-icon-sun hidden" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="4"></circle>
@@ -104,6 +115,14 @@
                 <label class="qa-control-label" for="qa-ctl-discover-runtime">Time Limit</label>
                 <div class="qa-combo-slot" id="qa-slot-discover-runtime"></div>
               </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-discover-cache-ttl">Cache Expiry</label>
+                <div class="qa-combo-slot" id="qa-slot-discover-cache-ttl"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-discover-stale-days">Mark Stale</label>
+                <div class="qa-combo-slot" id="qa-slot-discover-stale-days"></div>
+              </div>
             </div>
           </div>
         </div>
@@ -145,7 +164,7 @@
             <div class="qa-head">
               <span class="qa-title-wrap">
                 <span class="qa-title">AI Filter</span>
-                <svg class="qa-ai-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
+                <svg class="qa-ai-icon ai-sparkle-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
               </span>
               <span class="quick-action-spinner hidden" aria-hidden="true"></span>
             </div>
@@ -158,8 +177,12 @@
           <div class="qa-controls-popover hidden" role="dialog" aria-label="AI Filter settings">
             <div class="qa-controls">
               <div class="qa-control-row">
-                <label class="qa-control-label" for="qa-ctl-aifilter-batch">Batch</label>
+                <label class="qa-control-label" for="qa-ctl-aifilter-batch">Max Jobs</label>
                 <div class="qa-combo-slot" id="qa-slot-aifilter-batch"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-aifilter-fit-batch">Batch Size</label>
+                <div class="qa-combo-slot" id="qa-slot-aifilter-fit-batch"></div>
               </div>
               <div class="qa-control-row">
                 <label class="qa-control-label" for="qa-ctl-aifilter-profile">Profile</label>
@@ -179,7 +202,7 @@
             <div class="qa-head">
               <span class="qa-title-wrap">
                 <span class="qa-title">Tailor</span>
-                <svg class="qa-ai-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
+                <svg class="qa-ai-icon ai-sparkle-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
               </span>
               <span class="quick-action-spinner hidden" aria-hidden="true"></span>
             </div>
@@ -192,8 +215,28 @@
           <div class="qa-controls-popover hidden" role="dialog" aria-label="Tailor settings">
             <div class="qa-controls">
               <div class="qa-control-row">
-                <label class="qa-control-label" for="qa-ctl-tailor-batch">Batch</label>
+                <label class="qa-control-label" for="qa-ctl-tailor-batch">Max Jobs</label>
                 <div class="qa-combo-slot" id="qa-slot-tailor-batch"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-tailor-inner-batch">Batch Size</label>
+                <div class="qa-combo-slot" id="qa-slot-tailor-inner-batch"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-tailor-include-unfiltered">Allow w/o AI</label>
+                <div class="qa-combo-slot" id="qa-slot-tailor-include-unfiltered"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-tailor-stale-check">Stale Check</label>
+                <div class="qa-combo-slot" id="qa-slot-tailor-stale-check"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-tailor-multi-page">Multi-Page</label>
+                <div class="qa-combo-slot" id="qa-slot-tailor-multi-page"></div>
+              </div>
+              <div class="qa-control-row" id="qa-row-tailor-max-pages">
+                <label class="qa-control-label" for="qa-ctl-tailor-max-pages">Max Pages</label>
+                <div class="qa-combo-slot" id="qa-slot-tailor-max-pages"></div>
               </div>
             </div>
           </div>
@@ -205,7 +248,7 @@
             <div class="qa-head">
               <span class="qa-title-wrap">
                 <span class="qa-title">Apply</span>
-                <svg class="qa-ai-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
+                <svg class="qa-ai-icon ai-sparkle-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="Uses AI" title="Uses AI"><title>Uses AI</title><path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2ZM19 15L20.1 17.9L23 19L20.1 20.1L19 23L17.9 20.1L15 19L17.9 17.9L19 15Z"/></svg>
               </span>
               <span class="quick-action-spinner hidden" aria-hidden="true"></span>
             </div>
@@ -218,12 +261,32 @@
           <div class="qa-controls-popover hidden" role="dialog" aria-label="Apply settings">
             <div class="qa-controls">
               <div class="qa-control-row">
-                <label class="qa-control-label" for="qa-ctl-apply-batch">Batch</label>
+                <label class="qa-control-label" for="qa-ctl-apply-batch">Batch Limit</label>
                 <div class="qa-combo-slot" id="qa-slot-apply-batch"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-apply-tabs">Parallel Tabs</label>
+                <div class="qa-combo-slot" id="qa-slot-apply-tabs"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-apply-run-drafting">Run Drafting</label>
+                <div class="qa-combo-slot" id="qa-slot-apply-run-drafting"></div>
               </div>
               <div class="qa-control-row">
                 <label class="qa-control-label" for="qa-ctl-apply-draft">AI Draft</label>
                 <div class="qa-combo-slot" id="qa-slot-apply-draft"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-apply-forbid-emdash">No Em-Dash</label>
+                <div class="qa-combo-slot" id="qa-slot-apply-forbid-emdash"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-apply-max-words">Max Words</label>
+                <div class="qa-combo-slot" id="qa-slot-apply-max-words"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-apply-sim-thresh">Reuse Thresh</label>
+                <div class="qa-combo-slot" id="qa-slot-apply-sim-thresh"></div>
               </div>
             </div>
           </div>
@@ -256,6 +319,30 @@
                     <label class="qa-maint-opt"><input type="checkbox" value="health_check"> Check Setup Health</label>
                   </div>
                 </div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-maint-stale-review">Stale Review</label>
+                <div class="qa-combo-slot" id="qa-slot-maint-stale-review"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-maint-followup-days">Follow-Up</label>
+                <div class="qa-combo-slot" id="qa-slot-maint-followup-days"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-maint-ghosted-days">Ghosted</label>
+                <div class="qa-combo-slot" id="qa-slot-maint-ghosted-days"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-maint-backup-keep">Backups Keep</label>
+                <div class="qa-combo-slot" id="qa-slot-maint-backup-keep"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-maint-screenshot-days">Screenshots</label>
+                <div class="qa-combo-slot" id="qa-slot-maint-screenshot-days"></div>
+              </div>
+              <div class="qa-control-row">
+                <label class="qa-control-label" for="qa-ctl-maint-digest-days">Digest Keep</label>
+                <div class="qa-combo-slot" id="qa-slot-maint-digest-days"></div>
               </div>
             </div>
           </div>
@@ -1201,7 +1288,7 @@
                 <textarea id="rb-import-tex-input" rows="10" class="mono rb-code-textarea" placeholder="Paste complete .tex source here..."></textarea>
                 <label class="rb-checkbox-label">
                   <input type="checkbox" id="rb-import-smart-toggle">
-                  <span>Smart Import (LLM structural extraction with strict verbatim bullet check)</span>
+                  <span>Smart Import (AI structural extraction with strict verbatim bullet check)</span>
                 </label>
               </div>
             </div>
@@ -1317,7 +1404,7 @@
 
             <div class="ops-subsection">
               <h3>4. AI Fit Filtering</h3>
-              <p class="muted">Runs LLM fit scoring on <span class="mono">PREFILTER_PASSED</span> jobs to promote matches to <span class="mono">AI_FILTER_PASSED</span>.</p>
+              <p class="muted">Runs AI fit scoring on <span class="mono">PREFILTER_PASSED</span> jobs to promote matches to <span class="mono">AI_FILTER_PASSED</span>.</p>
               <div class="ops-inline-row">
                 <div class="action-buttons" id="ops-ai-filter-presets">
                   <button type="button" class="btn btn-secondary btn-sm" data-ai-filter-max="5">Filter 5</button>
@@ -1350,7 +1437,7 @@
                 <input type="checkbox" id="ops-tailor-include-unfiltered">
                 <span>Include jobs not yet AI-filtered</span>
               </label>
-              <small class="muted">When enabled, tailoring runs on <span class="mono">PREFILTER_PASSED</span> jobs without LLM fit scoring.</small>
+              <small class="muted">When enabled, tailoring runs on <span class="mono">PREFILTER_PASSED</span> jobs without AI fit scoring.</small>
             </div>
 
             <div class="ops-subsection">
@@ -1481,6 +1568,21 @@
       <div id="settings-config-panels"></div>
     </section>
   </main>
+
+  <div id="ui-confirm-modal" class="ui-confirm-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ui-confirm-title" aria-describedby="ui-confirm-message">
+    <div class="ui-confirm-dialog">
+      <div class="ui-confirm-header">
+        <h2 id="ui-confirm-title" class="ui-confirm-title">Confirm Action</h2>
+      </div>
+      <div class="ui-confirm-body">
+        <p id="ui-confirm-message" class="ui-confirm-message"></p>
+      </div>
+      <div class="ui-confirm-footer">
+        <button type="button" id="ui-confirm-cancel-btn" class="btn btn-secondary">Cancel</button>
+        <button type="button" id="ui-confirm-ok-btn" class="btn btn-primary">Confirm</button>
+      </div>
+    </div>
+  </div>
 
   <script src="/static/common.js"></script>
   <script src="/static/action_spinner.js"></script>

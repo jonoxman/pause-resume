@@ -179,14 +179,17 @@ def test_top_level_nav_order_and_assets(tmp_path: Path) -> None:
     ]
     assert tab_buttons == [
         ("jobs", "Jobs"),
-        ("analytics", "Analytics"),
-        ("vault", "Form Responses"),
         ("resume-bank", "Profile"),
         ("filters", "Filters"),
         ("boards", "Sources"),
+        ("vault", "Form Responses"),
+        ("analytics", "Analytics"),
         ("operations", "Operations"),
-        ("ops", "Settings"),
     ]
+    settings_gear = tracker.by_id("topbar-settings-btn")
+    assert settings_gear is not None
+    assert settings_gear["tag"] == "button"
+    assert settings_gear["attrs"].get("data-tab-target") == "ops"
 
 
 def test_operations_tab_dom_and_exclusion_of_digest_and_runs(tmp_path: Path) -> None:
@@ -720,8 +723,9 @@ def test_browser_non_persistent_theme_and_nav_analytics_ops_settings_flows(
             assert "Job history cleared" in page.locator("#action-notice-message").inner_text()
 
             # 4. Settings tab: default ai-pipeline, no operations subtab, AI Instructions save/reset, System scheduler
-            page.click('.tab-btn[data-tab="ops"]')
+            page.click("#topbar-settings-btn")
             page.wait_for_selector("#tab-ops.active")
+            assert "active" in (page.locator("#topbar-settings-btn").get_attribute("class") or "").split()
             page.wait_for_selector("#settings-subtabs-bar .rb-subtab-btn")
             assert page.locator('#settings-subtabs-bar [data-subtab="operations"]').count() == 0
             assert page.locator('#settings-subtabs-bar [data-subtab="ai-pipeline"].active').count() == 1

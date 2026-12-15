@@ -202,6 +202,10 @@
     if (brandBtn) {
       brandBtn.classList.toggle("active", tab === "home");
     }
+    const settingsBtn = el("topbar-settings-btn");
+    if (settingsBtn) {
+      settingsBtn.classList.toggle("active", tab === "ops");
+    }
     document.querySelectorAll(".tab-panel").forEach((p) => {
       p.classList.toggle("active", p.id === `tab-${tab}`);
     });
@@ -700,9 +704,10 @@
         window.requestAnimationFrame(evaluatePriorityNav);
       });
       ro.observe(containerEl);
-    } else {
-      window.addEventListener("resize", evaluatePriorityNav);
     }
+    window.addEventListener("resize", () => {
+      window.requestAnimationFrame(evaluatePriorityNav);
+    });
     window.addEventListener("pause-resume:rb-subtab", () => {
       window.requestAnimationFrame(evaluatePriorityNav);
     });
@@ -758,6 +763,13 @@
           handlers.onTabClick(tab);
         }
       });
+    });
+
+    el("topbar-settings-btn")?.addEventListener("click", () => {
+      activateTab("ops");
+      if (handlers && typeof handlers.onTabClick === "function") {
+        handlers.onTabClick("ops");
+      }
     });
 
     document.querySelectorAll(".kpi-card[data-jump-tab]").forEach((card) => {

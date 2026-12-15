@@ -55,11 +55,113 @@
     return row;
   }
 
-  function createCompactPctSpan(prefix, rawPct) {
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  function extractProviderName(defaultModel, group) {
+    const raw = String(defaultModel || "").trim();
+    if (raw) {
+      const low = raw.toLowerCase();
+      if (low.includes("gemini")) return "gemini";
+      if (low.includes("claude")) return "claude";
+      if (low.includes("gpt")) return "gpt";
+      if (low.includes("openai")) return "openai";
+      if (low.includes("anthropic")) return "anthropic";
+      if (raw.includes("/")) return raw.split("/")[0].toLowerCase();
+      if (raw.includes("-")) return raw.split("-")[0].toLowerCase();
+      return low;
+    }
+    const fam = String(group?.family || "").trim();
+    if (fam) {
+      if (fam.toLowerCase() === "claude_gpt") return "claude";
+      return fam;
+    }
+    return String(group?.name || group?.label || "AI");
+  }
+
+  function formatRelativeResetTime(rawReset, nowMs = Date.now()) {
+    if (rawReset === null || rawReset === undefined) return "";
+    const text = String(rawReset).trim();
+    if (!text) return "";
+
+    const parsedMs = Date.parse(text);
+    if (!Number.isFinite(parsedMs)) {
+      return /^in\s+/i.test(text) ? `Resets ${text}` : `Resets ${text}`;
+    }
+
+    const diffSec = Math.round((parsedMs - nowMs) / 1000);
+    if (diffSec <= 0) {
+      return "Resets soon";
+    }
+    if (diffSec < 60) {
+      return "Resets in less than a minute";
+    }
+
+    const totalMins = Math.round(diffSec / 60);
+    if (totalMins < 60) {
+      return `Resets in ${totalMins} ${totalMins === 1 ? "minute" : "minutes"}`;
+    }
+
+    const totalHours = Math.floor(totalMins / 60);
+    const remMins = totalMins % 60;
+    if (totalHours < 24) {
+      if (remMins === 0) {
+        return `Resets in ${totalHours} ${totalHours === 1 ? "hour" : "hours"}`;
+      }
+      if (totalHours < 6) {
+        return `Resets in ${totalHours} ${totalHours === 1 ? "hour" : "hours"} ${remMins} ${remMins === 1 ? "minute" : "minutes"}`;
+      }
+      const roundedHours = Math.round(totalMins / 60);
+      return `Resets in ${roundedHours} ${roundedHours === 1 ? "hour" : "hours"}`;
+    }
+
+    const days = Math.floor(totalHours / 24);
+    const remHours = totalHours % 24;
+    if (remHours === 0) {
+      return `Resets in ${days} ${days === 1 ? "day" : "days"}`;
+    }
+    return `Resets in ${days} ${days === 1 ? "day" : "days"} ${remHours} ${remHours === 1 ? "hour" : "hours"}`;
+  }
+
+  function createQuotaPeriodSvg(kind) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", `quota-icon ${kind === "weekly" ? "quota-icon-weekly" : "quota-icon-5h"}`);
+    svg.setAttribute("width", "12");
+    svg.setAttribute("height", "12");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+
+    if (kind === "weekly") {
+      svg.innerHTML =
+        '<rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>' +
+        '<line x1="16" y1="2" x2="16" y2="6"></line>' +
+        '<line x1="8" y1="2" x2="8" y2="6"></line>' +
+        '<line x1="3" y1="10" x2="21" y2="10"></line>' +
+        '<path d="M9.5 13.5h5l-3.5 6"></path>';
+    } else {
+      svg.innerHTML =
+        '<circle cx="12" cy="12" r="9"></circle>' +
+        '<polyline points="12 7 12 12 15.5 14"></polyline>';
+    }
+    return svg;
+  }
+
+  function createCompactPctSpan(kind, rawPct) {
     const pct = Math.max(0, Math.min(100, Math.round(rawPct)));
+    const label = kind === "weekly" ? "Weekly" : "5-Hour";
     const span = document.createElement("span");
     span.className = `quota-compact-item quota-metric ${quotaColorClass(pct)}`;
-    span.textContent = `${prefix}:${pct}%`;
+    span.title = `${label}: ${pct}%`;
+    span.setAttribute("aria-label", `${label}: ${pct}%`);
+    span.appendChild(createQuotaPeriodSvg(kind));
+    const pctText = document.createElement("span");
+    pctText.className = "quota-compact-pct";
+    pctText.textContent = `${pct}%`;
+    span.appendChild(pctText);
     return span;
   }
 
@@ -114,7 +216,8 @@
         if (g.five_hour_resets) {
           const rst = document.createElement("span");
           rst.className = "quota-reset-meta";
-          rst.textContent = `Resets ${g.five_hour_resets}`;
+          rst.textContent = formatRelativeResetTime(g.five_hour_resets);
+          rst.title = String(g.five_hour_resets);
           row.appendChild(rst);
         }
         stack.appendChild(row);
@@ -125,7 +228,8 @@
         if (g.weekly_resets) {
           const rst = document.createElement("span");
           rst.className = "quota-reset-meta";
-          rst.textContent = `Resets ${g.weekly_resets}`;
+          rst.textContent = formatRelativeResetTime(g.weekly_resets);
+          rst.title = String(g.weekly_resets);
           row.appendChild(rst);
         }
         stack.appendChild(row);
@@ -164,7 +268,7 @@
 
       const nameEl = document.createElement("span");
       nameEl.className = "quota-group-name";
-      nameEl.textContent = data.default_model || g.family || g.name || g.label || "Model";
+      nameEl.textContent = extractProviderName(data.default_model, g);
       pill.appendChild(nameEl);
 
       const stack = document.createElement("div");
@@ -179,7 +283,7 @@
 
       if (typeof weekly === "number" && Number.isFinite(weekly)) {
         stack.appendChild(createQuotaBarRow("Weekly", weekly));
-        compact.appendChild(createCompactPctSpan("Wk", weekly));
+        compact.appendChild(createCompactPctSpan("weekly", weekly));
       }
 
       if (typeof fiveHour === "number" && Number.isFinite(fiveHour)) {
@@ -240,9 +344,30 @@
     if (!bar || !popover || bar.dataset.popoverBound) return;
     bar.dataset.popoverBound = "1";
 
+    const syncPopoverWidth = () => {
+      const barRect = bar.getBoundingClientRect();
+      if (barRect.width > 0) {
+        popover.style.minWidth = `${Math.ceil(barRect.width)}px`;
+      }
+      popover.style.right = "0";
+      popover.style.left = "auto";
+      const popRect = popover.getBoundingClientRect();
+      if (popRect.left < 8) {
+        popover.style.right = `${Math.floor(popRect.left - 8)}px`;
+      }
+    };
+
     const setOpen = (open) => {
       popover.classList.toggle("hidden", !open);
       bar.classList.toggle("is-popover-open", open);
+      bar.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) {
+        syncPopoverWidth();
+      } else {
+        popover.style.minWidth = "";
+        popover.style.right = "";
+        popover.style.left = "";
+      }
     };
 
     bar.addEventListener("click", (e) => {
@@ -262,6 +387,11 @@
         setOpen(false);
       }
     });
+    window.addEventListener("resize", () => {
+      if (!popover.classList.contains("hidden")) {
+        syncPopoverWidth();
+      }
+    });
   }
 
   if (document.readyState === "loading") {
@@ -274,5 +404,7 @@
   window.PauseResumeQuota = {
     renderQuotaBar,
     loadQuota,
+    extractProviderName,
+    formatRelativeResetTime,
   };
 })();

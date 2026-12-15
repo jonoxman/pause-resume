@@ -380,6 +380,101 @@
     });
   }
 
+  function formatRelativeTimeAgo(isoTimestamp, nowMs = Date.now()) {
+    if (!isoTimestamp) return null;
+    const ms = Date.parse(String(isoTimestamp));
+    if (!Number.isFinite(ms)) return null;
+    const diffSec = Math.max(0, Math.round((nowMs - ms) / 1000));
+    if (diffSec < 60) return "just now";
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) {
+      return `${mins} ${mins === 1 ? "minute" : "minutes"} ago`;
+    }
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) {
+      return `${hours} ${hours === 1 ? "hour" : "hours"} ago`;
+    }
+    const days = Math.floor(hours / 24);
+    return `${days} ${days === 1 ? "day" : "days"} ago`;
+  }
+
+  function lastRanPhrase(lastRunAt) {
+    const ago = formatRelativeTimeAgo(lastRunAt);
+    if (!ago) return "Never run";
+    return ago === "just now" ? "Last ran just now" : `Last ran ${ago}`;
+  }
+
+  function pluralizeNoun(count, singular, plural = `${singular}s`) {
+    const n = Number(count) || 0;
+    return `${n} ${n === 1 ? singular : plural}`;
+  }
+
+  function cleanStaticPhrasing(text) {
+    return String(text || "")
+      .replace(/(\d+)\s+([a-zA-Z]+)\(s\)/g, (_, num, word) =>
+        pluralizeNoun(Number(num), word),
+      )
+      .replace(/\s*\(\s*(?:<=|>=|<|>)\s*\d+\s*\)/g, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+  }
+
+  function formatQuickActionTooltip(_action, st) {
+    if (!st || typeof st !== "object") return "";
+    const raw = typeof st.reason === "string" ? st.reason.trim() : "";
+    const hasLastRun = Boolean(st.last_run_at && formatRelativeTimeAgo(st.last_run_at));
+
+    if (!raw) {
+      return hasLastRun ? `${lastRanPhrase(st.last_run_at)}.` : "";
+    }
+
+    if (raw === "Ran recently and succeeded.") {
+      return hasLastRun
+        ? `${lastRanPhrase(st.last_run_at)} (succeeded).`
+        : "Last run succeeded.";
+    }
+    if (raw === "Never run yet.") {
+      return "Never run.";
+    }
+    if (/^Last run was \d+d ago/i.test(raw)) {
+      return hasLastRun
+        ? `${lastRanPhrase(st.last_run_at)} — due for a refresh.`
+        : cleanStaticPhrasing(raw);
+    }
+    if (raw === "Last run did not complete successfully.") {
+      if (hasLastRun) {
+        return `Last run failed (${formatRelativeTimeAgo(st.last_run_at)}).`;
+      }
+      return "Last run did not complete successfully.";
+    }
+
+    let m = raw.match(/^(\d+)\s+eligible\s+job\(s\)\s+waiting\s*\([^)]*\)\.?$/i);
+    if (m) {
+      const cnt = Number(m[1]);
+      const jobsLabel = `${cnt} eligible ${cnt === 1 ? "job" : "jobs"}`;
+      return hasLastRun
+        ? `${jobsLabel} waiting. ${lastRanPhrase(st.last_run_at)}.`
+        : `${jobsLabel} waiting.`;
+    }
+
+    m = raw.match(/^(\d+)\s+eligible\s+job\(s\)\s+waiting;\s*not run yet\.?$/i);
+    if (m) {
+      const cnt = Number(m[1]);
+      const jobsLabel = `${cnt} eligible ${cnt === 1 ? "job" : "jobs"}`;
+      return `${jobsLabel} waiting — never run.`;
+    }
+
+    m = raw.match(/^Ran recently;\s*(\d+)\s+job\(s\)\s+waiting\s*\([^)]*\)\.?$/i);
+    if (m) {
+      const cnt = Number(m[1]);
+      const jobsLabel = pluralizeNoun(cnt, "job");
+      const ran = hasLastRun ? lastRanPhrase(st.last_run_at) : "Completed recently";
+      return `${ran}; ${jobsLabel} waiting.`;
+    }
+
+    return cleanStaticPhrasing(raw);
+  }
+
   function applyActionStatuses(summary) {
     const rawStatuses = summary?.action_statuses || {};
     state.actionStatuses = rawStatuses;
@@ -390,8 +485,11 @@
       tile.classList.remove("qa-status-green", "qa-status-yellow", "qa-status-red");
       if (st && (st.color === "green" || st.color === "yellow" || st.color === "red")) {
         tile.classList.add(`qa-status-${st.color}`);
-        if (st.reason) {
-          tile.title = st.reason;
+        const tooltip = formatQuickActionTooltip(action, st);
+        if (tooltip) {
+          tile.title = tooltip;
+        } else {
+          tile.removeAttribute("title");
         }
       } else {
         tile.removeAttribute("title");
@@ -610,57 +708,100 @@
   async function saveQuickSettings(patch) {
     try {
       let res = null;
-      const resp = await fetch("/api/ops/quick-settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
-      if (resp.ok) {
-        res = await resp.json().catch(() => null);
-      } else if (resp.status === 404 || resp.status === 405 || resp.status === 501) {
-        // Fallback to PUT /api/settings and/or PUT /api/filters
-        if (patch.pipeline || patch.apply || patch.answer_drafting) {
-          const nextSettings = structuredClone(state.settings || {});
-          if (patch.pipeline) {
-            nextSettings.pipeline = { ...(nextSettings.pipeline || {}), ...patch.pipeline };
-          }
-          if (patch.apply) {
-            nextSettings.apply = { ...(nextSettings.apply || {}), ...patch.apply };
-          }
-          if (patch.answer_drafting) {
-            nextSettings.answer_drafting = {
-              ...(nextSettings.answer_drafting || {}),
-              ...patch.answer_drafting,
-            };
-          }
-          res = await requestJson("/api/settings", {
-            method: "PUT",
-            body: JSON.stringify(nextSettings),
-          });
+      const hasFullOnlySections = Boolean(patch.lifecycle || patch.maintenance);
+      const hasQuickSections = Boolean(
+        patch.pipeline || patch.apply || patch.answer_drafting || patch.filters,
+      );
+
+      if (hasFullOnlySections) {
+        const nextSettings = structuredClone(state.settings || {});
+        if (patch.pipeline) {
+          nextSettings.pipeline = { ...(nextSettings.pipeline || {}), ...patch.pipeline };
         }
-        if (patch.filters) {
-          const nextFilters = structuredClone(state.filters || {});
-          if (patch.filters.active_profile) {
-            nextFilters.active_profile = patch.filters.active_profile;
-          }
-          const activeProf = nextFilters.active_profile || "default";
-          nextFilters.profiles = nextFilters.profiles || {};
-          nextFilters.profiles[activeProf] = nextFilters.profiles[activeProf] || {};
-          if (patch.filters.min_resume_match_score !== undefined) {
-            nextFilters.profiles[activeProf].min_resume_match_score =
-              patch.filters.min_resume_match_score;
-          }
-          if (patch.filters.min_llm_fit_score !== undefined) {
-            nextFilters.profiles[activeProf].min_llm_fit_score = patch.filters.min_llm_fit_score;
-          }
-          await requestJson("/api/filters", {
-            method: "PUT",
-            body: JSON.stringify(nextFilters),
-          });
+        if (patch.apply) {
+          nextSettings.apply = { ...(nextSettings.apply || {}), ...patch.apply };
         }
-      } else {
-        const errData = await resp.json().catch(() => ({}));
-        throw new Error(errData.detail || errData.message || `HTTP ${resp.status}`);
+        if (patch.answer_drafting) {
+          nextSettings.answer_drafting = {
+            ...(nextSettings.answer_drafting || {}),
+            ...patch.answer_drafting,
+          };
+        }
+        if (patch.lifecycle) {
+          nextSettings.lifecycle = { ...(nextSettings.lifecycle || {}), ...patch.lifecycle };
+        }
+        if (patch.maintenance) {
+          nextSettings.maintenance = {
+            ...(nextSettings.maintenance || {}),
+            ...patch.maintenance,
+          };
+        }
+        res = await requestJson("/api/settings", {
+          method: "PUT",
+          body: JSON.stringify(nextSettings),
+        });
+      }
+
+      if (hasQuickSections) {
+        const quickPatch = {};
+        if (patch.pipeline) quickPatch.pipeline = patch.pipeline;
+        if (patch.apply) quickPatch.apply = patch.apply;
+        if (patch.answer_drafting) quickPatch.answer_drafting = patch.answer_drafting;
+        if (patch.filters) quickPatch.filters = patch.filters;
+
+        const resp = await fetch("/api/ops/quick-settings", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(quickPatch),
+        });
+        if (resp.ok) {
+          res = await resp.json().catch(() => null);
+        } else if (resp.status === 404 || resp.status === 405 || resp.status === 501) {
+          // Fallback to PUT /api/settings and/or PUT /api/filters
+          if (quickPatch.pipeline || quickPatch.apply || quickPatch.answer_drafting) {
+            const nextSettings = structuredClone(state.settings || {});
+            if (quickPatch.pipeline) {
+              nextSettings.pipeline = { ...(nextSettings.pipeline || {}), ...quickPatch.pipeline };
+            }
+            if (quickPatch.apply) {
+              nextSettings.apply = { ...(nextSettings.apply || {}), ...quickPatch.apply };
+            }
+            if (quickPatch.answer_drafting) {
+              nextSettings.answer_drafting = {
+                ...(nextSettings.answer_drafting || {}),
+                ...quickPatch.answer_drafting,
+              };
+            }
+            res = await requestJson("/api/settings", {
+              method: "PUT",
+              body: JSON.stringify(nextSettings),
+            });
+          }
+          if (quickPatch.filters) {
+            const nextFilters = structuredClone(state.filters || {});
+            if (quickPatch.filters.active_profile) {
+              nextFilters.active_profile = quickPatch.filters.active_profile;
+            }
+            const activeProf = nextFilters.active_profile || "default";
+            nextFilters.profiles = nextFilters.profiles || {};
+            nextFilters.profiles[activeProf] = nextFilters.profiles[activeProf] || {};
+            if (quickPatch.filters.min_resume_match_score !== undefined) {
+              nextFilters.profiles[activeProf].min_resume_match_score =
+                quickPatch.filters.min_resume_match_score;
+            }
+            if (quickPatch.filters.min_llm_fit_score !== undefined) {
+              nextFilters.profiles[activeProf].min_llm_fit_score =
+                quickPatch.filters.min_llm_fit_score;
+            }
+            await requestJson("/api/filters", {
+              method: "PUT",
+              body: JSON.stringify(nextFilters),
+            });
+          }
+        } else {
+          const errData = await resp.json().catch(() => ({}));
+          throw new Error(errData.detail || errData.message || `HTTP ${resp.status}`);
+        }
       }
 
       if (res?.settings) state.settings = res.settings;
@@ -726,6 +867,40 @@
       },
     });
 
+    state.controls.discoverCacheTtl = mountComboControl({
+      slotId: "qa-slot-discover-cache-ttl",
+      selectId: "qa-ctl-discover-cache-ttl",
+      min: 0,
+      formatCustom: (v) => `${v}d`,
+      presets: [
+        { value: "7", label: "7d" },
+        { value: "14", label: "14d" },
+        { value: "30", label: "30d" },
+        { value: "60", label: "60d" },
+      ],
+      onChange: (val) => {
+        const parsed = Math.max(0, Number(val) || 0);
+        saveQuickSettings({ pipeline: { ingested_cache_ttl_days: parsed } });
+      },
+    });
+
+    state.controls.discoverStaleDays = mountComboControl({
+      slotId: "qa-slot-discover-stale-days",
+      selectId: "qa-ctl-discover-stale-days",
+      min: 1,
+      formatCustom: (v) => `${v}d`,
+      presets: [
+        { value: "1", label: "1d" },
+        { value: "3", label: "3d" },
+        { value: "7", label: "7d" },
+        { value: "14", label: "14d" },
+      ],
+      onChange: (val) => {
+        const parsed = Math.max(1, Number(val) || 3);
+        saveQuickSettings({ pipeline: { status_stale_days: parsed } });
+      },
+    });
+
     state.controls.prefilterBatch = mountComboControl({
       slotId: "qa-slot-prefilter-batch",
       selectId: "qa-ctl-prefilter-batch",
@@ -788,6 +963,22 @@
       },
     });
 
+    state.controls.aifilterFitBatch = mountComboControl({
+      slotId: "qa-slot-aifilter-fit-batch",
+      selectId: "qa-ctl-aifilter-fit-batch",
+      min: 1,
+      presets: [
+        { value: "5", label: "5" },
+        { value: "10", label: "10" },
+        { value: "20", label: "20" },
+        { value: "30", label: "30" },
+      ],
+      onChange: (val) => {
+        const parsed = Math.max(1, Number(val) || 10);
+        saveQuickSettings({ pipeline: { fit_batch_size: parsed } });
+      },
+    });
+
     state.controls.aifilterProfile = mountComboControl({
       slotId: "qa-slot-aifilter-profile",
       selectId: "qa-ctl-aifilter-profile",
@@ -826,7 +1017,87 @@
       ],
       onChange: (val) => {
         const parsed = Number(val) <= 0 ? 0 : Number(val);
-        saveQuickSettings({ pipeline: { tailor_batch_size: parsed, max_tailor_per_run: parsed } });
+        const patch = { max_tailor_per_run: parsed };
+        if (parsed > 0) {
+          patch.tailor_batch_size = parsed;
+        }
+        saveQuickSettings({ pipeline: patch });
+      },
+    });
+
+    state.controls.tailorInnerBatch = mountComboControl({
+      slotId: "qa-slot-tailor-inner-batch",
+      selectId: "qa-ctl-tailor-inner-batch",
+      min: 1,
+      presets: [
+        { value: "1", label: "1" },
+        { value: "3", label: "3" },
+        { value: "5", label: "5" },
+        { value: "10", label: "10" },
+      ],
+      onChange: (val) => {
+        const parsed = Math.max(1, Number(val) || 3);
+        saveQuickSettings({ pipeline: { tailor_batch_size: parsed } });
+      },
+    });
+
+    state.controls.tailorIncludeUnfiltered = mountComboControl({
+      slotId: "qa-slot-tailor-include-unfiltered",
+      selectId: "qa-ctl-tailor-include-unfiltered",
+      allowCustom: false,
+      presets: [
+        { value: "false", label: "Off" },
+        { value: "true", label: "On" },
+      ],
+      onChange: (val) => {
+        saveQuickSettings({ pipeline: { allow_tailor_without_ai_filter: val === "true" } });
+      },
+    });
+
+    state.controls.tailorStaleCheck = mountComboControl({
+      slotId: "qa-slot-tailor-stale-check",
+      selectId: "qa-ctl-tailor-stale-check",
+      allowCustom: false,
+      presets: [
+        { value: "true", label: "On" },
+        { value: "false", label: "Off" },
+      ],
+      onChange: (val) => {
+        saveQuickSettings({ pipeline: { run_stale_check_before_tailor: val === "true" } });
+      },
+    });
+
+    state.controls.tailorMultiPage = mountComboControl({
+      slotId: "qa-slot-tailor-multi-page",
+      selectId: "qa-ctl-tailor-multi-page",
+      allowCustom: false,
+      presets: [
+        { value: "false", label: "Off" },
+        { value: "true", label: "On" },
+      ],
+      onChange: (val) => {
+        const enabled = val === "true";
+        const patch = { allow_multi_page_resume: enabled };
+        if (enabled && (!state.settings?.pipeline?.max_resume_pages || state.settings.pipeline.max_resume_pages < 2)) {
+          patch.max_resume_pages = 2;
+        }
+        saveQuickSettings({ pipeline: patch });
+      },
+    });
+
+    state.controls.tailorMaxPages = mountComboControl({
+      slotId: "qa-slot-tailor-max-pages",
+      selectId: "qa-ctl-tailor-max-pages",
+      allowCustom: false,
+      presets: [
+        { value: "2", label: "2" },
+        { value: "3", label: "3" },
+        { value: "4", label: "4" },
+        { value: "5", label: "5" },
+      ],
+      onChange: (val) => {
+        const parsed = Math.min(5, Math.max(2, Number(val) || 2));
+        saveQuickSettings({ pipeline: { max_resume_pages: parsed } });
       },
     });
 
@@ -845,6 +1116,37 @@
       },
     });
 
+    state.controls.applyTabs = mountComboControl({
+      slotId: "qa-slot-apply-tabs",
+      selectId: "qa-ctl-apply-tabs",
+      min: 1,
+      max: 20,
+      presets: [
+        { value: "1", label: "1" },
+        { value: "2", label: "2" },
+        { value: "3", label: "3" },
+        { value: "5", label: "5" },
+        { value: "10", label: "10" },
+      ],
+      onChange: (val) => {
+        const parsed = Math.min(20, Math.max(1, Number(val) || 3));
+        saveQuickSettings({ apply: { parallel_tabs: parsed } });
+      },
+    });
+
+    state.controls.applyRunDrafting = mountComboControl({
+      slotId: "qa-slot-apply-run-drafting",
+      selectId: "qa-ctl-apply-run-drafting",
+      allowCustom: false,
+      presets: [
+        { value: "true", label: "On" },
+        { value: "false", label: "Off" },
+      ],
+      onChange: (val) => {
+        saveQuickSettings({ pipeline: { run_answer_drafting: val === "true" } });
+      },
+    });
+
     state.controls.applyDraft = mountComboControl({
       slotId: "qa-slot-apply-draft",
       selectId: "qa-ctl-apply-draft",
@@ -854,7 +1156,158 @@
         { value: "false", label: "Off" },
       ],
       onChange: (val) => {
-        saveQuickSettings({ answer_drafting: { enabled: val === "true" } });
+        const enabled = val === "true";
+        saveQuickSettings({ answer_drafting: { enabled, auto_draft_on_apply: enabled } });
+      },
+    });
+
+    state.controls.applyForbidEmdash = mountComboControl({
+      slotId: "qa-slot-apply-forbid-emdash",
+      selectId: "qa-ctl-apply-forbid-emdash",
+      allowCustom: false,
+      presets: [
+        { value: "true", label: "On" },
+        { value: "false", label: "Off" },
+      ],
+      onChange: (val) => {
+        saveQuickSettings({ answer_drafting: { forbid_em_dashes: val === "true" } });
+      },
+    });
+
+    state.controls.applyMaxWords = mountComboControl({
+      slotId: "qa-slot-apply-max-words",
+      selectId: "qa-ctl-apply-max-words",
+      min: 1,
+      presets: [
+        { value: "80", label: "80" },
+        { value: "120", label: "120" },
+        { value: "150", label: "150" },
+        { value: "200", label: "200" },
+      ],
+      onChange: (val) => {
+        const parsed = Math.max(1, Number(val) || 120);
+        saveQuickSettings({ answer_drafting: { max_words_default: parsed } });
+      },
+    });
+
+    state.controls.applySimThresh = mountComboControl({
+      slotId: "qa-slot-apply-sim-thresh",
+      selectId: "qa-ctl-apply-sim-thresh",
+      isFloat: true,
+      min: 0.05,
+      max: 1,
+      step: 0.01,
+      presets: [
+        { value: "0.75", label: "0.75" },
+        { value: "0.85", label: "0.85" },
+        { value: "0.88", label: "0.88" },
+        { value: "0.92", label: "0.92" },
+        { value: "0.95", label: "0.95" },
+      ],
+      onChange: (val) => {
+        const parsed = Math.min(1, Math.max(0.01, Number(val) || 0.88));
+        saveQuickSettings({ answer_drafting: { similarity_reuse_threshold: parsed } });
+      },
+    });
+
+    state.controls.maintStaleReview = mountComboControl({
+      slotId: "qa-slot-maint-stale-review",
+      selectId: "qa-ctl-maint-stale-review",
+      min: 1,
+      formatCustom: (v) => `${v}d`,
+      presets: [
+        { value: "3", label: "3d" },
+        { value: "7", label: "7d" },
+        { value: "14", label: "14d" },
+        { value: "30", label: "30d" },
+      ],
+      onChange: (val) => {
+        saveQuickSettings({ lifecycle: { stale_review_days: Math.max(1, Number(val) || 7) } });
+      },
+    });
+
+    state.controls.maintFollowupDays = mountComboControl({
+      slotId: "qa-slot-maint-followup-days",
+      selectId: "qa-ctl-maint-followup-days",
+      min: 1,
+      formatCustom: (v) => `${v}d`,
+      presets: [
+        { value: "5", label: "5d" },
+        { value: "7", label: "7d" },
+        { value: "10", label: "10d" },
+        { value: "14", label: "14d" },
+        { value: "21", label: "21d" },
+      ],
+      onChange: (val) => {
+        saveQuickSettings({ lifecycle: { followup_after_days: Math.max(1, Number(val) || 10) } });
+      },
+    });
+
+    state.controls.maintGhostedDays = mountComboControl({
+      slotId: "qa-slot-maint-ghosted-days",
+      selectId: "qa-ctl-maint-ghosted-days",
+      min: 1,
+      formatCustom: (v) => `${v}d`,
+      presets: [
+        { value: "14", label: "14d" },
+        { value: "21", label: "21d" },
+        { value: "30", label: "30d" },
+        { value: "45", label: "45d" },
+        { value: "60", label: "60d" },
+      ],
+      onChange: (val) => {
+        saveQuickSettings({ lifecycle: { ghosted_after_days: Math.max(1, Number(val) || 30) } });
+      },
+    });
+
+    state.controls.maintBackupKeep = mountComboControl({
+      slotId: "qa-slot-maint-backup-keep",
+      selectId: "qa-ctl-maint-backup-keep",
+      min: 1,
+      presets: [
+        { value: "7", label: "7" },
+        { value: "14", label: "14" },
+        { value: "30", label: "30" },
+        { value: "60", label: "60" },
+      ],
+      onChange: (val) => {
+        saveQuickSettings({ maintenance: { backup_keep_count: Math.max(1, Number(val) || 14) } });
+      },
+    });
+
+    state.controls.maintScreenshotDays = mountComboControl({
+      slotId: "qa-slot-maint-screenshot-days",
+      selectId: "qa-ctl-maint-screenshot-days",
+      min: 1,
+      formatCustom: (v) => `${v}d`,
+      presets: [
+        { value: "7", label: "7d" },
+        { value: "14", label: "14d" },
+        { value: "30", label: "30d" },
+        { value: "60", label: "60d" },
+      ],
+      onChange: (val) => {
+        saveQuickSettings({
+          maintenance: { screenshot_retention_days: Math.max(1, Number(val) || 30) },
+        });
+      },
+    });
+
+    state.controls.maintDigestDays = mountComboControl({
+      slotId: "qa-slot-maint-digest-days",
+      selectId: "qa-ctl-maint-digest-days",
+      min: 1,
+      formatCustom: (v) => `${v}d`,
+      presets: [
+        { value: "", label: "Disabled" },
+        { value: "14", label: "14d" },
+        { value: "30", label: "30d" },
+        { value: "60", label: "60d" },
+        { value: "90", label: "90d" },
+      ],
+      onChange: (val) => {
+        const parsed = val === "" || Number(val) <= 0 ? null : Math.round(Number(val));
+        saveQuickSettings({ maintenance: { digest_retention_days: parsed } });
       },
     });
 
@@ -905,8 +1358,15 @@
     }));
     const activeCfg = profilesObj[activeProfile] || {};
 
+    const p = state.settings?.pipeline || {};
+    const ad = state.settings?.answer_drafting || {};
+    const life = state.settings?.lifecycle || {};
+    const maint = state.settings?.maintenance || {};
+
     state.controls.discoverMaxNew?.setValue(getDiscoverMaxNewJobs() ?? "");
     state.controls.discoverRuntime?.setValue(getDiscoverMaxRuntimeSec() ?? "");
+    state.controls.discoverCacheTtl?.setValue(p.ingested_cache_ttl_days ?? 14);
+    state.controls.discoverStaleDays?.setValue(p.status_stale_days ?? 3);
     state.controls.prefilterBatch?.setValue(getPrefilterBatchSize());
     state.controls.prefilterProfile?.setOptions(profilePresets, activeProfile);
     if (typeof activeCfg.min_resume_match_score === "number") {
@@ -914,16 +1374,54 @@
     }
 
     state.controls.aifilterBatch?.setValue(getAiFilterMaxJobs());
+    state.controls.aifilterFitBatch?.setValue(p.fit_batch_size ?? 10);
     state.controls.aifilterProfile?.setOptions(profilePresets, activeProfile);
     if (typeof activeCfg.min_llm_fit_score === "number") {
       state.controls.aifilterScore?.setValue(activeCfg.min_llm_fit_score);
     }
 
-    state.controls.tailorBatch?.setValue(getTailorBatchSize());
+    const tailorMaxVal =
+      p.max_tailor_per_run !== undefined && p.max_tailor_per_run !== null
+        ? Number(p.max_tailor_per_run)
+        : getTailorBatchSize();
+    state.controls.tailorBatch?.setValue(
+      Number.isFinite(tailorMaxVal) && tailorMaxVal >= 0 ? Math.round(tailorMaxVal) : 3,
+    );
+    state.controls.tailorInnerBatch?.setValue(p.tailor_batch_size ?? 3);
+    state.controls.tailorIncludeUnfiltered?.setValue(
+      p.allow_tailor_without_ai_filter ? "true" : "false",
+    );
+    state.controls.tailorStaleCheck?.setValue(
+      p.run_stale_check_before_tailor === false ? "false" : "true",
+    );
+    const multiPageOn = Boolean(p.allow_multi_page_resume);
+    state.controls.tailorMultiPage?.setValue(multiPageOn ? "true" : "false");
+    state.controls.tailorMaxPages?.setValue(Math.min(5, Math.max(2, Number(p.max_resume_pages ?? 2))));
+    const maxPagesRow = byId("qa-row-tailor-max-pages");
+    if (maxPagesRow) {
+      maxPagesRow.classList.toggle("hidden", !multiPageOn);
+    }
+    if (state.controls.tailorMaxPages?.select) {
+      state.controls.tailorMaxPages.select.disabled = !multiPageOn;
+    }
 
-    const { limit } = getBatchApplyConfig();
+    const { limit, parallelTabs } = getBatchApplyConfig();
     state.controls.applyBatch?.setValue(limit);
+    state.controls.applyTabs?.setValue(parallelTabs);
+    state.controls.applyRunDrafting?.setValue(
+      p.run_answer_drafting === false ? "false" : "true",
+    );
     state.controls.applyDraft?.setValue(getAnswerDraftingEnabled() ? "true" : "false");
+    state.controls.applyForbidEmdash?.setValue(ad.forbid_em_dashes === false ? "false" : "true");
+    state.controls.applyMaxWords?.setValue(ad.max_words_default ?? 120);
+    state.controls.applySimThresh?.setValue(ad.similarity_reuse_threshold ?? 0.88);
+
+    state.controls.maintStaleReview?.setValue(life.stale_review_days ?? 7);
+    state.controls.maintFollowupDays?.setValue(life.followup_after_days ?? 10);
+    state.controls.maintGhostedDays?.setValue(life.ghosted_after_days ?? 30);
+    state.controls.maintBackupKeep?.setValue(maint.backup_keep_count ?? 14);
+    state.controls.maintScreenshotDays?.setValue(maint.screenshot_retention_days ?? 30);
+    state.controls.maintDigestDays?.setValue(maint.digest_retention_days ?? "");
 
     state.maintenanceTasks = getMaintenanceTasks();
     const maintPop = byId("qa-ctl-maint-popover");
@@ -1403,6 +1901,19 @@
           popover.classList.toggle("hidden", !willOpen);
           settingsBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
           tile.classList.toggle("is-settings-open", willOpen);
+          if (willOpen) {
+            popover.style.left = "";
+            popover.style.right = "";
+            const rect = popover.getBoundingClientRect();
+            if (rect.left < 8) {
+              popover.style.right = "auto";
+              popover.style.left = "0";
+              const shifted = popover.getBoundingClientRect();
+              if (shifted.right > window.innerWidth - 8) {
+                popover.style.left = `${Math.max(8 - tile.getBoundingClientRect().left, window.innerWidth - 8 - shifted.width - tile.getBoundingClientRect().left)}px`;
+              }
+            }
+          }
         });
       }
     });
