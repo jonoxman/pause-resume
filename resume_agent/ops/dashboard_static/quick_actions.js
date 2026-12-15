@@ -409,19 +409,50 @@
     return `${n} ${n === 1 ? singular : plural}`;
   }
 
-  function cleanStaticPhrasing(text) {
+  function stripTechnicalTerms(text) {
     return String(text || "")
-      .replace(/(\d+)\s+([a-zA-Z]+)\(s\)/g, (_, num, word) =>
-        pluralizeNoun(Number(num), word),
+      .replace(
+        /\b(?:AI_FILTER_PASSED|PREFILTER_PASSED|READY_FOR_REVIEW|REJECTED_RULES|REJECTED_LLM|CLOSED_OR_SKIPPED|DISCOVERED|TAILORED)\b/g,
+        "eligible",
       )
-      .replace(/\s*\(\s*(?:<=|>=|<|>)\s*\d+\s*\)/g, "")
+      .replace(/\bLLM\b/gi, "AI")
+      .replace(/\beligible\s+eligible\b/gi, "eligible")
       .replace(/\s{2,}/g, " ")
       .trim();
   }
 
-  function formatQuickActionTooltip(_action, st) {
+  function cleanStaticPhrasing(text) {
+    return stripTechnicalTerms(
+      String(text || "")
+        .replace(/(\d+)\s+([a-zA-Z]+)\(s\)/g, (_, num, word) =>
+          pluralizeNoun(Number(num), word),
+        )
+        .replace(/\s*\(\s*(?:<=|>=|<|>)\s*\d+\s*\)/g, ""),
+    );
+  }
+
+  function sanitizeActionReason(_action, rawReason) {
+    const raw = String(rawReason || "").trim();
+    if (!raw) return "";
+    if (
+      /^No\s+(?:AI_FILTER_PASSED|PREFILTER_PASSED)(?:\s+or\s+PREFILTER_PASSED)?\s+jobs\s+available\s+for\s+tailoring\.?$/i.test(
+        raw,
+      )
+    ) {
+      return "No eligible jobs";
+    }
+    if (/^No\s+PREFILTER_PASSED\s+jobs\s+available\.?\s*Run\s+Pre-Filter\s+first\.?$/i.test(raw)) {
+      return "No eligible jobs. Run Keyword Filter first.";
+    }
+    if (/^No\s+discovered\s+jobs\s+to\s+pre-filter\.?\s*Run\s+Discover\s+first\.?$/i.test(raw)) {
+      return "No eligible jobs. Run Find Jobs first.";
+    }
+    return stripTechnicalTerms(raw);
+  }
+
+  function formatQuickActionTooltip(action, st) {
     if (!st || typeof st !== "object") return "";
-    const raw = typeof st.reason === "string" ? st.reason.trim() : "";
+    const raw = sanitizeActionReason(action, st.reason);
     const hasLastRun = Boolean(st.last_run_at && formatRelativeTimeAgo(st.last_run_at));
 
     if (!raw) {
@@ -534,7 +565,7 @@
     }
 
     const label = ACTION_LABELS[action] || action;
-    const reason = typeof st.reason === "string" ? st.reason.trim() : "";
+    const reason = sanitizeActionReason(action, st.reason);
     const prereqLabels = prereqs.map((p) => ACTION_LABELS[normalizeTileAction(p)] || p);
     let msg = `${label} is blocked: prerequisite not met.`;
     if (reason) {

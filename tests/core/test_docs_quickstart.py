@@ -60,27 +60,37 @@ def test_readme_dashboard_quick_start_covers_full_ui_pipeline_without_cli_pipeli
 
     required_ui_steps = [
         "00_launch_dashboard.bat",
+        "slim 2-row header",
+        "action buttons bar",
+        "Settings",
         "Profile",
+        "Form Responses",
+        "Application Profile",
+        "Answer Pool",
         "Sources",
         "Filters",
         "Find Jobs",
-        "Quick Actions",
-        "Filter",
+        "Run Whole Pipeline",
+        "Keyword Filter",
+        "AI Filter",
         "Jobs",
         "Tailor",
-        "Form Responses",
+        "Apply",
         "Batch Apply",
         "Analytics",
+        "Operations",
         "Maintenance",
     ]
     for marker in required_ui_steps:
         assert marker in dashboard_section, f"Dashboard Quick Start missing UI step marker: {marker}"
 
+    assert "quick actions" not in quick_start.lower()
+    assert "llm" not in quick_start.lower()
     assert "Review Answers" not in dashboard_section
     assert "\u2014" not in dashboard_section
 
     steps = _extract_numbered_steps(dashboard_section)
-    assert len(steps) == 8
+    assert len(steps) == 9
     # Each numbered step should be a single line (no indented sub-bullets or continuation lines)
     for line in dashboard_section.splitlines():
         assert not re.match(r"^\s+[-*0-9]", line), f"Unexpected multi-line/sub-bullet in Dashboard Quick Start: {line}"
@@ -109,13 +119,30 @@ def test_dashboard_home_omits_launch_cmd_and_matches_readme_post_launch_steps() 
     assert "\u2014" not in home_text
     assert "00_launch_dashboard.bat" not in home_text
     assert "Review Answers" not in home_text
+    assert "quick actions" not in home_text.lower()
+    assert "llm" not in home_text.lower()
+    for marker in (
+        "slim 2-row header",
+        "action buttons bar",
+        "Settings",
+        "Profile",
+        "Form Responses",
+        "Application Profile",
+        "Answer Pool",
+        "Sources",
+        "Filters",
+        "Jobs",
+        "Analytics",
+        "Operations",
+    ):
+        assert marker in home_text, f"docs/dashboard_home.md missing UI marker: {marker}"
     assert home_text.startswith("# Dashboard Quick Start\n")
 
     home_body = _extract_markdown_section(home_text, "Dashboard Quick Start", level=1)
     home_steps = _extract_numbered_steps(home_body)
     readme_steps = _extract_numbered_steps(dashboard_section)
 
-    assert len(readme_steps) == 8
+    assert len(readme_steps) == 9
     assert "00_launch_dashboard.bat" in readme_steps[0]
     assert home_steps == readme_steps[1:]
 

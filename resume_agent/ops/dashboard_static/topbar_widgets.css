@@ -556,7 +556,7 @@
   color: var(--text-muted);
   font-size: 11px;
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease, border-color 120ms ease;
+  transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease, border-color 150ms ease, transform 150ms ease;
 }
 
 .quick-action-tile.is-settings-open {
@@ -572,6 +572,12 @@
   outline: 2px solid var(--accent);
   outline-offset: -2px;
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.qa-settings-btn:hover,
+.qa-settings-btn:focus-visible {
+  box-shadow: var(--shadow-hover), inset 0 0 0 1px var(--accent);
+  transform: translateY(-1px);
 }
 
 .qa-controls-popover {
@@ -605,7 +611,7 @@
   margin-top: 4px;
 }
 
-.quick-action-tile:hover:not(:has(.qa-settings-btn:hover)):not(.is-loading):not(.is-blocked):not(.is-confirming):not(.is-confirming-stop),
+.quick-action-tile:hover:not(:has(.qa-settings-btn:hover, .qa-controls-popover:hover)):not(.is-loading):not(.is-blocked):not(.is-confirming):not(.is-confirming-stop),
 .quick-action-tile.qa-group-hover:not(.is-loading):not(.is-blocked):not(.is-confirming):not(.is-confirming-stop) {
   border-color: var(--accent);
   background: var(--surface-alt);

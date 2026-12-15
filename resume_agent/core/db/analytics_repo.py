@@ -198,11 +198,7 @@ def _compute_action_statuses(
         else int(eligible_counts.get("tailor", 0))
     )
     tailor_prereqs = ["prefilter"] if allow_tailor_without_ai_filter else ["ai-filter"]
-    tailor_empty = (
-        "No AI_FILTER_PASSED or PREFILTER_PASSED jobs available for tailoring."
-        if allow_tailor_without_ai_filter
-        else "No AI_FILTER_PASSED jobs available for tailoring."
-    )
+    tailor_empty = "No eligible jobs"
 
     discover_eligible = int(eligible_counts.get("discover", 0))
     maint_eligible = max(1, int(eligible_counts.get("maintenance", 0)))
@@ -218,13 +214,13 @@ def _compute_action_statuses(
         "prefilter": _count_status(
             "prefilter",
             eligible=int(eligible_counts.get("prefilter", 0)),
-            empty_reason="No discovered jobs to pre-filter. Run Discover first.",
+            empty_reason="No eligible jobs. Run Find Jobs first.",
             prereqs=["discover"],
         ),
         "ai-filter": _count_status(
             "ai-filter",
             eligible=int(eligible_counts.get("ai_filter", 0)),
-            empty_reason="No PREFILTER_PASSED jobs available. Run Pre-Filter first.",
+            empty_reason="No eligible jobs. Run Keyword Filter first.",
             prereqs=["prefilter"],
         ),
         "tailor": _count_status(
@@ -236,7 +232,7 @@ def _compute_action_statuses(
         "batch-apply": _count_status(
             "batch-apply",
             eligible=int(eligible_counts.get("batch_apply", 0)),
-            empty_reason="No tailored jobs ready for apply. Run Tailor first.",
+            empty_reason="No tailored jobs ready to apply. Run Tailor first.",
             prereqs=["tailor"],
         ),
         "maintenance": _timed_status(
